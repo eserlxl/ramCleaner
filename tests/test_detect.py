@@ -442,6 +442,14 @@ class DetectTest(unittest.TestCase):
             [],
         )
 
+    def test_growth_ignores_drop_in_live_sample(self) -> None:
+        proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=0)
+        self.assertEqual(
+            self.findings(second={10: proc}, history=self.growth_history(),
+                          config=Config(min_growth_mb=400)),
+            [],
+        )
+
     def test_growth_thresholds_and_identity(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         history = self.growth_history()
