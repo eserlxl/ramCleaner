@@ -417,6 +417,29 @@ class ActionsTest(unittest.TestCase):
         self.assertTrue(set(result.still_alive).isdisjoint(skipped_pids))
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_pid_gone_before_sigterm_counts_as_stopped(self) -> None:
+        def send(token: int, sig: int) -> None:
+            if sig == signal.SIGTERM and self.token_to_pid[token] == 10:
+                shutil.rmtree(self.proc_root / "11")
+            self.fake_send_signal(token, sig)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=False,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ())
+        self._assert_stop_partition(result)
+
     def test_force_skips_cmdline_change_as_pid_reused(self) -> None:
         self.ignore_sigterm.update({10, 11})
 
