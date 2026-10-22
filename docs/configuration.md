@@ -11,7 +11,7 @@ mkdir -p ~/.config/ramcleaner
 cp ~/.local/share/ramcleaner/config.example.toml ~/.config/ramcleaner/config.toml
 ```
 
-The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key has a default. Unknown keys, invalid TOML syntax, or values of the wrong type cause ramCleaner to exit with status `2` before scanning.
+The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key has a default. Unknown keys, invalid TOML syntax, or values of the wrong type make `report`, `clean`, and `watch` exit with status `2` before scanning; `ramcleaner check` prints the error as `config: error: <message>` and exits `1`.
 
 ## Configuration keys
 
