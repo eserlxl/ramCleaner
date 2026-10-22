@@ -25,7 +25,7 @@ ramcleaner check
 ramcleaner report
 ```
 
-`ramcleaner check` reports the config path, missing `notify-send` or `zenity`, and whether the watch timer is active, without scanning.
+`ramcleaner check` reports the config path, missing `notify-send` or `zenity`, whether the watch timer is active, and how the last `ramcleaner-watch.service` run ended, without scanning.
 
 ## Install
 
@@ -57,7 +57,7 @@ systemctl --user enable --now ramcleaner-watch.timer
 ## Safety
 
 - Nothing is stopped without your approval (`y`/`yes` in `ramcleaner clean`, or clicking **Stop** or confirming ticked rows in **Details...** on a `ramcleaner watch` notification).
-- Before sending any signal, a pidfd is opened for each PID and its `/proc/PID` entry is re-checked to confirm its `start_ticks` and `cmdline` still match the scan and that it is not in the protected list (`PID 1`, `ramcleaner`, `systemd`, `kwin_wayland`, `plasmashell`, `ksmserver`, plus `protected` in `config.toml`); signals are sent through that pidfd so a reused PID can never be hit.
+- Before sending any signal, a pidfd is opened for each PID and its `/proc/PID` entry is re-checked to confirm its `start_ticks` and `cmdline` still match the scan and that it is not in the protected list (`PID 1`, `ramcleaner` and its parent process, `systemd`, `kwin_wayland`, `plasmashell`, `ksmserver`, plus `protected` comm names and `protected_commands` argv prefixes in `config.toml`); signals are sent through that pidfd so a reused PID can never be hit.
 - `SIGTERM` is sent by default; `SIGKILL` is never sent unless `--force` is passed to `ramcleaner clean`.
 - Configured `stop_rules` run the configured graceful stop command (split with `shlex.split`, without a shell) instead of sending signals directly.
 - Other users' processes are only reported and are never stopped.
