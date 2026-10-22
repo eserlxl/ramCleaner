@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Flat memory usage no longer produces a growth finding when `min_growth_mb` is zero.
 - A `stop_rules` pattern whose repetition count overflows is rejected as invalid configuration instead of crashing the command.
 - Hide and dismissal durations start when notifications are answered, so time spent waiting for an answer no longer shortens them.
 - Browser-child exclusions match only Chromium's known `--type=` values, so other programs using options such as `--type=batch` are checked for idle clones and growth.

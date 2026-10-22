@@ -372,6 +372,20 @@ class DetectTest(unittest.TestCase):
             with self.subTest(entries=entries, current=current):
                 self.assertEqual(self.findings(second={10: current}, history=entries), [])
 
+        config = Config(min_growth_mb=0)
+        flat = replace(proc, rss_kb=500 * 1024, swap_kb=0)
+        self.assertEqual(
+            self.findings(second={10: flat}, config=config,
+                          history=self.growth_history((500, 500, 500, 500))),
+            [],
+        )
+        finding, = self.findings(
+            second={10: replace(flat, rss_kb=501 * 1024)}, config=config,
+            history=self.growth_history((500, 500, 501, 501)),
+        )
+        self.assertEqual(finding.rule, "growth")
+        self.assertIn("1.0 MB", finding.reason)
+
     def test_protected_processes_never_appear(self) -> None:
         config = Config(min_clones=1, min_group_mb=1, protected=("custom",))
         self.assertFalse(is_protected(self.procs[10], config))
