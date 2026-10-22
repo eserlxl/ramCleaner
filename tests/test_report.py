@@ -757,7 +757,7 @@ class CheckTest(unittest.TestCase):
     def _check(
         self,
         missing: tuple[str, ...] = (),
-        timer: str = "active",
+        timer: str | Exception = "active",
         service: str | Exception = SERVICE_FINISHED,
         service_rc: int = 0,
         environment: str | Exception = "DISPLAY=:0\n",
@@ -780,6 +780,8 @@ class CheckTest(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     argv, service_rc, stdout=service, stderr=""
                 )
+            if isinstance(timer, Exception):
+                raise timer
             return subprocess.CompletedProcess(
                 argv, 0 if timer == "active" else 3, stdout=f"{timer}\n", stderr=""
             )
@@ -814,6 +816,44 @@ class CheckTest(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_unreadable_config_is_an_error(self) -> None:
+        stderr = io.StringIO()
+        with patch("ramcleaner.cli.load_config", side_effect=PermissionError("unreadable")):
+            with (
+                patch("ramcleaner.cli.scan_processes") as scan,
+                redirect_stderr(stderr),
+                self.assertRaises(SystemExit) as error,
+            ):
+                main(["report", "--interval", "0"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("unreadable", stderr.getvalue())
+            scan.assert_not_called()
+            rc, out = self._check()
+        self.assertEqual(rc, 1)
+        self.assertIn("config: error: unreadable\n", out)
+
+    def test_timer_probe_failure_only_warns(self) -> None:
+        for timer in (OSError("unavailable"), subprocess.TimeoutExpired("systemctl", 5)):
+            with self.subTest(timer=timer):
+                rc, out = self._check(timer=timer)
+                self.assertEqual(rc, 0)
+                self.assertIn("timer: unknown (warning: systemctl failed: ", out)
+                self.assertIn("service: ramcleaner-watch.service last run finished\n", out)
+
+    def test_service_reply_missing_one_field_is_unknown(self) -> None:
+        for key in ("ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestamp"):
+            with self.subTest(key=key):
+                lines = [
+                    line for line in SERVICE_FINISHED.splitlines()
+                    if not line.startswith(f"{key}=")
+                ]
+                rc, out = self._check(service="\n".join(lines) + "\n")
+                self.assertEqual(rc, 0)
+                self.assertIn(
+                    "service: unknown (warning: unparsable systemctl show output)\n", out,
+                )
+                self.assertNotIn("last run finished", out)
 
     def test_display_in_systemd_environment_prints_no_warning(self) -> None:
         for environment in ("DISPLAY=:0\n", "PATH=/usr/bin\nWAYLAND_DISPLAY=wayland-0\n"):
