@@ -8,11 +8,13 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import call, patch
 
 from ramcleaner.actions import StopResult
 from ramcleaner.cli import main
+from ramcleaner.detect import format_size
 from tests.fakeproc import build_tree
 
 
@@ -249,6 +251,45 @@ class CleanTest(unittest.TestCase):
             self.assertIn(str(pid), output)
             self.assertIn(f"  {pid}  400 MB  bun /opt/context-mode/start.mjs", output)
         self.assertIn("bun /opt/context-mode/start.mjs", output)
+
+    def test_details_on_growth_finding_prints_samples(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root / "growth",
+            [{"pid": 10, "comm": "grower", "rss_kb": 548 * 1024, "swap_kb": 64 * 1024,
+              "start_ticks": 100}],
+        )
+        now = 1_700_000_000
+        entries = [
+            {"time": now - 400 + index * 100,
+             "procs": {"10:100": size * 1024}, "zombies": [], "boot_id": "boot-fixture"}
+            for index, size in enumerate((100, 200, 300, 612))
+        ]
+        history = self.root / "history.json"
+        history.write_text(json.dumps(entries), encoding="utf-8")
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", side_effect=["d", "n"]),
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(["clean", "--proc-root", str(proc_root), "--cgroup-root",
+                       str(cgroup_root), "--interval", "0", "--history-file", str(history)])
+        self.assertEqual(rc, 0)
+        mock_stop.assert_not_called()
+        sample_lines = [
+            f"  {datetime.fromtimestamp(entry['time']).isoformat(timespec='seconds')}"
+            f"  {format_size(entry['procs']['10:100'])}"
+            for entry in entries
+        ]
+        sample_lines.append(f"  now  {format_size(612 * 1024)}")
+        lines = stdout.getvalue().splitlines()
+        self.assertTrue(lines[0].startswith("growth "))
+        self.assertTrue(lines[1].startswith("  10  612 MB  "))
+        self.assertEqual(lines[2:], sample_lines)
 
     def test_details_escapes_command_line_and_process_name_fallback(self) -> None:
         for cmdline, expected in (

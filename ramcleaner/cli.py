@@ -155,6 +155,15 @@ def _format_row(usage: OwnerUsage) -> str:
     return row
 
 
+def _print_growth_samples(finding: Finding) -> None:
+    # The last pair is the live sample, not a recorded scan.
+    for stamp, kb in finding.samples[:-1]:
+        when = datetime.fromtimestamp(stamp).isoformat(timespec="seconds")
+        print(f"  {when}  {format_size(kb)}")
+    for _, kb in finding.samples[-1:]:
+        print(f"  now  {format_size(kb)}")
+
+
 def _scan_and_detect(
     args: argparse.Namespace,
     config: Config,
@@ -284,14 +293,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for finding in findings:
                 print(format_finding(finding))
                 if args.growth_history and finding.rule == "growth":
-                    # The last pair is the live sample, not a recorded scan.
-                    for stamp, kb in finding.samples[:-1]:
-                        when = datetime.fromtimestamp(stamp).isoformat(
-                            timespec="seconds",
-                        )
-                        print(f"  {when}  {format_size(kb)}")
-                    for _, kb in finding.samples[-1:]:
-                        print(f"  now  {format_size(kb)}")
+                    _print_growth_samples(finding)
             if note:
                 print(note, file=sys.stderr)
             return 0
@@ -315,6 +317,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                         mb = (proc.rss_kb + proc.swap_kb) // 1024
                         cmd = " ".join(proc.cmdline) or proc.comm
                         print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
+                    if finding.rule == "growth":
+                        _print_growth_samples(finding)
                     continue
                 if choice in ("y", "yes"):
                     result = stop_finding(
