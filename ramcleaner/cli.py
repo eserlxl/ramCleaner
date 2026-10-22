@@ -122,10 +122,16 @@ def _build_parser() -> argparse.ArgumentParser:
         help="History file whose directory holds ignored.json and watch.lock "
         "(default: XDG state directory).",
     )
-    ignored_p.add_argument(
+    clear = ignored_p.add_mutually_exclusive_group()
+    clear.add_argument(
         "--clear",
         action="store_true",
         help="Clear all suppressed findings.",
+    )
+    clear.add_argument(
+        "--clear-key",
+        metavar="KEY",
+        help="Clear one suppressed finding by its stored key.",
     )
     return parser
 
@@ -177,7 +183,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         history_path = Path(args.history_file)
         state_dir = history_path.parent
         ignored_path = state_dir / "ignored.json"
-        if args.clear:
+        if args.clear or args.clear_key is not None:
             state_dir.mkdir(parents=True, exist_ok=True)
             lock_path = state_dir / "watch.lock"
             with lock_path.open("a", encoding="utf-8") as lock_file:
@@ -186,7 +192,27 @@ def main(argv: Sequence[str] | None = None) -> int:
                 except BlockingIOError:
                     print("another watch is running", file=sys.stderr)
                     return 1
-                save_ignored(ignored_path, {}, 0.0)
+                if args.clear:
+                    save_ignored(ignored_path, {}, 0.0)
+                    return 0
+                ignored = load_ignored(ignored_path)
+                # shortcut: keys are matched as stored, so a key containing control
+                # characters (shown escaped by the listing) cannot be typed back,
+                # upgrade when the listing prints a copyable key.
+                key = args.clear_key
+                if key not in ignored:
+                    print(
+                        f"no such suppression: {_escape_unprintable(key)}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                ignored.pop(key)
+                save_ignored(
+                    ignored_path,
+                    ignored,
+                    time.time(),
+                    read_boot_id(args.proc_root),
+                )
             return 0
 
         ignored = load_ignored(ignored_path)

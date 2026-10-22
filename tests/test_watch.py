@@ -980,6 +980,81 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(load_ignored(self.ignored_file), initial_data)
         self.assertFalse(self.history_file.exists())
 
+    def test_ignored_clear_key_keeps_other_hides(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        later = 9_999_999_999.0
+        stored = {
+            "idle-clones:drop": later,
+            "idle-clones:keep": later + 10.0,
+            "idle-clones:reboot": {"boot_id": "boot-fixture"},
+        }
+        self.ignored_file.write_text(json.dumps(stored), encoding="utf-8")
+
+        rc = main(
+            [
+                "--proc-root",
+                str(self.proc_root),
+                "ignored",
+                "--history-file",
+                str(self.history_file),
+                "--clear-key",
+                "idle-clones:drop",
+            ]
+        )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            load_ignored(self.ignored_file),
+            {
+                "idle-clones:keep": later + 10.0,
+                "idle-clones:reboot": {"boot_id": "boot-fixture"},
+            },
+        )
+        self.assertFalse(self.history_file.exists())
+
+    def test_ignored_clear_key_unknown_key_exits_1(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        original = json.dumps(
+            {
+                "idle-clones:keep": 9_999_999_999.0,
+                "idle-clones:reboot": {"boot_id": "boot-fixture"},
+            }
+        )
+        self.ignored_file.write_text(original, encoding="utf-8")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            rc = main(
+                [
+                    "ignored",
+                    "--history-file",
+                    str(self.history_file),
+                    "--clear-key",
+                    "idle-clones:missing",
+                ]
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(stderr.getvalue().strip(), "no such suppression: idle-clones:missing")
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+
+        lock_path = self.state_dir / "watch.lock"
+        with lock_path.open("w", encoding="utf-8") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                rc_locked = main(
+                    [
+                        "ignored",
+                        "--history-file",
+                        str(self.history_file),
+                        "--clear-key",
+                        "idle-clones:keep",
+                    ]
+                )
+        self.assertEqual(rc_locked, 1)
+        self.assertEqual(stderr.getvalue().strip(), "another watch is running")
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+        self.assertFalse(self.history_file.exists())
+
     def test_ignored_uses_default_history_file(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_text(

@@ -103,7 +103,8 @@ Runs a single scan pass intended for `ramcleaner-watch.service`:
 ### `ramcleaner ignored`
 
 ```text
-usage: ramcleaner ignored [-h] [--history-file HISTORY_FILE] [--clear]
+usage: ramcleaner ignored [-h] [--history-file HISTORY_FILE] [--clear |
+                          --clear-key KEY]
 
 options:
   -h, --help            show this help message and exit
@@ -111,12 +112,14 @@ options:
                         History file whose directory holds ignored.json and
                         watch.lock (default: XDG state directory).
   --clear               Clear all suppressed findings.
+  --clear-key KEY       Clear one suppressed finding by its stored key.
 ```
 
 Lists or clears findings suppressed by `ramcleaner watch`:
 
-- Without `--clear`, reads `ignored.json` from the parent directory of `--history-file` and prints one `<key>  until <local ISO time>` line per numeric entry whose expiry is in the future, and one `<key>  until reboot` line per `{"boot_id": "<id>"}` entry whose id equals the current boot id. Expired numeric entries and boot-id entries for another boot are omitted. If there are no active suppressions or `ignored.json` does not exist, prints `Suppressed findings: none`.
+- Without `--clear` or `--clear-key`, reads `ignored.json` from the parent directory of `--history-file` and prints one `<key>  until <local ISO time>` line per numeric entry whose expiry is in the future, and one `<key>  until reboot` line per `{"boot_id": "<id>"}` entry whose id equals the current boot id. Expired numeric entries and boot-id entries for another boot are omitted. If there are no active suppressions or `ignored.json` does not exist, prints `Suppressed findings: none`.
 - With `--clear`, takes a non-blocking exclusive lock on `watch.lock` in the parent directory of `--history-file`. If another `watch` process holds the lock, prints `another watch is running` to `stderr` and exits `1`. Otherwise, empties `ignored.json` and exits `0`.
+- With `--clear-key KEY`, takes the same lock. If another `watch` process holds it, prints `another watch is running` to `stderr` and exits `1` without rewriting `ignored.json`. Otherwise the key is matched as stored: that one entry is removed and the rest are saved. A key that is not stored prints `no such suppression: <key>` to `stderr` and exits `1` without rewriting the file; control characters in the key are escaped the same way as in the listing. A key the listing shows escaped cannot be typed back, because the match uses the stored text. `--clear` and `--clear-key` cannot be combined.
 
 Neither mode touches `history.json`.
 
@@ -127,8 +130,8 @@ By default, state files live in `$XDG_STATE_HOME/ramcleaner/` when `XDG_STATE_HO
 | File | Written by | Purpose |
 | --- | --- | --- |
 | `history.json` | `ramcleaner watch` | JSON array of scan records `{"time": <float>, "procs": {"<pid>:<start_ticks>": <rss_kb + swap_kb>}, "zombies": ["<pid>:<start_ticks>"], "boot_id": "<string>"}`; `"boot_id"` is written when `/proc/sys/kernel/random/boot_id` is readable and omitted otherwise, and records without it still load. Retained for `history_hours` (default `24` h). Read by `report`, `clean`, and `watch`. |
-| `ignored.json` | `ramcleaner watch`, `ramcleaner ignored --clear` | JSON object mapping each `<finding.key>` to either a number (expiry timestamp) or `{"boot_id": "<id>"}`. A number suppresses the finding until that time. `watch` records `now + hours * 3600` for a Hide choice of 1, 6, or 24 hours, and `now + ignore_for_hours * 3600` (default `24` h) when the notification is dismissed or zenity is missing or fails. A boot-id object suppresses the finding while the current boot id equals `<id>` (Hide until reboot writes the current id), and `ignored` prints it as `until reboot`. Zombie and growth keys are `zombie:<boot_id>:<pid>:<start_ticks>` and `growth:<boot_id>:<pid>:<start_ticks>` when a boot id is known, and `zombie:<pid>:<start_ticks>` and `growth:<pid>:<start_ticks>` when it is not. Idle-clones keys name the owner cgroup, the full executable path (`cmdline[0]`, or `comm` when `cmdline` is empty), and the full argument list, and do not include a boot id. An entry stored in the previous idle-clones form (the executable plus the first non-option argument) stops matching, so the finding is asked once more. An other-user warning uses `other-user:<owner_cgroup>` and follows the same numeric and boot-id suppressions. Hide and dismissal record the same values as a finding. `watch` never stops that owner. Entries stored in the previous zombie or growth form stop matching and expire, so the finding is asked once more. Expired numeric entries (`until <= now`) and boot-id entries for another boot are pruned when saved. Files that contain only numeric values load unchanged. Read and cleared by `ignored`. |
-| `watch.lock` | `ramcleaner watch`, `ramcleaner ignored --clear` | Advisory `flock` lock file preventing overlapping `ramcleaner watch` runs or suppression clearing. |
+| `ignored.json` | `ramcleaner watch`, `ramcleaner ignored --clear`, `ramcleaner ignored --clear-key` | JSON object mapping each `<finding.key>` to either a number (expiry timestamp) or `{"boot_id": "<id>"}`. A number suppresses the finding until that time. `watch` records `now + hours * 3600` for a Hide choice of 1, 6, or 24 hours, and `now + ignore_for_hours * 3600` (default `24` h) when the notification is dismissed or zenity is missing or fails. A boot-id object suppresses the finding while the current boot id equals `<id>` (Hide until reboot writes the current id), and `ignored` prints it as `until reboot`. Zombie and growth keys are `zombie:<boot_id>:<pid>:<start_ticks>` and `growth:<boot_id>:<pid>:<start_ticks>` when a boot id is known, and `zombie:<pid>:<start_ticks>` and `growth:<pid>:<start_ticks>` when it is not. Idle-clones keys name the owner cgroup, the full executable path (`cmdline[0]`, or `comm` when `cmdline` is empty), and the full argument list, and do not include a boot id. An entry stored in the previous idle-clones form (the executable plus the first non-option argument) stops matching, so the finding is asked once more. An other-user warning uses `other-user:<owner_cgroup>` and follows the same numeric and boot-id suppressions. Hide and dismissal record the same values as a finding. `watch` never stops that owner. Entries stored in the previous zombie or growth form stop matching and expire, so the finding is asked once more. Expired numeric entries (`until <= now`) and boot-id entries for another boot are pruned when saved. Files that contain only numeric values load unchanged. Read and cleared by `ignored`. |
+| `watch.lock` | `ramcleaner watch`, `ramcleaner ignored --clear`, `ramcleaner ignored --clear-key` | Advisory `flock` lock file preventing overlapping `ramcleaner watch` runs or suppression clearing. |
 
 If `history.json` or `ignored.json` is malformed or unreadable, ramCleaner prints a `Warning:` line to `stderr` and treats the file as empty.
 
@@ -136,6 +139,6 @@ If `history.json` or `ignored.json` is malformed or unreadable, ramCleaner print
 
 | Exit status | Meaning |
 | --- | --- |
-| `0` | Success: `report` completed; `ignored` listed active suppressions or emptied `ignored.json`; `clean` or `watch` had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop left no surviving processes (`still_alive` is empty). |
-| `1` | Partial stop or lock collision: at least one approved finding in `clean` or `watch` still had surviving target processes (`still_alive` is non-empty) after waiting for exit; or `ramcleaner ignored --clear` found `watch.lock` held by another watch process. |
+| `0` | Success: `report` completed; `ignored` listed active suppressions, emptied `ignored.json`, or removed one suppression; `clean` or `watch` had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop left no surviving processes (`still_alive` is empty). |
+| `1` | Partial stop or lock collision: at least one approved finding in `clean` or `watch` still had surviving target processes (`still_alive` is non-empty) after waiting for exit; `ramcleaner ignored --clear` or `--clear-key` found `watch.lock` held by another watch process; or `--clear-key` named a key that is not stored. |
 | `2` | Usage or configuration error: invalid CLI arguments (including negative or non-finite `--interval`), invalid or unreadable `config.toml`, or `ramcleaner clean` run when `stdin` is not a TTY. |
