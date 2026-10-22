@@ -141,9 +141,15 @@ class CleanTest(unittest.TestCase):
     def test_history_note_follows_prompts_when_findings_exist(self) -> None:
         stdout = io.StringIO()
         stderr = io.StringIO()
+        stderr_at_prompts: list[str] = []
+
+        def decline(_prompt: str) -> str:
+            stderr_at_prompts.append(stderr.getvalue())
+            return "n"
+
         with (
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
-            patch("builtins.input", side_effect=["n"]),
+            patch("builtins.input", side_effect=decline) as mock_input,
             patch("ramcleaner.cli.stop_finding") as mock_stop,
             redirect_stdout(stdout),
             redirect_stderr(stderr),
@@ -160,6 +166,8 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
+        mock_input.assert_called_once_with("Stop it? [y/N/d] ")
+        self.assertNotIn("Note:", stderr_at_prompts[0])
         mock_stop.assert_not_called()
         self.assertIn("idle-clones", stdout.getvalue())
         self.assertIn("Note: 0 of 4 watch scans", stderr.getvalue())
