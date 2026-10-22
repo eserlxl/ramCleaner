@@ -72,7 +72,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    for stopping. The reason names a short command: the executable basename plus the script basename when
    that basename has no whitespace and is at most 40 characters (`bun start.mjs` stays;
    `python3 -c` code becomes `python3`). It then says the youngest member has been
-   `running for at least` a whole number of minutes under 1 h, hours under 48 h, otherwise days.
+   `running for at least` a whole number of minutes under 1 h, hours under 48 h, otherwise days
+   (`running for under 1 min` when it is younger than a minute, possible with `min_age_hours = 0`).
    The finding key keeps the full executable path and the full argument list, so the shorter reason does
    not change `ignored.json`. Chromium and Electron child processes (`--type=` set to `renderer`,
    `gpu-process`, `utility`, `zygote`, `crashpad-handler`, `broker`, or `ppapi`) and
