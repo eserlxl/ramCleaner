@@ -1899,6 +1899,26 @@ class NotifySendTest(unittest.TestCase):
             warning, "Warning: zenity unavailable, hiding for the default duration: no display"
         )
 
+    def test_hide_dialog_opens_on_an_x11_only_session(self) -> None:
+        environ = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        environ["DISPLAY"] = ":0"
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, stderr=None, text=None):
+            proc = _FakePopen(argv, stdout_text="6 hours\n")
+            created.append(proc)
+            return proc
+
+        with (
+            patch.dict(os.environ, environ, clear=True),
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+        ):
+            result = run_hide_dialog(self._finding(), 5.0)
+
+        self.assertEqual(result, ("6 hours", None))
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].argv[0], "zenity")
+
     def test_hide_dialog_does_not_start_when_under_one_second(self) -> None:
         def runner(argv, timeout_s):
             raise AssertionError("zenity started")
@@ -2066,6 +2086,36 @@ class NotifySendTest(unittest.TestCase):
         self.assertFalse(created[1].killed)
         self.assertTrue(created[2].killed)
         self.assertTrue(created[2].reaped)
+
+    def test_details_stopping_the_last_pending_popup_ends_the_wait(self) -> None:
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            if not created:
+                proc = _FakePopen(argv, stdout_text="later\n", finish_at=float("inf"))
+            else:
+                proc = _FakePopen(argv, stdout_text="details\n")
+            created.append(proc)
+            return proc
+
+        def runner(argv, timeout_s):
+            return subprocess.CompletedProcess(argv, 0, "1\n", "")
+
+        def fail_if_waiting(seconds: float) -> None:
+            raise AssertionError("still waiting")
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            patch("ramcleaner.notify.time.sleep", side_effect=fail_if_waiting),
+        ):
+            answers = NotifySend(dialog_runner=runner).ask(
+                [self._finding("k1"), self._finding("k2", (12,))],
+                30,
+            )
+
+        self.assertEqual(answers, {"k1": "stop", "k2": "later"})
+        self.assertTrue(created[0].killed)
+        self.assertTrue(created[0].reaped)
 
     def test_details_cancel_answers_later_and_stops_nothing(self) -> None:
         created: list[_FakePopen] = []
