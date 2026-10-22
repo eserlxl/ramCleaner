@@ -71,8 +71,10 @@ Requires an interactive terminal (`sys.stdin.isatty()`). Takes two samples `--in
 For each finding, `clean` prints the finding line and prompts `Stop it? [y/N/d] `. Answering `d` or `details` prints one line per process in the finding (`  <pid>  <rss+swap MB> MB  <' '.join(cmdline) or comm>`) and re-prompts. Only `y` or `yes` (case-insensitive) approves stopping; any other input or `EOF` skips the finding. After stopping an approved finding, `clean` prints:
 
 ```text
-method=<method>  stopped=<pids>  still_alive=<pids>  skipped=<pid (reason), ...>
+4 processes stopped: 10, 11, 12, 13. Method: SIGTERM.
 ```
+
+The same line may continue with optional sentences `Still running: 14.` and `Skipped: 15 (not permitted).`
 
 `clean` reads `--history-file` without modifying it. When fewer than 4 recorded scans in `--history-file` fall within `history_hours` of now, `clean` prints the same advisory note to `stderr` after the findings.
 
