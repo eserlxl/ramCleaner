@@ -69,8 +69,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    RSS + swap totals at least `min_group_mb` (default 1024). A group whose executable and
    argument list start with the `command` of an `idle_group_limits` entry uses the first such
    entry's `min_group_mb` in place of the global one. Only the idle members are proposed
-   for stopping. The reason names a short command: the executable basename plus the script basename when
-   that basename has no whitespace and is at most 40 characters (`bun start.mjs` stays;
+   for stopping. The reason names a short command: the executable basename plus the basename
+   of the first argument that does not start with `-` when that basename has no whitespace and
+   is at most 40 characters (`bun start.mjs` stays;
    `python3 -c` code becomes `python3`). It then says the youngest member has been
    `running for at least` a whole number of minutes under 1 h, hours under 48 h, otherwise days
    (`running for under 1 min` when it is younger than a minute, possible with `min_age_hours = 0`).
