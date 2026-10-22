@@ -66,7 +66,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    Copies that differ in executable path or any argument do not share a key.
    A group is a finding when it has at least `min_clones` members (default 4) that are idle
    (no CPU ticks between the two samples), older than `min_age_hours` (default 6 h), and whose
-   RSS + swap totals at least `min_group_mb` (default 1024). Only the idle members are proposed
+   RSS + swap totals at least `min_group_mb` (default 1024), or at least the `min_group_mb` of
+   the first `idle_group_limits` entry whose `command` is an exact prefix of the group's
+   executable and argument list. Only the idle members are proposed
    for stopping. The reason names a short command: the executable basename plus the script basename when
    that basename has no whitespace and is at most 40 characters (`bun start.mjs` stays;
    `python3 -c` code becomes `python3`). It then says the youngest member has been

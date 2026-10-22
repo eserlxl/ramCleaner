@@ -8,6 +8,10 @@
 # Minimum combined RSS and swap in MiB for an idle-clone group.
 # min_group_mb = 1024
 
+# Per-command min_group_mb for idle-clone groups whose argv starts with command; first match wins.
+# idle_group_limits = []
+## idle_group_limits = [{command = ["/usr/bin/bun", "--silent"], min_group_mb = 4096}]
+
 # Hours of history kept for growth detection.
 # history_hours = 24
 

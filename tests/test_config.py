@@ -30,6 +30,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.protected_commands, ())
             self.assertEqual(cfg.stop_rules, ())
             self.assertEqual(cfg.quiet_hours, ())
+            self.assertEqual(cfg.idle_group_limits, ())
 
     def test_valid_config_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -93,6 +94,34 @@ class ConfigTest(unittest.TestCase):
                 with self.subTest(value=value):
                     cfg_path.write_text(f"quiet_hours = {value}\n", encoding="utf-8")
                     with self.assertRaisesRegex(ConfigError, "quiet_hours"):
+                        load_config(cfg_path)
+
+    def test_idle_group_limits_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value, expected in (
+                ("[]", ()),
+                (('[{command = ["/usr/bin/bun", "--silent"], min_group_mb = 4096}, '
+                  '{command = ["node"], min_group_mb = 0}]'),
+                 ((("/usr/bin/bun", "--silent"), 4096), (("node",), 0))),
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"idle_group_limits = {value}\n", encoding="utf-8")
+                    self.assertEqual(load_config(cfg_path).idle_group_limits, expected)
+            for value in (
+                '"bun"', "1", "{}", '[["bun"]]', '[{command = ["bun"]}]',
+                '[{min_group_mb = 1}]', '[{command = [], min_group_mb = 1}]',
+                '[{command = "bun", min_group_mb = 1}]',
+                '[{command = ["bun", 1], min_group_mb = 1}]',
+                '[{command = ["bun"], min_group_mb = -1}]',
+                '[{command = ["bun"], min_group_mb = true}]',
+                '[{command = ["bun"], min_group_mb = "1"}]',
+                '[{command = ["bun"], min_group_mb = 1.5}]',
+                '[{command = ["bun"], min_group_mb = 1, extra = 1}]',
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"idle_group_limits = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "idle_group_limits"):
                         load_config(cfg_path)
 
     def test_unknown_key_raises_config_error(self) -> None:

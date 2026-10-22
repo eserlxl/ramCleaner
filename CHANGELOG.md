@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ramcleaner watch` prints each approved stop result (owner, stopped pids, method, survivors, and skips) so the journal keeps the summary after the notification disappears.
 - `ramcleaner watch` skips notifications while logind reports the graphical session is locked, recording history without changing suppressions so the next unlocked run asks again.
 - `quiet_hours = ["HH:MM", "HH:MM"]` sets a daily local window, which may span midnight, during which `ramcleaner watch` records history but sends no notification and stops nothing; the first run after the window asks again.
+- `idle_group_limits = [{command = [...], min_group_mb = N}]` gives idle-clone groups whose argv starts with `command` their own size threshold in place of `min_group_mb`; the first matching entry wins.
 - `protected_commands` protects specific commands by an exact argv prefix without protecting every process of the same interpreter.
 - `ramcleaner ignored --clear-key KEY` removes one stored suppression and leaves the other hides in place.
 - `ramcleaner report --growth-history` prints the RSS + swap samples behind each growth finding.

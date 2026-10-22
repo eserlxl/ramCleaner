@@ -124,7 +124,13 @@ def detect(
     for (owner_cgroup, executable, arguments), members in clones.items():
         rss = sum(proc.rss_kb for proc in members)
         swap = sum(proc.swap_kb for proc in members)
-        if len(members) >= config.min_clones and rss + swap >= config.min_group_mb * 1024:
+        command = (executable, *arguments)
+        min_group_mb = next(
+            (limit for prefix, limit in config.idle_group_limits
+             if command[:len(prefix)] == prefix),
+            config.min_group_mb,
+        )
+        if len(members) >= config.min_clones and rss + swap >= min_group_mb * 1024:
             owner, _ = resolve_owner(owner_cgroup)
             ordered = tuple(sorted(members, key=lambda proc: proc.pid))
             # The youngest member has the greatest start_ticks (counted from boot).

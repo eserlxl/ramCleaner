@@ -298,6 +298,21 @@ class DetectTest(unittest.TestCase):
                 self.assertEqual(self.findings(config=config), [])
         self.assertEqual(len(self.findings(config=Config(min_group_mb=1600))), 1)
 
+    def test_idle_group_limits_replace_min_group_mb_for_matching_commands(self) -> None:
+        bun = ("/usr/bin/bun",)
+        for limits, global_mb, expected in (
+            (((bun, 1601),), 1024, 0),
+            (((bun, 1600),), 1601, 1),
+            ((((*bun, "--silent", "/opt/context-mode/start.mjs"), 1601),), 1024, 0),
+            (((("/usr/bin/node",), 1601),), 1024, 1),
+            (((("/usr/bin/node",), 0),), 1601, 0),
+            (((bun, 1601), ((*bun, "--silent"), 0)), 1024, 0),
+            ((((*bun, "--silent"), 0), (bun, 1601)), 1601, 1),
+        ):
+            with self.subTest(limits=limits, global_mb=global_mb):
+                config = Config(min_group_mb=global_mb, idle_group_limits=limits)
+                self.assertEqual(len(self.findings(config=config)), expected)
+
     def test_busy_or_new_members_are_excluded(self) -> None:
         for change in (
             {"cpu_ticks": 11}, {"start_ticks": 101}, {"state": "R"},
