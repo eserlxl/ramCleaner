@@ -2200,6 +2200,14 @@ class NotifySendTest(unittest.TestCase):
 
         self.assertEqual(run_details_dialog([self._finding()], 5.0, status_five), (None, None))
 
+        def status_error(argv, timeout_s):
+            return subprocess.CompletedProcess(argv, 255, "1\n", "")
+
+        self.assertEqual(
+            run_details_dialog([self._finding()], 5.0, status_error),
+            (None, "Warning: zenity exited with status 255, Details stopped nothing"),
+        )
+
         def missing(argv, timeout_s):
             raise OSError("no zenity")
 
