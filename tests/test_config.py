@@ -140,6 +140,33 @@ class ConfigTest(unittest.TestCase):
                 load_config(cfg_path)
             self.assertIn("min_clones", str(ctx.exception))
 
+    def test_protected_must_be_a_list_of_strings(self) -> None:
+        # A bare string would iterate as characters and silently drop the protection.
+        for text in ('protected = "bun"\n', "protected = [1]\n"):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(cfg_path)
+                self.assertIn("'protected'", str(ctx.exception))
+
+    def test_invalid_toml_raises_config_error(self) -> None:
+        for raw in (b"min_clones = \n", b"\xff"):
+            with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_bytes(raw)
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(cfg_path)
+                self.assertIn("Invalid TOML", str(ctx.exception))
+
+    def test_boolean_is_not_an_integer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text("term_timeout = true\n", encoding="utf-8")
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(cfg_path)
+            self.assertIn("Expected integer for key 'term_timeout'", str(ctx.exception))
+
     def test_integer_keys_below_minimum_raise_config_error(self) -> None:
         cases = (
             ("min_clones", 2),
