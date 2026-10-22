@@ -17,6 +17,7 @@ from ramcleaner.detect import (
     is_protected,
 )
 from ramcleaner.procscan import scan_processes
+from ramcleaner.watch import format_finding
 from tests.fakeproc import build_tree
 
 
@@ -85,6 +86,19 @@ class DetectTest(unittest.TestCase):
         changed = {pid: replace(proc, rss_kb=proc.rss_kb + 1)
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
+
+    def test_idle_reason_escapes_command_label(self) -> None:
+        cmdline = ("/usr/bin/b\x1b[2Jun", "ev\x1b[2J\x9bil")
+        procs = {pid: replace(proc, cmdline=cmdline) for pid, proc in self.procs.items()}
+        finding, = self.findings(first=procs, second=procs)
+        self.assertEqual(
+            finding.reason,
+            r"5 idle copies of b\x1b[2Jun ev\x1b[2J\x9bil, running for at least 27 h",
+        )
+        self.assertNotIn("\x1b", format_finding(finding))
+        self.assertNotIn("\x9b", format_finding(finding))
+        self.assertEqual(finding.key, f"idle-clones:{self.cgroup}:{command_key(procs[10])}")
+        self.assertEqual(finding.procs[0].cmdline, cmdline)
 
     def test_command_label_path_and_inline_code(self) -> None:
         self.assertEqual(
@@ -235,6 +249,20 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.rss_kb, 42)
         self.assertIn("Parent 20 (daemon) does not reap", finding.reason)
         self.assertIn("10, 11", finding.reason)
+
+    def test_zombie_reason_escapes_parent_name(self) -> None:
+        parent = replace(self.procs[10], pid=20, comm="ev\x1b[2J\x9bil")
+        second = {20: parent, 10: replace(self.procs[10], state="Z")}
+        history = [{"time": 999900, "procs": {}, "zombies": ["10:100"]}]
+        finding, = self.findings(second=second, history=history)
+        self.assertEqual(
+            finding.reason,
+            r"Parent 20 (ev\x1b[2J\x9bil) does not reap zombies 10",
+        )
+        self.assertNotIn("\x1b", format_finding(finding))
+        self.assertNotIn("\x9b", format_finding(finding))
+        self.assertEqual(finding.key, "zombie:20:100")
+        self.assertEqual(finding.procs, (parent,))
 
     def test_zombie_needs_previous_scan_and_live_parent(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="daemon")

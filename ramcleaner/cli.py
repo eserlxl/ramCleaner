@@ -16,7 +16,7 @@ from ramcleaner.config import Config, ConfigError, load_config
 from ramcleaner.detect import Finding, detect, format_size, same_boot_history
 from ramcleaner.history import default_history_path, load_history
 from ramcleaner.notify import NotifySend
-from ramcleaner.owner import OwnerUsage, group_by_owner
+from ramcleaner.owner import OwnerUsage, _escape_unprintable, group_by_owner
 from ramcleaner.procscan import (
     Proc,
     clock_ticks,
@@ -132,7 +132,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def _format_row(usage: OwnerUsage) -> str:
     ram_mb = usage.ram_bytes / (1024 * 1024)
     swap_mb = usage.swap_bytes / (1024 * 1024)
-    held = f"{usage.held_by.comm} (pid {usage.held_by.pid})"
+    held = f"{_escape_unprintable(usage.held_by.comm)} (pid {usage.held_by.pid})"
     row = f"{usage.owner.label:<32}  {held:<28}  {ram_mb:7.1f} MB RAM  {swap_mb:7.1f} MB swap"
     if usage.zswap_bytes > 0:
         zswap_mb = usage.zswap_bytes / (1024 * 1024)
@@ -272,7 +272,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     for proc in finding.procs:
                         mb = (proc.rss_kb + proc.swap_kb) // 1024
                         cmd = " ".join(proc.cmdline) or proc.comm
-                        print(f"  {proc.pid}  {mb} MB  {cmd}")
+                        print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
                     continue
                 if choice in ("y", "yes"):
                     result = stop_finding(

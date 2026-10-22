@@ -145,6 +145,20 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(result.stdout, buf.getvalue())
             self.assertFalse(self.history.parent.exists())
 
+    def test_report_escapes_process_name(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [{"pid": 10, "comm": "ev\x1b[2J\x9bil", "rss_kb": 1024}],
+        )
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main(["report", "--proc-root", str(proc_root),
+                       "--cgroup-root", str(cgroup_root), "--interval", "0"])
+        self.assertEqual(rc, 0)
+        self.assertIn(r"ev\x1b[2J\x9bil (pid 10)", stdout.getvalue())
+        self.assertNotIn("\x1b", stdout.getvalue())
+        self.assertNotIn("\x9b", stdout.getvalue())
+
     def test_report_reads_history_without_writing_it(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,

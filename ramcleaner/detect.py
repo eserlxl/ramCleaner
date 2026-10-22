@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from ramcleaner.config import Config
-from ramcleaner.owner import resolve_owner
+from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import Proc
 
 
@@ -122,7 +122,8 @@ def detect(
                 pids=tuple(proc.pid for proc in ordered),
                 rss_kb=rss,
                 swap_kb=swap,
-                reason=f"{len(members)} idle copies of {command_label(*command)}, "
+                reason=f"{len(members)} idle copies of "
+                       f"{_escape_unprintable(command_label(*command))}, "
                        f"running for {'' if age_s < 60 else 'at least '}{format_age(age_s)}",
                 procs=ordered,
             ))
@@ -154,7 +155,8 @@ def detect(
             pids=(parent.pid,),
             rss_kb=parent.rss_kb,
             swap_kb=parent.swap_kb,
-            reason=f"Parent {parent.pid} ({parent.comm}) does not reap zombies "
+            reason=f"Parent {parent.pid} ({_escape_unprintable(parent.comm)}) "
+                   "does not reap zombies "
                    + ", ".join(str(pid) for pid in sorted(children)),
             procs=(parent,),
         ))

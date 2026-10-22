@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A Stop or Hide click that arrives while a Hide or Details dialog runs to the ask deadline is kept instead of being recorded as a timeout.
 
+### Security
+
+- Process names and command lines escape terminal control characters in report, clean, and watch output.
+
 ## [0.2.1] - 2026-10-22
 
 ### Added
