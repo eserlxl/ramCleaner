@@ -29,6 +29,7 @@ from ramcleaner.notify import (
 from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import read_boot_id
 from ramcleaner.watch import (
+    _session_locked,
     format_finding,
     format_stop_result,
     load_ignored,
@@ -152,6 +153,10 @@ def _assert_positive_timeouts(test: unittest.TestCase, timeouts: list[float | No
 
 class WatchTest(unittest.TestCase):
     def setUp(self) -> None:
+        # Keep watch tests independent of the host's graphical session.
+        session = patch.dict(run_watch.__kwdefaults__, session_locked=lambda: False)
+        session.start()
+        self.addCleanup(session.stop)
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -263,6 +268,86 @@ class WatchTest(unittest.TestCase):
                 now=lambda: stamp,
             )
         return rc, stdout.getvalue(), stderr.getvalue()
+
+    def test_locked_session_records_history_without_asking(self) -> None:
+        def fake_run(argv, **kwargs):
+            stdout = "c1\n" if argv[1] == "show-user" else "yes\n"
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout)
+
+        self.state_dir.mkdir(parents=True)
+        original = '{"expired": 1, "active": 2000}\n'
+        self.ignored_file.write_text(original, encoding="utf-8")
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                self._args(),
+                Config(),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 1000.0,
+                session_locked=lambda: _session_locked(run=fake_run),
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(notifier.informed, [])
+        self.assertEqual(stopper.calls, [])
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+        history = load_history(self.history_file)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["time"], 1000.0)
+        self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
+        self.assertIn("idle-clones", stdout.getvalue())
+        self.assertIn("session locked, will ask again\n", stdout.getvalue())
+
+    def test_session_locked_probe_parses_loginctl(self) -> None:
+        cases = [
+            ("c1\n", "yes\n", True),
+            ("c1\n", "no\n", False),
+            ("c1\n", "", False),
+            ("c1\n", "unknown\n", False),
+            ("\n", "yes\n", False),
+        ]
+        for error in (
+            FileNotFoundError("loginctl"),
+            subprocess.TimeoutExpired("loginctl", 2),
+            subprocess.CalledProcessError(1, "loginctl"),
+            UnicodeError("invalid output"),
+        ):
+            cases.extend([(error, "yes\n", False), ("c1\n", error, False)])
+        for display, locked, expected in cases:
+            with self.subTest(display=display, locked=locked):
+                calls = []
+                replies = iter((display, locked))
+
+                def fake_run(
+                    argv, *, capture_output, text, check, timeout,
+                    calls=calls, replies=replies,
+                ):
+                    calls.append(argv)
+                    self.assertTrue(capture_output)
+                    self.assertTrue(text)
+                    self.assertTrue(check)
+                    self.assertGreater(timeout, 0)
+                    self.assertLessEqual(timeout, 2)
+                    reply = next(replies)
+                    if isinstance(reply, Exception):
+                        raise reply
+                    return subprocess.CompletedProcess(argv, 0, stdout=reply)
+
+                self.assertIs(_session_locked(run=fake_run), expected)
+                self.assertEqual(
+                    calls[0],
+                    ["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"],
+                )
+                if isinstance(display, str) and display.strip():
+                    self.assertEqual(
+                        calls[1],
+                        ["loginctl", "show-session", "c1", "-p", "LockedHint", "--value"],
+                    )
+                else:
+                    self.assertEqual(len(calls), 1)
 
     def test_records_history_entry_per_run(self) -> None:
         notifier = _FakeNotifier("ignore")

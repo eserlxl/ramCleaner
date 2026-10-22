@@ -4,7 +4,9 @@ from __future__ import annotations
 import fcntl
 import json
 import math
+import os
 import pwd
+import subprocess
 import sys
 import time
 from collections.abc import Callable
@@ -161,6 +163,29 @@ def _other_user_warnings(procs: dict[int, Proc], min_mb: int) -> list[Finding]:
     ]
 
 
+def _session_locked(run=subprocess.run) -> bool:
+    try:
+        display = run(
+            ["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=2,
+        ).stdout.strip()
+        if not display:
+            return False
+        locked = run(
+            ["loginctl", "show-session", display, "-p", "LockedHint", "--value"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=2,
+        ).stdout.strip()
+        return locked == "yes"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
 def run_watch(
     args_like: Any,
     config: Config,
@@ -168,6 +193,7 @@ def run_watch(
     notifier: Any,
     stopper: Callable[..., StopResult] = stop_finding,
     now: Callable[[], float] = time.time,
+    session_locked: Callable[[], bool] = _session_locked,
 ) -> int:
     history_path = Path(args_like.history_file)
     state_dir = history_path.parent
@@ -244,6 +270,10 @@ def run_watch(
 
         for finding in pending:
             print(format_finding(finding))
+
+        if session_locked():
+            print("session locked, will ask again")
+            return 0
 
         answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
         answered_at = float(now())
