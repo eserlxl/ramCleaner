@@ -201,6 +201,15 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.signals, [])
 
+    def test_unreaped_exit_is_gone_not_pid_reused(self) -> None:
+        write_proc(self.proc_root, {**self.specs[0], "state": "Z", "cmdline": ()})
+        result = self.stop()
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((10, "gone"),))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
     def test_reused_after_pidfd_open_is_skipped_and_never_signaled(self) -> None:
         def open_then_reuse_10(pid: int) -> int:
             token = self.fake_pidfd_open(pid)

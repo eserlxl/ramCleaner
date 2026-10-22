@@ -126,6 +126,10 @@ def stop_finding(
                 close(pidfds.pop(pid))
                 skipped.append((pid, "not in scan"))
                 continue
+            if current.state == "Z" and current.start_ticks == scanned.start_ticks:
+                close(pidfds.pop(pid))
+                skipped.append((pid, "gone"))
+                continue
             if (
                 current.start_ticks != scanned.start_ticks
                 or current.cmdline != scanned.cmdline
