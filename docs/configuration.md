@@ -7,8 +7,8 @@ ramCleaner reads `$XDG_CONFIG_HOME/ramcleaner/config.toml` when `XDG_CONFIG_HOME
 `make install` places a commented example at `$(PREFIX)/share/ramcleaner/config.example.toml`. After `make install PREFIX=~/.local`, copy it into place:
 
 ```sh
-mkdir -p ~/.config/ramcleaner
-cp ~/.local/share/ramcleaner/config.example.toml ~/.config/ramcleaner/config.toml
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner"
+cp ~/.local/share/ramcleaner/config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner/config.toml"
 ```
 
 The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key has a default. Unknown keys, invalid TOML syntax, or values of the wrong type make `report`, `clean`, and `watch` exit with status `2` before scanning; `ramcleaner check` prints the error as `config: error: <message>` and exits `1`.
