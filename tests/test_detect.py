@@ -518,11 +518,18 @@ class DetectTest(unittest.TestCase):
                                                config=config, history=previous), [])
 
     def test_findings_sort_by_combined_memory(self) -> None:
-        parent = replace(self.procs[10], pid=20, comm="daemon", rss_kb=2000000)
+        # The clones hold 1280 MB RSS + 320 MB swap: the parent trails them on RSS
+        # alone and leads only once its swap counts.
+        parent = replace(self.procs[10], pid=20, comm="daemon",
+                         rss_kb=1200 * 1024, swap_kb=500 * 1024)
         zombie = replace(self.procs[10], pid=30, state="Z")
         history = [{"time": 999900, "procs": {}, "zombies": ["30:100"]}]
-        findings = self.findings(second={**self.procs, 20: parent, 30: zombie}, history=history)
-        self.assertEqual([finding.rule for finding in findings], ["zombie", "idle-clones"])
+        for swap_kb, order in ((500 * 1024, ["zombie", "idle-clones"]),
+                               (0, ["idle-clones", "zombie"])):
+            with self.subTest(swap_kb=swap_kb):
+                second = {**self.procs, 20: replace(parent, swap_kb=swap_kb), 30: zombie}
+                findings = self.findings(second=second, history=history)
+                self.assertEqual([finding.rule for finding in findings], order)
 
     def test_other_boot_history_is_ignored_when_boot_is_known(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
