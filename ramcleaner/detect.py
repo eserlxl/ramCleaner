@@ -24,6 +24,9 @@ class Finding:
 
 
 _PROTECTED_COMMS = frozenset({"systemd", "kwin_wayland", "plasmashell", "ksmserver"})
+_BROWSER_CHILD_TYPES = frozenset({
+    "renderer", "gpu-process", "utility", "zygote", "crashpad-handler", "broker", "ppapi",
+})
 
 
 def is_protected(proc: Proc, config: Config) -> bool:
@@ -67,7 +70,11 @@ def format_size(kb: int) -> str:
 def _is_browser_child(proc: Proc) -> bool:
     # Chromium and Electron (--type=) and Firefox (-contentproc) run one content process per
     # background tab or window; they look like clones, but stopping one closes a tab.
-    return any(arg.startswith("--type=") or arg == "-contentproc" for arg in proc.cmdline[1:])
+    return any(
+        (arg.startswith("--type=") and arg[7:] in _BROWSER_CHILD_TYPES)
+        or arg == "-contentproc"
+        for arg in proc.cmdline[1:]
+    )
 
 
 def same_boot_history(history: list[dict], boot_id: str | None) -> list[dict]:

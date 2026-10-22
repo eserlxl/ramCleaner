@@ -207,14 +207,29 @@ class DetectTest(unittest.TestCase):
 
     def test_browser_child_matches_type_or_contentproc(self) -> None:
         proc = self.procs[10]
-        self.assertTrue(_is_browser_child(replace(
-            proc, cmdline=("/opt/app/electron", "--type=renderer"))))
-        self.assertTrue(_is_browser_child(replace(
-            proc, cmdline=("/opt/app/electron", "--type=gpu-process"))))
+        for child_type in (
+            "renderer", "gpu-process", "utility", "zygote", "crashpad-handler", "broker", "ppapi",
+        ):
+            with self.subTest(child_type=child_type):
+                self.assertTrue(_is_browser_child(replace(
+                    proc, cmdline=("/opt/app/electron", f"--type={child_type}"))))
         self.assertTrue(_is_browser_child(replace(
             proc, cmdline=("/usr/lib/firefox/firefox", "-contentproc"))))
         self.assertFalse(_is_browser_child(replace(
             proc, cmdline=("/usr/bin/bun", "--silent", "/opt/context-mode/start.mjs"))))
+
+    def test_non_browser_type_option_does_not_exclude_growth(self) -> None:
+        proc = replace(
+            self.procs[10], comm="python3",
+            cmdline=("/usr/bin/python3", "worker.py", "--type=batch"),
+            rss_kb=2100 * 1024, swap_kb=0,
+        )
+        finding, = self.findings(
+            second={10: proc}, history=self.growth_history((100, 800, 1500, 2100)),
+        )
+        self.assertEqual(finding.rule, "growth")
+        self.assertEqual(finding.pids, (10,))
+        self.assertEqual(finding.procs, (proc,))
 
     def test_contentproc_and_renderer_absent_from_clones_and_growth(self) -> None:
         firefox = {

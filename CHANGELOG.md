@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Browser-child exclusions match only Chromium's known `--type=` values, so other programs using options such as `--type=batch` are checked for idle clones and growth.
 - A Stop or Hide click that arrives while a Hide or Details dialog runs to the ask deadline is kept instead of being recorded as a timeout.
 
 ### Security

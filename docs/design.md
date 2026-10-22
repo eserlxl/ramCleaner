@@ -68,7 +68,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    `python3 -c` code becomes `python3`). It then says the youngest member has been
    `running for at least` a whole number of minutes under 1 h, hours under 48 h, otherwise days.
    The finding key keeps the executable and the full argument list, so the shorter reason does
-   not change `ignored.json`. Chromium and Electron child processes (a `--type=` argument) and
+   not change `ignored.json`. Chromium and Electron child processes (`--type=` set to `renderer`,
+   `gpu-process`, `utility`, `zygote`, `crashpad-handler`, `broker`, or `ppapi`) and
    Firefox content processes (`-contentproc`) are never clones: each is an open tab or window.
 2. **Unreaped zombies.** A zombie whose parent is alive and that has been a zombie in two scans in
    a row; the fix is on the parent, so the finding names the parent.
@@ -76,7 +77,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    `history_hours` window (default 24 h, at least 4 recorded scans plus the current sample) with no
    step shrinking by more than 1 % of the previous size. The growth must already reach
    `min_growth_mb` in the last recorded scan. Chromium and Electron child processes (a
-   `--type=` argument) and Firefox content processes (`-contentproc`) are excluded. History lives in
+   `--type=` argument set to `renderer`, `gpu-process`, `utility`, `zygote`, `crashpad-handler`,
+   `broker`, or `ppapi`) and Firefox content processes (`-contentproc`) are excluded. History lives in
    `$XDG_STATE_HOME/ramcleaner/history.json` (default `~/.local/state/ramcleaner/`), pruned to the
    window. When `/proc/sys/kernel/random/boot_id` is readable, growth and zombie persistence use
    only history entries from that boot; entries from another boot, or recorded without a boot id,
