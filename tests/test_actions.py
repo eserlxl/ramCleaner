@@ -184,6 +184,64 @@ class ActionsTest(unittest.TestCase):
             ],
         )
 
+    def test_exit_during_sigterm_grace_counts_as_stopped(self) -> None:
+        self.ignore_sigterm.add(11)
+
+        def sleep(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if len(self.sleeps) == 1:
+                shutil.rmtree(self.proc_root / "11")
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.sleeps, [0.2])
+        self._assert_stop_partition(result)
+
+    def test_exit_during_post_sigkill_wait_counts_as_stopped(self) -> None:
+        self.ignore_sigterm.add(11)
+
+        def send(token: int, sig: int) -> None:
+            if sig == signal.SIGKILL:
+                self.signals.append((self.token_to_pid[token], sig))
+            else:
+                self.fake_send_signal(token, sig)
+
+        def sleep(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if (11, signal.SIGKILL) in self.signals:
+                pid_dir = self.proc_root / "11"
+                if pid_dir.exists():
+                    shutil.rmtree(pid_dir)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "SIGTERM+SIGKILL")
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertIn((11, signal.SIGKILL), self.signals)
+        self._assert_stop_partition(result)
+
     def test_reused_or_gone_pid_is_skipped_and_never_signaled(self) -> None:
         write_proc(self.proc_root, {**self.specs[0], "start_ticks": 999})
         result = self.stop()
@@ -328,6 +386,16 @@ class ActionsTest(unittest.TestCase):
             self.runs,
             [(["codex", "app-server", "daemon", "stop"], False, 60)],
         )
+        self.assertEqual(self.signals, [])
+
+    def test_stop_rule_preserves_quoted_argument(self) -> None:
+        config = Config(
+            stop_rules=(("start\\.mjs", 'stopper --name "two words"'),)
+        )
+        result = self.stop(config=config)
+        self.assertEqual(self.runs, [(["stopper", "--name", "two words"], False, 60)])
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
         self.assertEqual(self.signals, [])
 
     def test_first_matching_stop_rule_wins(self) -> None:
