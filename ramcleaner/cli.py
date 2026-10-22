@@ -221,8 +221,10 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
                 pass
             else:
                 if completed.returncode == 0 and not any(
-                    line.startswith(("DISPLAY=", "WAYLAND_DISPLAY="))
-                    for line in completed.stdout.splitlines()
+                    key in ("DISPLAY", "WAYLAND_DISPLAY") and value
+                    for key, _, value in (
+                        line.partition("=") for line in completed.stdout.splitlines()
+                    )
                 ):
                     print(
                         "display: none in the systemd user session (warning: Hide... "

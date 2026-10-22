@@ -863,9 +863,13 @@ class CheckTest(unittest.TestCase):
                 self.assertNotIn("display:", out)
 
     def test_missing_display_only_warns(self) -> None:
-        for missing, expected_rc in (((), 0), (("notify-send",), 1)):
-            with self.subTest(missing=missing):
-                rc, out = self._check(missing=missing, environment="PATH=/usr/bin\n")
+        for missing, expected_rc, environment in (
+            ((), 0, "PATH=/usr/bin\n"),
+            (("notify-send",), 1, "PATH=/usr/bin\n"),
+            ((), 0, "DISPLAY=\nWAYLAND_DISPLAY=\n"),
+        ):
+            with self.subTest(missing=missing, environment=environment):
+                rc, out = self._check(missing=missing, environment=environment)
                 self.assertEqual(rc, expected_rc)
                 self.assertIn(
                     "display: none in the systemd user session (warning: Hide... "
