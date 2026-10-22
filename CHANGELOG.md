@@ -17,12 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ramcleaner ignored --clear-key KEY` removes one stored suppression and leaves the other hides in place.
 - `ramcleaner report --growth-history` prints the RSS + swap samples behind each growth finding.
 - The `d` answer in `ramcleaner clean` shows the samples behind a growth finding.
-- `ramcleaner check` reports the config path and parse result, whether `notify-send` (required) and `zenity` are on `PATH`, whether `ramcleaner-watch.timer` is active, and the status of the last `ramcleaner-watch.service` run (finished, failed, or not yet run), without scanning or touching state files.
+- `ramcleaner check` reports the config path and parse result, whether `notify-send` (required) and `zenity` are on `PATH`, whether `ramcleaner-watch.timer` is active, and the status of the last `ramcleaner-watch.service` run (finished, failed, or not yet run), and warns when the systemd user session has no DISPLAY or WAYLAND_DISPLAY for zenity, without scanning or touching state files.
 
 ### Changed
 
 - Idle clones are grouped by the executable and the whole argument list, so programs that share an option value (`python3 -W ignore a.py` and `b.py`) are no longer one finding. Existing idle-clones hides stop matching and the finding is asked once more.
 - Plain child cgroups of a service outside `app.slice`, `session.slice`, and `background.slice` are attributed to that service. Owner rows and `other-user:<owner_cgroup>` suppression keys change, so existing hides for those warnings stop matching and the warning is asked once more.
+- Growth reasons end with the time the samples span (for example `across 5 scans in 2 h`).
 
 ### Fixed
 

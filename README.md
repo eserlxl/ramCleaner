@@ -25,7 +25,7 @@ ramcleaner check
 ramcleaner report
 ```
 
-`ramcleaner check` reports the config path, missing `notify-send` or `zenity`, whether the watch timer is active, and how the last `ramcleaner-watch.service` run ended, without scanning.
+`ramcleaner check` reports the config path, missing `notify-send` or `zenity`, a systemd user session without a display for `zenity`, whether the watch timer is active, and how the last `ramcleaner-watch.service` run ended, without scanning.
 
 ## Install
 

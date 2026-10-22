@@ -84,7 +84,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
 3. **Growth.** A process whose RSS + swap grew by at least `min_growth_mb` (default 512) over the
    `history_hours` window (default 24 h, at least 4 recorded scans plus the current sample) with no
    step shrinking by more than 1 % of the previous size. The growth must already reach
-   `min_growth_mb` in the last recorded scan. Chromium and Electron child processes (a
+   `min_growth_mb` in the last recorded scan. The reason names the span from the first recorded
+   sample to the current scan (`across 5 scans in 2 h`). Chromium and Electron child processes (a
    `--type=` argument set to `renderer`, `gpu-process`, `utility`, `zygote`, `crashpad-handler`,
    `broker`, or `ppapi`) and Firefox content processes (`-contentproc`) are excluded. History lives in
    `$XDG_STATE_HOME/ramcleaner/history.json` (default `~/.local/state/ramcleaner/`), pruned to the
@@ -149,7 +150,9 @@ Stopping is per finding and only after approval.
   clears only the suppression with that stored key, also under `watch.lock`.
 - `ramcleaner check` — first-run setup, one line each: the config path, or the config error when
   it does not load; `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is
-  active; and, when `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. Exits 1 when `config.toml` is invalid or `notify-send` is
+  active; and, when `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. When `zenity`
+  is found but the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY`, it prints a
+  `display:` warning. Exits 1 when `config.toml` is invalid or `notify-send` is
   missing, else 0, including when only warnings were printed. Never scans processes, sends
   notifications, or reads or creates state files.
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
