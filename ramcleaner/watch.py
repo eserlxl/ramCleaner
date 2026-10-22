@@ -287,6 +287,8 @@ def run_watch(
                 if finding.rule == "other-user":
                     continue
                 result = stopper(finding, config, proc_root=args_like.proc_root)
+                # Journal captures stdout; the notification is transient.
+                print(f"{finding.owner_label}: {format_stop_result(result)}")
                 summary = (
                     f"{finding.owner_label}: stopped {len(result.stopped)} processes"
                 )

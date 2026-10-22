@@ -60,8 +60,13 @@ class _FakeNotifier:
 
 
 class _FakeStopper:
-    def __init__(self, still_alive: tuple[int, ...] = ()) -> None:
+    def __init__(
+        self,
+        still_alive: tuple[int, ...] = (),
+        skipped: tuple[tuple[int, str], ...] = (),
+    ) -> None:
         self.still_alive = still_alive
+        self.skipped = skipped
         self.calls: list[tuple[Finding, Config, object]] = []
 
     def __call__(
@@ -77,7 +82,7 @@ class _FakeStopper:
             method="SIGTERM",
             stopped=(10, 11, 12, 13),
             still_alive=self.still_alive,
-            skipped=(),
+            skipped=self.skipped,
         )
 
 
@@ -536,12 +541,16 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(notifier.asked), 1)
 
     def test_stop_action_calls_stopper_and_informs_and_reports_survivors(self) -> None:
-        for still_alive, expected_rc in (((), 0), ((14,), 1)):
-            with self.subTest(still_alive=still_alive):
+        cases = (
+            ((), (), 0),
+            ((14,), ((16, "protected"),), 1),
+        )
+        for still_alive, skipped, expected_rc in cases:
+            with self.subTest(still_alive=still_alive, skipped=skipped):
                 self.ignored_file.unlink(missing_ok=True)
                 self.history_file.unlink(missing_ok=True)
                 notifier = _FakeNotifier("stop")
-                stopper = _FakeStopper(still_alive=still_alive)
+                stopper = _FakeStopper(still_alive=still_alive, skipped=skipped)
 
                 stdout = io.StringIO()
                 with redirect_stdout(stdout):
@@ -562,9 +571,14 @@ class WatchTest(unittest.TestCase):
                 self.assertNotIn("still_alive", body)
                 stopped = "4 processes stopped: 10, 11, 12, 13. Method: SIGTERM."
                 if still_alive:
-                    self.assertEqual(body, f"{stopped} Still running: 14.")
+                    body_text = f"{stopped} Still running: 14. Skipped: 16 (protected)."
                 else:
-                    self.assertEqual(body, stopped)
+                    body_text = stopped
+                self.assertEqual(body, body_text)
+                self.assertIn(
+                    f"org.kde.yakuake tab 850422: {body_text}",
+                    stdout.getvalue(),
+                )
                 self.assertFalse(self.ignored_file.exists())
 
     def test_timeout_outcome_neither_stops_nor_suppresses_and_passes_configured_timeout(
@@ -649,6 +663,8 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(load_ignored(self.ignored_file), {})
         self.assertIn("later, will ask again", stdout1.getvalue())
         self.assertIn("later, will ask again", stdout2.getvalue())
+        self.assertNotIn("processes stopped", stdout1.getvalue())
+        self.assertNotIn("processes stopped", stdout2.getvalue())
 
     def test_other_user_warning_is_sent_without_stop_action(self) -> None:
         args, _key = self._other_user_args()
