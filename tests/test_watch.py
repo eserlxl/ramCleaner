@@ -308,6 +308,53 @@ class WatchTest(unittest.TestCase):
         self.assertIn("idle-clones", stdout.getvalue())
         self.assertIn("session locked, will ask again\n", stdout.getvalue())
 
+    def test_quiet_hours_record_history_without_asking(self) -> None:
+        cases = (
+            (("22:00", "07:00"), 23, 30, True),
+            (("22:00", "07:00"), 3, 0, True),
+            (("22:00", "07:00"), 7, 0, False),
+            (("22:00", "07:00"), 12, 0, False),
+            (("09:00", "17:00"), 9, 0, True),
+            (("09:00", "17:00"), 16, 59, True),
+            (("09:00", "17:00"), 17, 0, False),
+            (("09:00", "17:00"), 8, 59, False),
+            ((), 3, 0, False),
+        )
+        for quiet_hours, hour, minute, quiet in cases:
+            with self.subTest(quiet_hours=quiet_hours, hour=hour, minute=minute):
+                self.history_file.unlink(missing_ok=True)
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                original = '{"expired": 1, "active": 9999999999}\n'
+                self.ignored_file.write_text(original, encoding="utf-8")
+                # A naive datetime is local time, so the case holds in every TZ.
+                stamp = datetime(2026, 1, 15, hour, minute).timestamp()
+                notifier = _FakeNotifier("stop")
+                stopper = _FakeStopper()
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    rc = run_watch(
+                        self._args(),
+                        Config(quiet_hours=quiet_hours),
+                        notifier=notifier,
+                        stopper=stopper,
+                        now=lambda stamp=stamp: stamp,
+                    )
+                self.assertEqual(rc, 0)
+                history = load_history(self.history_file)
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["time"], stamp)
+                self.assertIn("idle-clones", stdout.getvalue())
+                if quiet:
+                    self.assertIn("quiet hours, will ask again\n", stdout.getvalue())
+                    self.assertEqual(notifier.asked, [])
+                    self.assertEqual(notifier.informed, [])
+                    self.assertEqual(stopper.calls, [])
+                    self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+                else:
+                    self.assertNotIn("quiet hours", stdout.getvalue())
+                    self.assertEqual(len(notifier.asked), 1)
+                    self.assertNotEqual(stopper.calls, [])
+
     def test_session_locked_probe_parses_loginctl(self) -> None:
         cases = [
             ("c1\n", "yes\n", True),

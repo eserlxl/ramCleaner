@@ -186,6 +186,18 @@ def _session_locked(run=subprocess.run) -> bool:
         return False
 
 
+def _in_quiet_hours(stamp: float, quiet_hours: tuple[str, ...]) -> bool:
+    if not quiet_hours:
+        return False
+    local = time.localtime(stamp)
+    minute = local.tm_hour * 60 + local.tm_min
+    start, end = (int(bound[:2]) * 60 + int(bound[3:]) for bound in quiet_hours)
+    if start < end:
+        return start <= minute < end
+    # A start later than the end spans midnight.
+    return minute >= start or minute < end
+
+
 def run_watch(
     args_like: Any,
     config: Config,
@@ -273,6 +285,10 @@ def run_watch(
 
         if session_locked():
             print("session locked, will ask again")
+            return 0
+
+        if _in_quiet_hours(stamp, config.quiet_hours):
+            print("quiet hours, will ask again")
             return 0
 
         answers = notifier.ask(pending, config.ask_timeout_minutes * 60)

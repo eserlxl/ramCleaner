@@ -29,6 +29,10 @@
 # Send an information notification for other users' owners.
 # other_users_notify = true
 
+# Daily local [start, end) window when ramcleaner watch records history but asks nothing.
+# quiet_hours = []
+## quiet_hours = ["22:00", "07:00"]
+
 # Extra comm names that are never reported or stopped.
 # protected = []
 ## protected = ["my-daemon"]

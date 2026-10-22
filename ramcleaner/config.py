@@ -27,7 +27,10 @@ _INT_MINIMUMS: dict[str, int] = {
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify"})
-_ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {"protected", "protected_commands", "stop_rules"}
+_ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {
+    "protected", "protected_commands", "stop_rules", "quiet_hours",
+}
+_HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
 
 @dataclass(frozen=True)
@@ -45,6 +48,7 @@ class Config:
     protected: tuple[str, ...] = ()
     stop_rules: tuple[tuple[str, str], ...] = ()
     protected_commands: tuple[tuple[str, ...], ...] = ()
+    quiet_hours: tuple[str, ...] = ()
 
 
 def _default_config_path() -> Path:
@@ -146,6 +150,17 @@ def load_config(path: str | Path | None = None) -> Config:
                     "Expected list of non-empty lists of strings for key 'protected_commands'"
                 )
             kwargs["protected_commands"] = tuple(tuple(prefix) for prefix in val)
+        elif key == "quiet_hours":
+            if val != [] and not (
+                isinstance(val, list)
+                and len(val) == 2
+                and all(isinstance(bound, str) and _HHMM.fullmatch(bound) for bound in val)
+                and val[0] != val[1]
+            ):
+                raise ConfigError(
+                    "Expected [] or two different \"HH:MM\" strings for key 'quiet_hours'"
+                )
+            kwargs["quiet_hours"] = tuple(val)
         elif key == "stop_rules":
             kwargs["stop_rules"] = _parse_stop_rules(val)
 

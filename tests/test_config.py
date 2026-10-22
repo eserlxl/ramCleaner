@@ -29,6 +29,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.protected, ())
             self.assertEqual(cfg.protected_commands, ())
             self.assertEqual(cfg.stop_rules, ())
+            self.assertEqual(cfg.quiet_hours, ())
 
     def test_valid_config_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -69,6 +70,29 @@ class ConfigTest(unittest.TestCase):
                 with self.subTest(value=value):
                     cfg_path.write_text(f"protected_commands = {value}\n", encoding="utf-8")
                     with self.assertRaisesRegex(ConfigError, "protected_commands"):
+                        load_config(cfg_path)
+
+    def test_quiet_hours_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value, expected in (
+                ("[]", ()),
+                ('["09:00", "17:30"]', ("09:00", "17:30")),
+                ('["22:00", "07:00"]', ("22:00", "07:00")),
+                ('["00:00", "23:59"]', ("00:00", "23:59")),
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"quiet_hours = {value}\n", encoding="utf-8")
+                    self.assertEqual(load_config(cfg_path).quiet_hours, expected)
+            for value in (
+                '["22:00", "22:00"]', '["22:00"]', '["22:00", "07:00", "08:00"]',
+                '"22:00"', "1", "{}", '["24:00", "07:00"]', '["22:60", "07:00"]',
+                '["9:00", "17:00"]', '["09:00:00", "17:00"]', '["22:00", 7]',
+                '["", "07:00"]', '["22:00", "07:00\\n"]',
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"quiet_hours = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "quiet_hours"):
                         load_config(cfg_path)
 
     def test_unknown_key_raises_config_error(self) -> None:
