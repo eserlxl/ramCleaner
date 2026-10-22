@@ -49,6 +49,28 @@ class ProcscanTest(unittest.TestCase):
             self.assertEqual(p.cpu_ticks, 150)
             self.assertEqual(p.start_ticks, 98765)
 
+    def test_cgroup_uses_the_unified_line_on_hybrid_hosts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [{"pid": 10, "comm": "foo", "uid": 1000}])
+            (proc_root / "10/cgroup").write_text(
+                "1:name=systemd:/user.slice/x.scope\n0::/app.slice/app-foo-1.scope\n",
+                encoding="utf-8",
+            )
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(procs[10].cgroup, "/app.slice/app-foo-1.scope")
+
+    def test_garbled_stat_skips_only_that_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(
+                tmp,
+                [
+                    {"pid": 10, "comm": "alive", "uid": 1000},
+                    {"pid": 11, "comm": "broken", "uid": 1000},
+                ],
+            )
+            (proc_root / "11/stat").write_text("11 (broken) S\n", encoding="utf-8")
+            self.assertEqual(set(scan_processes(proc_root=proc_root, uid=1000)), {10})
+
     def test_vanished_pid_without_status_is_skipped(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(
