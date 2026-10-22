@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Hide and dismissal durations start when notifications are answered, so time spent waiting for an answer no longer shortens them.
 - Browser-child exclusions match only Chromium's known `--type=` values, so other programs using options such as `--type=batch` are checked for idle clones and growth.
 - A Stop or Hide click that arrives while a Hide or Details dialog runs to the ask deadline is kept instead of being recorded as a timeout.
+- A Stop click on a popup that was still open at the last poll, and that exits while a later Hide or Details dialog runs to the ask deadline, is kept instead of being recorded as a timeout.
 
 ### Security
 

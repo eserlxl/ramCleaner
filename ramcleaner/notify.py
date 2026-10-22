@@ -289,10 +289,29 @@ class NotifySend:
             if time.monotonic() >= deadline:
                 break
             time.sleep(0.2)
+        # A popup already copied to `still` is not polled again after the deadline
+        # break, so an answer that arrived during a dialog would be discarded.
         for finding, proc in pending:
-            proc.kill()
-            proc.communicate()
-            answers[finding.key] = "timeout"
+            key = finding.key
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+                answers[key] = "timeout"
+                continue
+            stdout, _ = proc.communicate()
+            if proc.returncode != 0:
+                answers[key] = "unavailable"
+                if warning is None:
+                    warning = f"Warning: notify-send exited with status {proc.returncode}"
+            else:
+                answer = (stdout or "").strip()
+                # No ask time remains for another Hide or Details dialog.
+                if answer == "hide":
+                    answers[key] = "timeout"
+                elif answer == "details":
+                    answers[key] = "later"
+                else:
+                    answers[key] = answer
 
         if warning is not None:
             print(warning, file=sys.stderr)
