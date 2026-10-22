@@ -398,7 +398,9 @@ class DetectTest(unittest.TestCase):
                 self.assertEqual(finding.key, "growth:10:100")
                 self.assertEqual(finding.pids, (10,))
                 self.assertEqual(finding.procs, (proc,))
-                self.assertIn("512.0 MB", finding.reason)
+                self.assertEqual(
+                    finding.reason, "RSS + swap grew by 512.0 MB across 5 scans in 6 min",
+                )
 
     def test_growth_finding_carries_its_samples(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)

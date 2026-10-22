@@ -219,7 +219,7 @@ def detect(
                 rss_kb=proc.rss_kb,
                 swap_kb=proc.swap_kb,
                 reason=f"RSS + swap grew by {(sizes[-1] - sizes[0]) / 1024:.1f} MB "
-                       f"across {len(sizes)} scans",
+                       f"across {len(sizes)} scans in {format_age(now - recorded[0][0])}",
                 procs=(proc,),
                 samples=(*recorded, (now, live_kb)),
             ))
