@@ -328,6 +328,48 @@ class CleanTest(unittest.TestCase):
                 self.assertNotIn("\x1b", stdout.getvalue())
                 self.assertNotIn("\x9b", stdout.getvalue())
 
+    def test_clean_history_note_counts_only_recent_scans(self) -> None:
+        empty_proc, empty_cg = build_tree(self.root / "empty", [])
+        history_path = self.root / "history.json"
+        now = 1_700_000_000
+        for recent, ages in (
+            (3, (60, 120, 180, 25 * 3600)),
+            (4, (60, 120, 180, 240)),
+        ):
+            with self.subTest(recent=recent):
+                entries = [
+                    {"time": now - age, "procs": {}, "zombies": [], "boot_id": "boot-fixture"}
+                    for age in ages
+                ]
+                history_path.write_text(json.dumps(entries), encoding="utf-8")
+                stdout = io.StringIO()
+                stderr = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.time.time", return_value=now),
+                    redirect_stdout(stdout),
+                    redirect_stderr(stderr),
+                ):
+                    rc = main(
+                        [
+                            "clean",
+                            "--interval",
+                            "0",
+                            "--proc-root",
+                            str(empty_proc),
+                            "--cgroup-root",
+                            str(empty_cg),
+                            "--history-file",
+                            str(history_path),
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                self.assertEqual(stdout.getvalue().strip(), "Findings: none")
+                if recent == 3:
+                    self.assertIn("Note: 3 of 4 watch scans", stderr.getvalue())
+                else:
+                    self.assertNotIn("Note:", stderr.getvalue())
+
     def test_clean_history_note_when_scans_under_four(self) -> None:
         empty_proc, empty_cg = build_tree(self.root / "empty", [])
         stdout = io.StringIO()
