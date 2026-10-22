@@ -563,6 +563,79 @@ class ActionsTest(unittest.TestCase):
         self.assertIn((11, signal.SIGKILL), self.signals)
         self._assert_stop_partition(result)
 
+    def test_force_survivor_exiting_before_sigkill_counts_as_stopped(self) -> None:
+        self.ignore_sigterm.update({10, 11})
+
+        def ending_10_at_grace(kind: str):
+            ended = False
+
+            # Fires on the deadline check, after the grace wait already counted 10 alive.
+            def monotonic() -> float:
+                nonlocal ended
+                if self.now >= 1.0 and not ended:
+                    ended = True
+                    if kind == "gone":
+                        shutil.rmtree(self.proc_root / "10")
+                    else:
+                        write_proc(self.proc_root, {**self.specs[0], "state": "Z", "cmdline": ()})
+                return self.now
+
+            return monotonic
+
+        for kind in ("gone", "zombie"):
+            with self.subTest(kind=kind):
+                for spec in self.specs:
+                    write_proc(self.proc_root, spec)
+                self.now = 0.0
+                self.signals.clear()
+                self.opened_tokens.clear()
+                self.closed_tokens.clear()
+                result = stop_finding(
+                    self.finding,
+                    Config(term_timeout=1),
+                    proc_root=self.proc_root,
+                    force=True,
+                    pidfd_open=self.fake_pidfd_open,
+                    send_signal=self.fake_send_signal,
+                    close=self.fake_close,
+                    run=self.fake_run,
+                    sleep=self.fake_sleep,
+                    monotonic=ending_10_at_grace(kind),
+                )
+                self.assertEqual(result.method, "SIGTERM+SIGKILL")
+                self.assertEqual(result.stopped, (10, 11))
+                self.assertEqual(result.still_alive, ())
+                self.assertEqual(result.skipped, ())
+                self.assertNotIn((10, signal.SIGKILL), self.signals)
+                self._assert_stop_partition(result)
+
+    def test_force_sigkill_on_an_exited_pid_counts_as_stopped(self) -> None:
+        self.ignore_sigterm.update({10, 11})
+
+        def send(token: int, sig: int) -> None:
+            if sig == signal.SIGKILL and self.token_to_pid[token] == 10:
+                shutil.rmtree(self.proc_root / "10")
+                raise ProcessLookupError(10)
+            self.fake_send_signal(token, sig)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "SIGTERM+SIGKILL")
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ())
+        self._assert_stop_partition(result)
+
 
 if __name__ == "__main__":
     unittest.main()
