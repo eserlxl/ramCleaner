@@ -8,6 +8,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -1970,6 +1971,23 @@ class NotifySendTest(unittest.TestCase):
             NotifySend(dialog_runner=runner).ask([finding], 30)
 
         self.assertIn("--text=Hide &lt;b&gt;clamav&lt;/b&gt; (1 MB) for:", seen)
+
+    def test_spawn_dialog_returns_decoded_text(self) -> None:
+        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True):
+            completed = notify_module._spawn_dialog(
+                [sys.executable, "-c", "print('6 hours')"], 10.0
+            )
+
+        self.assertEqual(completed.returncode, 0)
+        self.assertIsInstance(completed.stdout, str)
+        self.assertEqual(completed.stdout, "6 hours\n")
+
+    def test_spawn_dialog_without_a_display_raises(self) -> None:
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            self.assertRaisesRegex(OSError, "^no display$"),
+        ):
+            notify_module._spawn_dialog([sys.executable, "-c", "print('6 hours')"], 10.0)
 
     def test_hide_dialog_without_a_display_falls_back_instead_of_cancelling(self) -> None:
         environ = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
