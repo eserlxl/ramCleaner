@@ -98,7 +98,7 @@ When a step does not match this guide, record:
 - The finding line printed by `watch`, or the fact that it printed nothing before exiting.
 - Whether a notification appeared, which action was clicked, the Hide duration if any, and any `Warning:` line (`notify-send` unavailable or failed, `zenity` unavailable or failed, or `another watch is running`).
 - The `ignored` listing before `--clear`.
-- After **Stop**: the follow-up text (`stopped=` and `still_alive=`) and whether the four PIDs were still alive.
+- After **Stop**: the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence; `watch` prints the same line to the journal) and whether the four PIDs were still alive.
 - When no idle-clones finding appears: state, RSS, and cgroup of the four PIDs, whether they were all started in one tab, and whether the shell running `watch` had `XDG_CONFIG_HOME` pointing at the throwaway config (`min_age_hours = 0`).
 
 ## Cleanup
