@@ -133,6 +133,12 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
         if svc_idx is not None and svc_name is not None:
             owner_cg = "/" + "/".join(parts[: svc_idx + 1])
             return Owner(app=None, unit=svc_name, tab=None), owner_cg
+    else:
+        # A service's delegated child cgroups are still that service's memory.
+        for idx in range(len(parts) - 2, -1, -1):
+            if parts[idx].endswith(".service"):
+                owner_cg = "/" + "/".join(parts[: idx + 1])
+                return Owner(app=None, unit=parts[idx], tab=None), owner_cg
 
     owner_cg = "/" + "/".join(parts)
     return Owner(app=None, unit=parts[-1], tab=None), owner_cg

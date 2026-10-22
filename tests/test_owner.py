@@ -74,6 +74,17 @@ class OwnerTest(unittest.TestCase):
             Owner(app=None, unit="session-2.scope", tab=None),
         )
 
+        self.assertEqual(
+            resolve_owner("/system.slice/foo.service"),
+            (Owner(app=None, unit="foo.service", tab=None), "/system.slice/foo.service"),
+        )
+
+    def test_children_of_one_system_service_share_its_owner(self) -> None:
+        worker = "/system.slice/worker.service"
+        expected = (Owner(app=None, unit="worker.service", tab=None), worker)
+        self.assertEqual(resolve_owner(worker + "/a"), expected)
+        self.assertEqual(resolve_owner(worker + "/b"), expected)
+
     def test_label_escapes_control_characters_from_cgroup_name(self) -> None:
         raw = "\x1b]0;pwned\x07"
         cgroup = f"/user.slice/user-1000.slice/{raw}"
