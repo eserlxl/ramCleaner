@@ -88,7 +88,7 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.swap_kb, 5 * 64 * 1024)
         self.assertEqual(
             finding.key,
-            f"idle-clones:{self.cgroup}:{('bun', ('--silent', '/opt/context-mode/start.mjs'))}",
+            f"idle-clones:{self.cgroup}:{('/usr/bin/bun', ('--silent', '/opt/context-mode/start.mjs'))}",
         )
         self.assertEqual(
             finding.reason,
@@ -97,6 +97,33 @@ class DetectTest(unittest.TestCase):
         changed = {pid: replace(proc, rss_kb=proc.rss_kb + 1)
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
+
+    def test_idle_clones_with_different_executable_paths_stay_apart(self) -> None:
+        procs = {
+            pid: replace(self.procs[pid], comm="helper", cmdline=(executable, "--worker"))
+            for pid, executable in zip(
+                range(10, 14), ("/opt/a/helper", "/opt/a/helper", "/opt/b/helper", "/opt/b/helper"),
+            )
+        }
+        self.assertEqual(self.findings(first=procs, second=procs), [])
+        findings = self.findings(
+            first=procs, second=procs, config=Config(min_clones=2, min_group_mb=0),
+        )
+        self.assertEqual([finding.pids for finding in findings], [(10, 11), (12, 13)])
+        self.assertEqual(
+            [finding.key for finding in findings],
+            [f"idle-clones:{self.cgroup}:{(executable, ('--worker',))}"
+             for executable in ("/opt/a/helper", "/opt/b/helper")],
+        )
+        for finding in findings:
+            self.assertEqual(
+                finding.reason, "2 idle copies of helper, running for at least 27 h",
+            )
+
+    def test_idle_clones_without_cmdline_use_comm(self) -> None:
+        procs = {pid: replace(proc, cmdline=()) for pid, proc in self.procs.items()}
+        finding, = self.findings(first=procs, second=procs)
+        self.assertEqual(finding.key, f"idle-clones:{self.cgroup}:{('bun', ())}")
 
     def test_different_argument_lists_are_not_one_idle_clone_group(self) -> None:
         different = {
@@ -121,7 +148,7 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.pids, (10, 11, 12, 13))
         self.assertEqual(
             finding.key,
-            f"idle-clones:{self.cgroup}:{('python3', ('-W', 'ignore', 'a.py'))}",
+            f"idle-clones:{self.cgroup}:{('/usr/bin/python3', ('-W', 'ignore', 'a.py'))}",
         )
         self.assertEqual(
             finding.reason,
@@ -140,7 +167,7 @@ class DetectTest(unittest.TestCase):
         self.assertNotIn("\x9b", format_finding(finding))
         self.assertEqual(
             finding.key,
-            f"idle-clones:{self.cgroup}:{('b' + chr(0x1b) + '[2Jun', cmdline[1:])}",
+            f"idle-clones:{self.cgroup}:{(cmdline[0], cmdline[1:])}",
         )
         self.assertEqual(finding.procs[0].cmdline, cmdline)
 
@@ -196,7 +223,7 @@ class DetectTest(unittest.TestCase):
         )
         self.assertEqual(
             finding.key,
-            f"idle-clones:{self.cgroup}:{('python3', ('-c', code))}",
+            f"idle-clones:{self.cgroup}:{('/usr/bin/python3', ('-c', code))}",
         )
         self.assertIn(code, finding.key)
 

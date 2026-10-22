@@ -112,7 +112,7 @@ def detect(
             and not _is_browser_child(proc)
         ):
             _, owner_cgroup = resolve_owner(proc.cgroup)
-            executable, _ = command_key(proc)
+            executable = proc.cmdline[0] if proc.cmdline else proc.comm
             # A flag value is not the program: -W ignore a.py and -W ignore b.py stay apart.
             clones.setdefault(
                 (owner_cgroup, executable, tuple(proc.cmdline[1:])),

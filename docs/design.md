@@ -58,16 +58,17 @@ A scan takes two samples `--interval` seconds apart (default 2.0; CPU ticks need
 Every rule yields findings
 with an id, the processes involved, their RSS and swap, and a one-line reason.
 
-1. **Idle clones.** Group processes by owner cgroup, executable, and the full argument list
-   (`cmdline` after the executable). Copies that differ in any argument do not share a key.
+1. **Idle clones.** Group processes by owner cgroup, full executable path (`cmdline[0]`, or
+   `comm` when `cmdline` is empty), and the full argument list (`cmdline` after the executable).
+   Copies that differ in executable path or any argument do not share a key.
    A group is a finding when it has at least `min_clones` members (default 4) that are idle
    (no CPU ticks between the two samples), older than `min_age_hours` (default 6 h), and whose
    RSS + swap totals at least `min_group_mb` (default 1024). Only the idle members are proposed
-   for stopping. The reason names a short command: the executable plus the script basename when
+   for stopping. The reason names a short command: the executable basename plus the script basename when
    that basename has no whitespace and is at most 40 characters (`bun start.mjs` stays;
    `python3 -c` code becomes `python3`). It then says the youngest member has been
    `running for at least` a whole number of minutes under 1 h, hours under 48 h, otherwise days.
-   The finding key keeps the executable and the full argument list, so the shorter reason does
+   The finding key keeps the full executable path and the full argument list, so the shorter reason does
    not change `ignored.json`. Chromium and Electron child processes (`--type=` set to `renderer`,
    `gpu-process`, `utility`, `zygote`, `crashpad-handler`, `broker`, or `ppapi`) and
    Firefox content processes (`-contentproc`) are never clones: each is an open tab or window.
@@ -85,7 +86,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    are ignored. When that boot id is known, zombie and growth suppression keys are
    `zombie:<boot_id>:<pid>:<start_ticks>` and `growth:<boot_id>:<pid>:<start_ticks>`; without one
    they stay `zombie:<pid>:<start_ticks>` and `growth:<pid>:<start_ticks>`. Idle-clones keys name an
-   owner cgroup, the executable, and the full argument list, and stay independent of the boot.
+   owner cgroup, the full executable path (or `comm` when `cmdline` is empty), and the full
+   argument list, and stay independent of the boot.
    An `ignored.json` entry in the previous zombie or growth form, or in the previous idle-clones
    form (executable plus the first non-option argument), stops matching and expires, so the
    finding is asked once more.
