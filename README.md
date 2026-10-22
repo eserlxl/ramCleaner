@@ -80,7 +80,7 @@ systemctl --user enable --now ramcleaner-watch.timer
 | [docs/design.md](docs/design.md) | Architecture, `/proc` and cgroup v2 data sources, owner attribution, detection rules, and stopping logic. |
 | [docs/packaging.md](docs/packaging.md) | AURGen recipe `aur/aurgen.install.yaml` for the [`ramcleaner`](https://aur.archlinux.org/packages/ramcleaner) AUR package, local test, and the release and publish steps. |
 | [CHANGELOG.md](CHANGELOG.md) | Release notes in Keep a Changelog form; the `[Unreleased]` section is renamed when a version is tagged. |
-| [Makefile](Makefile) | Build, install, uninstall, test, and lint targets. |
+| [Makefile](Makefile) | Install, uninstall, test, check-package, and lint targets. |
 | [tests/](tests/) | Unit and fixture tests (`tests/fakeproc.py` builds synthetic `/proc` and cgroup trees). |
 
 ## Development
