@@ -10,12 +10,14 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import ramcleaner
 from ramcleaner.cli import main
+from ramcleaner.detect import format_size
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
 
@@ -184,6 +186,71 @@ class ReportTest(unittest.TestCase):
         after = history.stat()
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
         self.assertEqual(set(self.root.iterdir()), {proc_root, cgroup_root, history})
+
+    def test_report_growth_history_prints_samples(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [{"pid": 10, "comm": "grower", "rss_kb": 548 * 1024, "swap_kb": 64 * 1024,
+              "start_ticks": 100}],
+        )
+        now = 1_700_000_000
+        recorded = [
+            {"time": now - 400 + index * 100,
+             "procs": {"10:100": size * 1024}, "zombies": [], "boot_id": "boot-fixture"}
+            for index, size in enumerate((100, 200, 300, 612))
+        ]
+        entries = [
+            {"time": now - 250, "procs": {"11:100": 9 * 1024}, "zombies": [],
+             "boot_id": "boot-fixture"},
+            recorded[3], recorded[0], recorded[2], recorded[1],
+        ]
+        history = self.root / "history.json"
+        contents = json.dumps(entries)
+        history.write_text(contents, encoding="utf-8")
+        before = history.stat()
+        argv = [
+            "report", "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+            "--interval", "0", "--history-file", str(history),
+        ]
+        plain = io.StringIO()
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(plain),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(argv), 0)
+        sample_lines = [
+            f"  {datetime.fromtimestamp(entry['time']).isoformat(timespec='seconds')}"
+            f"  {format_size(entry['procs']['10:100'])}"
+            for entry in recorded
+        ]
+        sample_lines.append(f"  now  {format_size(612 * 1024)}")
+        flagged = io.StringIO()
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(flagged),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main([*argv, "--growth-history"]), 0)
+        plain_lines = plain.getvalue().splitlines()
+        flagged_lines = flagged.getvalue().splitlines()
+        growth_at = plain_lines.index(
+            next(line for line in plain_lines if line.startswith("growth ")),
+        )
+        self.assertEqual(flagged_lines[: growth_at + 1], plain_lines[: growth_at + 1])
+        self.assertEqual(
+            flagged_lines[growth_at + 1 : growth_at + 1 + len(sample_lines)],
+            sample_lines,
+        )
+        self.assertEqual(
+            flagged_lines[growth_at + 1 + len(sample_lines) :],
+            plain_lines[growth_at + 1 :],
+        )
+        self.assertEqual(history.read_text(encoding="utf-8"), contents)
+        after = history.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
 
     def test_report_honors_protected_config_and_samples_twice(self) -> None:
         proc_root, cgroup_root = build_tree(

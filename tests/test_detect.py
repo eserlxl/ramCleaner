@@ -386,6 +386,28 @@ class DetectTest(unittest.TestCase):
                 self.assertEqual(finding.procs, (proc,))
                 self.assertIn("512.0 MB", finding.reason)
 
+    def test_growth_finding_carries_its_samples(self) -> None:
+        proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
+        recorded = self.growth_history()
+        foreign = {"time": 1000000 - 250, "procs": {"11:100": 9 * 1024}, "zombies": []}
+        shared = {
+            "time": recorded[2]["time"],
+            "procs": {"11:100": 1, "10:100": recorded[2]["procs"]["10:100"]},
+            "zombies": [],
+        }
+        history = [foreign, recorded[3], recorded[0], shared, recorded[1]]
+        finding, = self.findings(second={10: proc}, history=history)
+        self.assertEqual(
+            finding.samples,
+            (
+                (recorded[0]["time"], 100 * 1024),
+                (recorded[1]["time"], 200 * 1024),
+                (recorded[2]["time"], 300 * 1024),
+                (recorded[3]["time"], 612 * 1024),
+                (1000000, proc.rss_kb + proc.swap_kb),
+            ),
+        )
+
     def test_growth_ignores_spike_only_in_fresh_sample(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         self.assertEqual(

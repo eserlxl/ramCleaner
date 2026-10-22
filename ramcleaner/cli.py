@@ -91,6 +91,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=15,
         help="Maximum number of owners to display (default: 15).",
     )
+    report_p.add_argument(
+        "--growth-history",
+        action="store_true",
+        help="Print the RSS + swap samples behind each growth finding.",
+    )
 
     clean_p = subparsers.add_parser(
         "clean",
@@ -278,6 +283,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("Findings:" if findings else "Findings: none")
             for finding in findings:
                 print(format_finding(finding))
+                if args.growth_history and finding.rule == "growth":
+                    # The last pair is the live sample, not a recorded scan.
+                    for stamp, kb in finding.samples[:-1]:
+                        when = datetime.fromtimestamp(stamp).isoformat(
+                            timespec="seconds",
+                        )
+                        print(f"  {when}  {format_size(kb)}")
+                    for _, kb in finding.samples[-1:]:
+                        print(f"  now  {format_size(kb)}")
             if note:
                 print(note, file=sys.stderr)
             return 0

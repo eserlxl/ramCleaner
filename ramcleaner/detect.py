@@ -21,6 +21,7 @@ class Finding:
     swap_kb: int
     reason: str
     procs: tuple[Proc, ...] = ()
+    samples: tuple[tuple[float, int], ...] = ()
 
 
 _PROTECTED_COMMS = frozenset({"systemd", "kwin_wayland", "plasmashell", "ksmserver"})
@@ -184,8 +185,14 @@ def detect(
     )
     for proc in eligible.values():
         identity = f"{proc.pid}:{proc.start_ticks}"
-        sizes = [entry["procs"][identity] for entry in recent if identity in entry["procs"]]
-        sizes.append(proc.rss_kb + proc.swap_kb)
+        recorded = [
+            (entry["time"], entry["procs"][identity])
+            for entry in recent
+            if identity in entry["procs"]
+        ]
+        live_kb = proc.rss_kb + proc.swap_kb
+        sizes = [size for _, size in recorded]
+        sizes.append(live_kb)
         if (
             len(sizes) >= 5
             and all(after * 100 >= before * 99 for before, after in pairwise(sizes))
@@ -208,6 +215,7 @@ def detect(
                 reason=f"RSS + swap grew by {(sizes[-1] - sizes[0]) / 1024:.1f} MB "
                        f"across {len(sizes)} scans",
                 procs=(proc,),
+                samples=(*recorded, (now, live_kb)),
             ))
 
     return sorted(findings, key=lambda finding: -(finding.rss_kb + finding.swap_kb))
