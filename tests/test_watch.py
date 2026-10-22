@@ -596,6 +596,16 @@ class WatchTest(unittest.TestCase):
         self.assertIn("Warning:", stderr.getvalue())
         self.assertEqual(len(notifier.asked), 1)
 
+    def test_load_ignored_rejects_malformed_entries_with_a_warning(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        for body in ("[]", '{"k": null}', '{"k": {"boot_id": 1}}', '{"k": Infinity}'):
+            with self.subTest(body=body):
+                self.ignored_file.write_text(body, encoding="utf-8")
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    self.assertEqual(load_ignored(self.ignored_file), {})
+                self.assertIn("Warning: cannot read ignored", stderr.getvalue())
+
     def test_stop_action_calls_stopper_and_informs_and_reports_survivors(self) -> None:
         cases = (
             ((), (), 0),
