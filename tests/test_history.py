@@ -24,10 +24,12 @@ class HistoryTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "state" / "history.json"
             old = {"time": 1000, "procs": {"10:100": 50}, "zombies": []}
+            stale = {"time": 6399, "procs": {"10:100": 90}, "zombies": []}
             boundary = {"time": 6400, "procs": {"10:100": 100}, "zombies": ["11:101"]}
             current = {"time": 10000, "procs": {"10:100": 200}, "zombies": ["11:101"]}
             future = {"time": 10000 + 3 * 3600, "procs": {"12:100": 1}, "zombies": []}
             append_scan(path, old, keep_hours=1, now=1000)
+            append_scan(path, stale, keep_hours=24, now=6399)
             append_scan(path, boundary, keep_hours=24, now=6400)
             append_scan(path, future, keep_hours=24, now=future["time"])
             real_replace = os.replace
@@ -35,7 +37,7 @@ class HistoryTest(unittest.TestCase):
             def check_replace(source, target):
                 self.assertEqual(source.parent, path.parent)
                 self.assertEqual(target, path)
-                self.assertEqual(load_history(path), [old, boundary, future])
+                self.assertEqual(load_history(path), [old, stale, boundary, future])
                 self.assertEqual(json.loads(source.read_text(encoding="utf-8")),
                                  [boundary, current])
                 real_replace(source, target)
