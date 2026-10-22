@@ -134,11 +134,14 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
             owner_cg = "/" + "/".join(parts[: svc_idx + 1])
             return Owner(app=None, unit=svc_name, tab=None), owner_cg
     else:
-        # A service's delegated child cgroups are still that service's memory.
-        for idx in range(len(parts) - 2, -1, -1):
+        # A service's delegated child cgroups are still that service's memory, but a
+        # nested unit (service, scope or slice) is its own owner.
+        for idx in range(len(parts) - 1, -1, -1):
             if parts[idx].endswith(".service"):
                 owner_cg = "/" + "/".join(parts[: idx + 1])
                 return Owner(app=None, unit=parts[idx], tab=None), owner_cg
+            if parts[idx].endswith((".scope", ".slice")):
+                break
 
     owner_cg = "/" + "/".join(parts)
     return Owner(app=None, unit=parts[-1], tab=None), owner_cg

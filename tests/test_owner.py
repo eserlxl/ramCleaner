@@ -85,6 +85,19 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(resolve_owner(worker + "/a"), expected)
         self.assertEqual(resolve_owner(worker + "/b"), expected)
 
+    def test_nested_units_under_user_manager_keep_their_own_owner(self) -> None:
+        manager = "/user.slice/user-1000.slice/user@1000.service"
+        leaf = f"{manager}/work.slice/a.service"
+        expected = (Owner(app=None, unit="a.service", tab=None), leaf)
+        self.assertEqual(resolve_owner(leaf), expected)
+        self.assertEqual(resolve_owner(leaf + "/workers"), expected)
+
+        for scope in (f"{manager}/jobs.slice/x.scope", f"{manager}/init.scope"):
+            self.assertEqual(
+                resolve_owner(scope),
+                (Owner(app=None, unit=scope.rsplit("/", 1)[1], tab=None), scope),
+            )
+
     def test_label_escapes_control_characters_from_cgroup_name(self) -> None:
         raw = "\x1b]0;pwned\x07"
         cgroup = f"/user.slice/user-1000.slice/{raw}"
