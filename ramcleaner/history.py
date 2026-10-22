@@ -75,6 +75,8 @@ def write_json_atomic(path: str | Path, data: object) -> None:
 def append_scan(path: str | Path, entry: dict, keep_hours: float, now: float) -> None:
     path = Path(path)
     cutoff = now - keep_hours * 3600
-    entries = [item for item in [*load_history(path), entry] if item["time"] >= cutoff]
+    entries = [
+        item for item in [*load_history(path), entry] if cutoff <= item["time"] <= now
+    ]
     entries.sort(key=lambda item: item["time"])
     write_json_atomic(path, entries)

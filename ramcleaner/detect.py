@@ -140,8 +140,12 @@ def detect(
                 procs=ordered,
             ))
 
+    if now is None:
+        now = time.time()
     usable = same_boot_history(history, boot_id)
-    previous_zombies = set(usable[-1]["zombies"]) if usable else set()
+    # A stamp ahead of now (the clock stepped back) must not hide the latest real scan.
+    comparable = [entry for entry in usable if entry["time"] <= now]
+    previous_zombies = set(comparable[-1]["zombies"]) if comparable else set()
     zombies: dict[int, list[int]] = {}
     for proc in eligible.values():
         parent = eligible.get(proc.ppid)
@@ -173,8 +177,6 @@ def detect(
             procs=(parent,),
         ))
 
-    if now is None:
-        now = time.time()
     recent = sorted(
         (entry for entry in usable if now - config.history_hours * 3600 <= entry["time"] <= now),
         key=lambda entry: entry["time"],

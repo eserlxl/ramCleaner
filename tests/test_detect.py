@@ -365,6 +365,16 @@ class DetectTest(unittest.TestCase):
             with self.subTest(second=second, history=history):
                 self.assertEqual(self.findings(second=second, history=history), [])
 
+    def test_zombie_ignores_future_dated_entry(self) -> None:
+        parent = replace(self.procs[10], pid=20, comm="daemon")
+        zombie = replace(self.procs[10], state="Z")
+        history = [
+            {"time": 999900, "procs": {}, "zombies": ["10:100"]},
+            {"time": 1000000 + 3 * 3600, "procs": {}, "zombies": []},
+        ]
+        finding, = self.findings(second={10: zombie, 20: parent}, history=history)
+        self.assertEqual(finding.rule, "zombie")
+
     def test_growth(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         for sizes in ((100, 200, 300, 612), (100, 200, 200, 612), (100, 200, 198, 612)):
