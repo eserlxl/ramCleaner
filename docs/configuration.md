@@ -17,7 +17,7 @@ The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `min_clones` | integer (`>= 2`) | `4` | Minimum number of idle processes with the same owner cgroup and command key (`executable` and first non-option argument) required for an `idle-clones` finding. |
+| `min_clones` | integer (`>= 2`) | `4` | Minimum number of idle processes with the same owner cgroup, executable, and argument list required for an `idle-clones` finding. |
 | `min_age_hours` | integer (`>= 0`) | `6` | Minimum process age in hours (`uptime - start_ticks / clk_tck > min_age_hours * 3600`) required for a sleeping or idle (`S` or `I`) process with zero CPU ticks between samples to count as an idle clone. |
 | `min_group_mb` | integer (`>= 0`) | `1024` | Minimum combined `VmRSS + VmSwap` in MiB (`rss_kb + swap_kb >= min_group_mb * 1024`) across an idle clone group required to report an `idle-clones` finding. |
 | `history_hours` | integer (`>= 1`) | `24` | Retention and lookback window in hours for `history.json` entries and `growth` detection. |

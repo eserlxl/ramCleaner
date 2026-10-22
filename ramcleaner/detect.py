@@ -92,7 +92,7 @@ def detect(
         if not is_protected(proc, config)
     }
     findings: list[Finding] = []
-    clones: dict[tuple[str, tuple[str, str]], list[Proc]] = {}
+    clones: dict[tuple[str, str, tuple[str, ...]], list[Proc]] = {}
     for proc in eligible.values():
         previous = first.get(proc.pid)
         if (
@@ -105,9 +105,14 @@ def detect(
             and not _is_browser_child(proc)
         ):
             _, owner_cgroup = resolve_owner(proc.cgroup)
-            clones.setdefault((owner_cgroup, command_key(proc)), []).append(proc)
+            executable, _ = command_key(proc)
+            # A flag value is not the program: -W ignore a.py and -W ignore b.py stay apart.
+            clones.setdefault(
+                (owner_cgroup, executable, tuple(proc.cmdline[1:])),
+                [],
+            ).append(proc)
 
-    for (owner_cgroup, command), members in clones.items():
+    for (owner_cgroup, executable, arguments), members in clones.items():
         rss = sum(proc.rss_kb for proc in members)
         swap = sum(proc.swap_kb for proc in members)
         if len(members) >= config.min_clones and rss + swap >= config.min_group_mb * 1024:
@@ -116,14 +121,14 @@ def detect(
             # The youngest member has the greatest start_ticks (counted from boot).
             age_s = uptime_s - max(proc.start_ticks for proc in members) / clk_tck
             findings.append(Finding(
-                key=f"idle-clones:{owner_cgroup}:{command}",
+                key=f"idle-clones:{owner_cgroup}:{(executable, arguments)}",
                 rule="idle-clones",
                 owner_label=owner.label,
                 pids=tuple(proc.pid for proc in ordered),
                 rss_kb=rss,
                 swap_kb=swap,
                 reason=f"{len(members)} idle copies of "
-                       f"{_escape_unprintable(command_label(*command))}, "
+                       f"{_escape_unprintable(command_label(*command_key(ordered[0])))}, "
                        f"running for {'' if age_s < 60 else 'at least '}{format_age(age_s)}",
                 procs=ordered,
             ))

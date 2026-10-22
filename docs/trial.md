@@ -31,7 +31,7 @@ From the repository root. At each `Stop it? [y/N/d] ` prompt, answer `n` so `cle
 
 ## 2. Idle clones, Hide, then Stop
 
-Open one dedicated terminal tab and leave it open. Idle-clones groups processes that share an owner cgroup and a command key (the executable plus the first argument that does not start with `-`). Each terminal tab is its own cgroup, so all four processes have to be started in that same tab.
+Open one dedicated terminal tab and leave it open. Idle-clones groups processes that share an owner cgroup, an executable, and the same argument list. Each terminal tab is its own cgroup, so all four processes have to be started in that same tab.
 
 Start `min_clones` processes (4). Each allocates `min_group_mb / min_clones` MiB, which is 256. `bytearray` zeroes the allocation, so those pages count in `VmRSS`. Four of them meet `min_group_mb` (1024). The processes then sleep, which keeps them idle (`S`, no CPU ticks between the two samples):
 

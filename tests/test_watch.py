@@ -363,7 +363,7 @@ class WatchTest(unittest.TestCase):
 
     def test_boot_suppression_same_boot_other_boot_prune_and_mixed_round_trip(self) -> None:
         _, owner_cgroup = resolve_owner(self.cgroup)
-        key = f"idle-clones:{owner_cgroup}:{('bun', '/opt/context-mode/start.mjs')}"
+        key = f"idle-clones:{owner_cgroup}:{('bun', ('/opt/context-mode/start.mjs',))}"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         mixed = {key: {"boot_id": "boot-fixture"}, "kept:number": 9000.0}
         self.ignored_file.write_text(json.dumps(mixed), encoding="utf-8")
@@ -395,7 +395,7 @@ class WatchTest(unittest.TestCase):
 
     def test_pruning_an_expired_entry_keeps_a_current_boot_entry(self) -> None:
         _, owner_cgroup = resolve_owner(self.cgroup)
-        key = f"idle-clones:{owner_cgroup}:{('bun', '/opt/context-mode/start.mjs')}"
+        key = f"idle-clones:{owner_cgroup}:{('bun', ('/opt/context-mode/start.mjs',))}"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_text(
             json.dumps({key: {"boot_id": "boot-fixture"}, "expired:number": 500.0}),
@@ -643,7 +643,7 @@ class WatchTest(unittest.TestCase):
         config = Config(ignore_for_hours=2)
         stamp = 1000.0
         _, owner_cgroup = resolve_owner(self.cgroup)
-        key = f"idle-clones:{owner_cgroup}:{('bun', '/opt/context-mode/start.mjs')}"
+        key = f"idle-clones:{owner_cgroup}:{('bun', ('/opt/context-mode/start.mjs',))}"
         zenity_argv = [
             "zenity",
             "--forms",
@@ -964,7 +964,7 @@ class WatchTest(unittest.TestCase):
                 },
             )
         _, owner_cgroup = resolve_owner(second_cgroup)
-        command = ("bun", "/opt/context-mode/start.mjs")
+        command = ("bun", ("/opt/context-mode/start.mjs",))
         expected_key = f"idle-clones:{owner_cgroup}:{command}"
         stamp = 5000.0
         config = Config()

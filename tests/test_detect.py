@@ -68,6 +68,15 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(command_key(replace(proc, cmdline=())), ("bun", ""))
         self.assertEqual(command_key(replace(proc, cmdline=("/usr/bin/bun", "--silent"))),
                          ("bun", ""))
+        shared = ("/usr/bin/python3", "-W", "ignore")
+        self.assertEqual(
+            command_key(replace(proc, cmdline=shared + ("a.py",))),
+            ("python3", "ignore"),
+        )
+        self.assertEqual(
+            command_key(replace(proc, cmdline=shared + ("d.py",))),
+            ("python3", "ignore"),
+        )
 
     def test_idle_clones(self) -> None:
         finding, = self.findings()
@@ -77,8 +86,10 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.procs, tuple(self.procs[pid] for pid in (10, 11, 12, 13, 14)))
         self.assertEqual(finding.rss_kb, 5 * 256 * 1024)
         self.assertEqual(finding.swap_kb, 5 * 64 * 1024)
-        self.assertEqual(finding.key,
-                         f"idle-clones:{self.cgroup}:{command_key(self.procs[10])}")
+        self.assertEqual(
+            finding.key,
+            f"idle-clones:{self.cgroup}:{('bun', ('--silent', '/opt/context-mode/start.mjs'))}",
+        )
         self.assertEqual(
             finding.reason,
             "5 idle copies of bun start.mjs, running for at least 27 h",
@@ -86,6 +97,36 @@ class DetectTest(unittest.TestCase):
         changed = {pid: replace(proc, rss_kb=proc.rss_kb + 1)
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
+
+    def test_different_argument_lists_are_not_one_idle_clone_group(self) -> None:
+        different = {
+            pid: replace(
+                self.procs[pid],
+                comm="python3",
+                cmdline=("/usr/bin/python3", "-W", "ignore", script),
+            )
+            for pid, script in zip(range(10, 14), ("a.py", "b.py", "c.py", "d.py"))
+        }
+        self.assertEqual(self.findings(first=different, second=different), [])
+
+        same = {
+            pid: replace(
+                proc,
+                cmdline=("/usr/bin/python3", "-W", "ignore", "a.py"),
+            )
+            for pid, proc in different.items()
+        }
+        finding, = self.findings(first=same, second=same)
+        self.assertEqual(finding.rule, "idle-clones")
+        self.assertEqual(finding.pids, (10, 11, 12, 13))
+        self.assertEqual(
+            finding.key,
+            f"idle-clones:{self.cgroup}:{('python3', ('-W', 'ignore', 'a.py'))}",
+        )
+        self.assertEqual(
+            finding.reason,
+            "4 idle copies of python3 ignore, running for at least 27 h",
+        )
 
     def test_idle_reason_escapes_command_label(self) -> None:
         cmdline = ("/usr/bin/b\x1b[2Jun", "ev\x1b[2J\x9bil")
@@ -97,7 +138,10 @@ class DetectTest(unittest.TestCase):
         )
         self.assertNotIn("\x1b", format_finding(finding))
         self.assertNotIn("\x9b", format_finding(finding))
-        self.assertEqual(finding.key, f"idle-clones:{self.cgroup}:{command_key(procs[10])}")
+        self.assertEqual(
+            finding.key,
+            f"idle-clones:{self.cgroup}:{('b' + chr(0x1b) + '[2Jun', cmdline[1:])}",
+        )
         self.assertEqual(finding.procs[0].cmdline, cmdline)
 
     def test_command_label_path_and_inline_code(self) -> None:
@@ -122,7 +166,7 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(format_size(1023 * 1024), "1023 MB")
         self.assertEqual(format_size(1024 * 1024), "1.0 GB")
 
-    def test_idle_reason_uses_youngest_member_and_keeps_command_key(self) -> None:
+    def test_idle_reason_uses_youngest_member_and_keeps_argument_list(self) -> None:
         code = "b = bytearray(256 * 1024 * 1024); import time; time.sleep(1)"
         cmdline = ("/usr/bin/python3", "-c", code)
         procs = {
@@ -152,7 +196,7 @@ class DetectTest(unittest.TestCase):
         )
         self.assertEqual(
             finding.key,
-            f"idle-clones:{self.cgroup}:{command_key(young)}",
+            f"idle-clones:{self.cgroup}:{('python3', ('-c', code))}",
         )
         self.assertIn(code, finding.key)
 
