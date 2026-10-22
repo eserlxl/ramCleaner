@@ -62,7 +62,7 @@ or:
 python3 -m ramcleaner report
 ```
 
-A hands-on trial of `report`, `clean`, and the notification **Stop**, **Later**, and **Hide...** actions, using a throwaway history file so the default state directory stays untouched, is in [trial.md](trial.md).
+A hands-on trial of `report`, `clean`, and the notification **Stop**, **Later**, **Hide...**, and **Details...** actions, using a throwaway history file so the default state directory stays untouched, is in [trial.md](trial.md).
 
 ## Enable and disable the systemd user timer
 

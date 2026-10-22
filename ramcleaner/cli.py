@@ -287,8 +287,8 @@ def _print_service_state(run) -> None:
         print(f"{name} running")
     elif fields["Result"] != "success":
         # Checked before the exit timestamp: a unit that failed before its main
-        # process ran has none. Exit status 1 is a partial stop, not a crash, so
-        # only the status is named.
+        # process ran has none. Exit status 1 is a partial stop or an unhandled
+        # error, which only the journal tells apart, so only the status is named.
         status = _escape_unprintable(fields["ExecMainStatus"])
         result = _escape_unprintable(fields["Result"])
         print(

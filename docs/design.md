@@ -161,7 +161,9 @@ Stopping is per finding and only after approval.
   `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",
   "Later", "Hide...", and "Details..." actions (`notify-send --expire-time --action`), waiting against
   a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
-  still recorded, no notification is sent, and nothing is suppressed. "Later" records nothing, so
+  still recorded, no notification is sent, and nothing is suppressed. Inside `quiet_hours`, history
+  is still recorded, but no notification is sent, nothing is stopped, and nothing is suppressed.
+  "Later" records nothing, so
   the next run asks again. "Hide..." opens a `zenity --forms` combo of 1 hour, 6 hours, 24 hours,
   and until reboot,
   with `--timeout` bounded by the ask time still remaining; the choice becomes a numeric expiry or
