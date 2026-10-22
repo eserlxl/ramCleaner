@@ -119,7 +119,7 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
 
     slice_idx: int | None = None
     for idx, part in enumerate(parts):
-        if part in ("app.slice", "session.slice"):
+        if part in ("app.slice", "session.slice", "background.slice"):
             slice_idx = idx
 
     if slice_idx is not None:

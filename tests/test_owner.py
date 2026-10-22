@@ -50,6 +50,24 @@ class OwnerTest(unittest.TestCase):
             Owner(app=None, unit="plasma-kwin_wayland", tab=None),
         )
 
+        background = (
+            "/user.slice/user-1000.slice/user@1000.service/background.slice/"
+            "plasma-baloorunner.service"
+        )
+        self.assertEqual(
+            resolve_owner(background)[0],
+            Owner(app=None, unit="plasma-baloorunner", tab=None),
+        )
+
+        indexer = (
+            "/user.slice/user-1000.slice/user@1000.service/background.slice/"
+            "indexer.service"
+        )
+        self.assertEqual(
+            resolve_owner(indexer + "/workers"),
+            (Owner(app=None, unit="indexer", tab=None), indexer),
+        )
+
         fallback = "/user.slice/user-1000.slice/session-2.scope"
         self.assertEqual(
             resolve_owner(fallback)[0],
