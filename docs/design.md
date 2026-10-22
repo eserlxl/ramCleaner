@@ -125,22 +125,28 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report` — memory by owner, then the findings. Reads history without writing it;
-  `--history-file` overrides the default state path. While fewer than 4 watch scans are recorded
-  within `history_hours`, a note on stderr says growth checks need 4 and zombie checks need 1.
+- `ramcleaner report [--growth-history]` — memory by owner, then the findings. Reads history
+  without writing it; `--history-file` overrides the default state path. `--growth-history` prints
+  the RSS + swap samples used by each growth finding. While fewer than 4 watch scans from the
+  current boot are recorded within `history_hours`, a note on stderr says growth checks need 4 and
+  zombie checks need 1.
 - `ramcleaner clean [--force]` — the findings, one `Stop it? [y/N/d] ` question each (`d` lists the
-  finding's processes and asks again), then stops the approved ones. Refuses with exit 2 if stdin is
-  not a tty; exits 0 when nothing is approved or every approved stop leaves no survivors, and 1 if
-  any survivor remains. Prints the same short-history note as `report`.
-- `ramcleaner ignored [--clear]` — lists the findings `watch` has suppressed in `ignored.json`
-  (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with `--clear`
-  empties the file under `watch.lock` so the next run asks again.
+  finding's processes, and a growth finding's samples, and asks again), then stops the approved
+  ones. Refuses with exit 2 if stdin is not a tty; exits 0 when nothing is approved or every
+  approved stop leaves no survivors, and 1 if any survivor remains. Prints the same short-history
+  note as `report`.
+- `ramcleaner ignored [--clear | --clear-key KEY]` — lists the findings `watch` has suppressed in
+  `ignored.json` (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with
+  `--clear` empties the file under `watch.lock` so the next run asks again. `--clear-key KEY`
+  clears only the suppression with that stored key, also under `watch.lock`.
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
   `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`); guarded by
   `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",
   "Later", "Hide...", and "Details..." actions (`notify-send --expire-time --action`), waiting against
-  a shared `ask_timeout_minutes` deadline (default 10 min). "Later" records nothing, so the next run asks
-  again. "Hide..." opens a `zenity --forms` combo of 1 hour, 6 hours, 24 hours, and until reboot,
+  a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
+  still recorded, no notification is sent, and nothing is suppressed. "Later" records nothing, so
+  the next run asks again. "Hide..." opens a `zenity --forms` combo of 1 hour, 6 hours, 24 hours,
+  and until reboot,
   with `--timeout` bounded by the ask time still remaining; the choice becomes a numeric expiry or
   a boot-id entry. Cancelling or closing that dialog records nothing. "Details..." opens one
   `zenity --list --checklist` of every stoppable finding in the run. Other-user warnings appear in

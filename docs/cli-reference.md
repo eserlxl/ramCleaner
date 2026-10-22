@@ -53,7 +53,7 @@ options:
 
 Takes two process samples `--interval` seconds apart, prints `RAM = anonymous memory, page cache excluded`, and prints up to `--top` owner rows sorted by total memory (`RAM + swap`) descending. It then prints `Other users (information only):` when an owner belonging to another user (grouped by cgroup owner and labeled with the user name, or the uid when the name is unknown) holds `VmRSS + VmSwap` of at least `other_users_min_mb` (default 512 MiB). Those lines are sorted largest first. Owners under the threshold are omitted, and the section is omitted when none qualify. Those processes are not findings and are not stopped. `report` then prints `Findings:` followed by each finding or `Findings: none`. `--growth-history` prints one indented line after each growth finding for every RSS + swap sample the verdict used, in time order. A recorded sample shows its local time (`YYYY-MM-DDTHH:MM:SS`) and its size. The live sample is last and labeled `now`. Without the option those lines are omitted.
 
-`report` reads `--history-file` if it exists (for `zombie` and `growth` detection) and never creates or modifies state files. When fewer than 4 recorded scans in `--history-file` fall within `history_hours` of now, `report` prints an advisory note to `stderr` after the findings (`Note: <n> of 4 watch scans in the last <h> h; growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer`).
+`report` reads `--history-file` if it exists (for `zombie` and `growth` detection) and never creates or modifies state files. When fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `report` prints an advisory note to `stderr` after the findings (`Note: <n> of 4 watch scans in the last <h> h; growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer`).
 
 ### `ramcleaner clean`
 
@@ -79,7 +79,7 @@ For each finding, `clean` prints the finding line and prompts `Stop it? [y/N/d] 
 
 The same line may continue with optional sentences `Still running: 14.` and `Skipped: 15 (not permitted).`
 
-`clean` reads `--history-file` without modifying it. When fewer than 4 recorded scans in `--history-file` fall within `history_hours` of now, `clean` prints the same advisory note to `stderr` after the findings.
+`clean` reads `--history-file` without modifying it. When fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `clean` prints the same advisory note to `stderr` after the findings.
 
 ### `ramcleaner watch`
 
