@@ -149,6 +149,12 @@ class InstallTest(unittest.TestCase):
             unit_dir = xdg / "systemd" / "user"
             self.assertTrue((unit_dir / "ramcleaner-watch.service").is_file())
             self.assertTrue((unit_dir / "ramcleaner-watch.timer").is_file())
+            service_lines = [
+                line.strip()
+                for line in (unit_dir / "ramcleaner-watch.service")
+                .read_text(encoding="utf-8").splitlines()
+            ]
+            self.assertIn(f"ExecStart={install_home}/.local/bin/ramcleaner watch", service_lines)
 
     def test_make_install_rejects_mismatched_libdir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
