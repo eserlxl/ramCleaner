@@ -18,9 +18,9 @@ ramCleaner finds processes that hold memory they no longer use (idle helper copi
 ## Quick start
 
 ```sh
-make install PREFIX=~/.local
-mkdir -p ~/.config/ramcleaner
-cp ~/.local/share/ramcleaner/config.example.toml ~/.config/ramcleaner/config.toml
+make install PREFIX="$HOME/.local"
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner"
+cp ~/.local/share/ramcleaner/config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner/config.toml"
 ramcleaner check
 ramcleaner report
 ```
@@ -29,7 +29,7 @@ ramcleaner report
 
 ## Install
 
-Requires Linux with cgroup v2, Python 3.11+, and `notify-send` (from `libnotify`) for desktop notifications. `zenity` is optional and supplies the Hide duration menu and the Details checklist. Install into `~/.local` with `make install PREFIX=~/.local` or system-wide with `sudo make install PREFIX=/usr/local`.
+Requires Linux with cgroup v2, Python 3.11+, and `notify-send` (from `libnotify`) for desktop notifications. `zenity` is optional and supplies the Hide duration menu and the Details checklist. Install into `~/.local` with `make install PREFIX="$HOME/.local"` or system-wide with `sudo make install PREFIX=/usr/local`.
 
 See [docs/installation.md](docs/installation.md) for `make` variables, systemd timer setup, and uninstall steps.
 

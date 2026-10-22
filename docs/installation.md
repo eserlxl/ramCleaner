@@ -13,7 +13,7 @@
 Install into your home directory (no root privileges required):
 
 ```sh
-make install PREFIX=~/.local
+make install PREFIX="$HOME/.local"
 ```
 
 Ensure `~/.local/bin` is on your `PATH`.
@@ -102,7 +102,7 @@ If the user timer is enabled, disable it first, then run `make uninstall` with t
 
 ```sh
 systemctl --user disable --now ramcleaner-watch.timer
-make uninstall PREFIX=~/.local
+make uninstall PREFIX="$HOME/.local"
 systemctl --user daemon-reload
 ```
 

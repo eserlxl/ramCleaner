@@ -4,7 +4,7 @@
 
 ramCleaner reads `$XDG_CONFIG_HOME/ramcleaner/config.toml` when `XDG_CONFIG_HOME` is set and non-empty, or `~/.config/ramcleaner/config.toml` otherwise.
 
-`make install` places a commented example at `$(PREFIX)/share/ramcleaner/config.example.toml`. After `make install PREFIX=~/.local`, copy it into place:
+`make install` places a commented example at `$(PREFIX)/share/ramcleaner/config.example.toml`. After `make install PREFIX="$HOME/.local"`, copy it into place:
 
 ```sh
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner"
