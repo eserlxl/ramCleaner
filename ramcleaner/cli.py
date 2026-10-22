@@ -197,10 +197,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not _active(value, now, boot_id):
                 continue
             if isinstance(value, dict):
-                lines.append(f"{key}  until reboot")
+                lines.append(f"{_escape_unprintable(key)}  until reboot")
             else:
                 until_iso = datetime.fromtimestamp(value).isoformat(timespec="seconds")
-                lines.append(f"{key}  until {until_iso}")
+                lines.append(f"{_escape_unprintable(key)}  until {until_iso}")
         if not lines:
             print("Suppressed findings: none")
             return 0

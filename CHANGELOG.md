@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Suppression keys escape terminal control characters in `ramcleaner ignored` output.
 - Process names and command lines escape terminal control characters in report, clean, and watch output.
 
 ## [0.2.1] - 2026-10-22

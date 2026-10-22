@@ -893,6 +893,33 @@ class WatchTest(unittest.TestCase):
             ],
         )
 
+    def test_ignored_listing_escapes_control_characters_in_keys(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        now = 1000.0
+        active_until = now + 3600.0
+        original = json.dumps(
+            {
+                "other-user:boot\x1b[2J\n": {"boot_id": "boot-fixture"},
+                "other-user:timed\x1b[2J\t": active_until,
+            }
+        )
+        self.ignored_file.write_text(original, encoding="utf-8")
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.read_boot_id", return_value="boot-fixture"),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(stdout),
+        ):
+            rc = main(["ignored", "--history-file", str(self.history_file)])
+        self.assertEqual(rc, 0)
+        expected_iso = datetime.fromtimestamp(active_until).isoformat(timespec="seconds")
+        self.assertEqual(
+            stdout.getvalue(),
+            "other-user:boot\\x1b[2J\\x0a  until reboot\n"
+            f"other-user:timed\\x1b[2J\\x09  until {expected_iso}\n",
+        )
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+
     def test_ignored_listing_when_none_or_all_expired(self) -> None:
         stdout = io.StringIO()
         with redirect_stdout(stdout):
