@@ -1318,6 +1318,52 @@ class WatchTest(unittest.TestCase):
                         fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                         self.assertFalse(held.closed)
 
+    def test_hide_is_saved_before_an_interrupted_stop(self) -> None:
+        second_cgroup = "/app.slice/app-org.kde.kate-1.scope/tab(7).scope"
+        for pid in range(40, 44):
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 256 * 1024,
+                    "swap_kb": 64 * 1024,
+                    "start_ticks": 100,
+                    "cpu_ticks": 10,
+                    "cgroup": second_cgroup,
+                },
+            )
+        command = ("/usr/bin/bun", ("/opt/context-mode/start.mjs",))
+        _, stop_owner = resolve_owner(self.cgroup)
+        _, hide_owner = resolve_owner(second_cgroup)
+        stop_key = f"idle-clones:{stop_owner}:{command}"
+        hide_key = f"idle-clones:{hide_owner}:{command}"
+        notifier = _FakeNotifier({stop_key: "stop", hide_key: "6 hours"})
+        stopped: list[str] = []
+
+        def interrupted_stopper(finding, config, *, proc_root):
+            stopped.append(finding.key)
+            raise KeyboardInterrupt
+
+        with redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            run_watch(
+                self._args(),
+                Config(),
+                notifier=notifier,
+                stopper=interrupted_stopper,
+                now=lambda: 5000.0,
+            )
+
+        self.assertEqual([finding.key for finding in notifier.asked[0]], [stop_key, hide_key])
+        self.assertEqual(stopped, [stop_key])
+        self.assertEqual(load_ignored(self.ignored_file), {hide_key: 5000.0 + 6 * 3600})
+        lock_path = self.state_dir / "watch.lock"
+        with lock_path.open("a", encoding="utf-8") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertFalse(held.closed)
+
 
 class FormatTest(unittest.TestCase):
     def _finding(self, rss_kb: int, swap_kb: int = 0) -> Finding:

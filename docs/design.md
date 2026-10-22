@@ -163,6 +163,9 @@ Stopping is per finding and only after approval.
   information notification keyed `other-user:<owner_cgroup>`, with only "Hide..." and no "Stop",
   "Later", or "Details...". `other_users_notify = false` sends none. Those processes are never stopped.
   Hide and dismissal suppressions apply; closing the popup hides it for `ignore_for_hours`.
+  Watch writes every Hide and dismissal choice of the run to `ignored.json` before it runs any
+  approved stop, since each stop can wait up to `term_timeout`; a shutdown that ends the service
+  mid-stop keeps those suppressions. Stop approvals are never saved.
 
 `bin/ramcleaner` locates the package in `../lib/ramcleaner` when installed via `Makefile` or in the
 repository root when run from a checkout.

@@ -283,18 +283,7 @@ def run_watch(
         for finding in pending:
             answer = answers.get(finding.key, "")
             if answer == "stop":
-                # Information warnings have no Stop action and must not be stopped or hidden.
-                if finding.rule == "other-user":
-                    continue
-                result = stopper(finding, config, proc_root=args_like.proc_root)
-                # Journal captures stdout; the notification is transient.
-                print(f"{finding.owner_label}: {format_stop_result(result)}")
-                count = len(result.stopped)
-                noun = "process" if count == 1 else "processes"
-                summary = f"{finding.owner_label}: stopped {count} {noun}"
-                notifier.inform(summary, format_stop_result(result))
-                if result.still_alive:
-                    exit_code = 1
+                continue
             elif answer == "later":
                 print(f"{finding.owner_label}: later, will ask again")
             elif answer == "timeout":
@@ -317,7 +306,22 @@ def run_watch(
                 ignored[finding.key] = answered_at + config.ignore_for_hours * 3600
                 suppressed_any = True
 
+        # Stops can each wait term_timeout; save first so a shutdown mid-stop keeps the hides.
         if suppressed_any or has_expired:
             save_ignored(ignored_path, ignored, answered_at, boot_id)
+
+        for finding in pending:
+            # Information warnings have no Stop action and must not be stopped or hidden.
+            if answers.get(finding.key, "") != "stop" or finding.rule == "other-user":
+                continue
+            result = stopper(finding, config, proc_root=args_like.proc_root)
+            # Journal captures stdout; the notification is transient.
+            print(f"{finding.owner_label}: {format_stop_result(result)}")
+            count = len(result.stopped)
+            noun = "process" if count == 1 else "processes"
+            summary = f"{finding.owner_label}: stopped {count} {noun}"
+            notifier.inform(summary, format_stop_result(result))
+            if result.still_alive:
+                exit_code = 1
 
         return exit_code
