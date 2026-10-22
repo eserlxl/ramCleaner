@@ -15,6 +15,7 @@ from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect, format_size
 from ramcleaner.history import append_scan, load_history, write_json_atomic
+from ramcleaner.notify import _HIDE_HOURS, _UNTIL_REBOOT
 from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import (
     Proc,
@@ -102,9 +103,6 @@ def save_ignored(
 ) -> None:
     active = {key: val for key, val in ignored.items() if _active(val, now, boot_id)}
     write_json_atomic(path, active)
-
-
-_HIDE_HOURS = {"1 hour": 1, "6 hours": 6, "24 hours": 24}
 
 
 def _user_name(uid: int) -> str:
@@ -273,7 +271,7 @@ def run_watch(
                 print(f"{finding.owner_label}: notification unavailable, will ask again")
             elif answer == "cancel":
                 print(f"{finding.owner_label}: hide cancelled, will ask again")
-            elif answer == "Until reboot":
+            elif answer == _UNTIL_REBOOT:
                 if boot_id is None:
                     print(f"{finding.owner_label}: no boot id, will ask again")
                 else:

@@ -12,7 +12,9 @@ from ramcleaner.detect import Finding, format_size
 
 _BASE_ARGV = ("notify-send", "--app-name=ramCleaner", "--urgency=normal")
 _INFORM_TIMEOUT_S = 10.0
-_HIDE_CHOICES = ("1 hour", "6 hours", "24 hours", "Until reboot")
+_UNTIL_REBOOT = "Until reboot"
+_HIDE_HOURS = {"1 hour": 1, "6 hours": 6, "24 hours": 24}
+_HIDE_CHOICES = (*_HIDE_HOURS, _UNTIL_REBOOT)
 
 
 def _spawn_dialog(argv: Sequence[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
