@@ -73,7 +73,7 @@ Run `watch` again. Click **Stop** on the trial notification only. Click **Later*
 
 ## 3. Two findings, then Details
 
-A second terminal tab starts another four of the same sleepers, so the next scan has two idle-clones findings (each tab is its own cgroup):
+Step 2 stopped the first workload tab's four sleepers. In that same first workload tab, run the four-sleeper loop again. Then open a second terminal tab and start another four of the same sleepers there. Each tab is its own cgroup, so the next scan has two idle-clones findings. The cleanup section later covers both tabs.
 
 ```sh
 for _ in 1 2 3 4
@@ -83,7 +83,7 @@ done
 ps -o pid,stat,rss= -p $(jobs -p)
 ```
 
-Wait until every row in that tab shows state `S` and an RSS of at least about 262144 KiB. From the checkout shell:
+Wait until both tabs show four rows in state `S` and an RSS of at least about 262144 KiB. From the checkout shell:
 
 ```sh
 ./bin/ramcleaner watch --history-file "$T"/history.json
@@ -103,7 +103,7 @@ When a step does not match this guide, record:
 
 ## Cleanup
 
-When the four processes are still running, terminate the background jobs in the workload tab:
+When the sleeper processes are still running, terminate the background jobs in each workload tab (the first workload tab and the second tab from section 3):
 
 ```sh
 kill %1 %2 %3 %4
