@@ -150,6 +150,14 @@ class ConfigTest(unittest.TestCase):
                     load_config(cfg_path)
                 self.assertIn("'protected'", str(ctx.exception))
 
+    def test_stop_rules_must_have_valid_container_and_item_shapes(self) -> None:
+        for value in ('1', '"x"', '{ a = 1 }', '[["only-pattern"]]', '[{ pattern = "a" }]'):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(f"stop_rules = {value}\n", encoding="utf-8")
+                with self.assertRaisesRegex(ConfigError, "stop_rules"):
+                    load_config(cfg_path)
+
     def test_invalid_toml_raises_config_error(self) -> None:
         for raw in (b"min_clones = \n", b"\xff"):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
