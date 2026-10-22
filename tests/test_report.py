@@ -729,6 +729,7 @@ class CheckTest(unittest.TestCase):
         missing: tuple[str, ...] = (),
         timer: str = "active",
         service: str | Exception = SERVICE_FINISHED,
+        service_rc: int = 0,
     ) -> tuple[int, str]:
         def which(name: str) -> str | None:
             return None if name in missing else f"/usr/bin/{name}"
@@ -738,7 +739,9 @@ class CheckTest(unittest.TestCase):
             if argv[2] == "show":
                 if isinstance(service, Exception):
                     raise service
-                return subprocess.CompletedProcess(argv, 0, stdout=service, stderr="")
+                return subprocess.CompletedProcess(
+                    argv, service_rc, stdout=service, stderr=""
+                )
             return subprocess.CompletedProcess(
                 argv, 0 if timer == "active" else 3, stdout=f"{timer}\n", stderr=""
             )
@@ -792,6 +795,14 @@ class CheckTest(unittest.TestCase):
                 ),
             ),
             (
+                _service_show(active="failed", result="resources", status="0", exited=""),
+                (
+                    "service: ramcleaner-watch.service last run ended with status 0 "
+                    "(Result=resources) (warning: see journalctl --user -u "
+                    "ramcleaner-watch.service)\n"
+                ),
+            ),
+            (
                 "garbage\n",
                 "service: unknown (warning: unparsable systemctl show output)\n",
             ),
@@ -805,6 +816,11 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertIn(line, out)
                 self.assertNotIn("last run finished", out)
+
+        rc, out = self._check(service=SERVICE_FINISHED, service_rc=1)
+        self.assertEqual(rc, 0)
+        self.assertIn("service: unknown (warning: systemctl show exited 1)\n", out)
+        self.assertNotIn("last run finished", out)
 
     def test_missing_notify_send_fails(self) -> None:
         rc, out = self._check(missing=("notify-send",))

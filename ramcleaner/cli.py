@@ -242,6 +242,9 @@ def _print_service_state(run) -> None:
     except (OSError, subprocess.TimeoutExpired) as exc:
         print(f"service: unknown (warning: systemctl failed: {exc})")
         return
+    if completed.returncode != 0:
+        print(f"service: unknown (warning: systemctl show exited {completed.returncode})")
+        return
     fields = dict(
         line.split("=", 1) for line in completed.stdout.splitlines() if "=" in line
     )
@@ -252,18 +255,20 @@ def _print_service_state(run) -> None:
     name = "service: ramcleaner-watch.service"
     if fields["ActiveState"] == "activating":
         print(f"{name} running")
-    elif not fields["ExecMainExitTimestamp"]:
-        print(f"{name} not run yet")
-    elif fields["Result"] == "success":
-        print(f"{name} last run finished")
-    else:
-        # Exit status 1 is a partial stop, not a crash, so only the status is named.
+    elif fields["Result"] != "success":
+        # Checked before the exit timestamp: a unit that failed before its main
+        # process ran has none. Exit status 1 is a partial stop, not a crash, so
+        # only the status is named.
         status = _escape_unprintable(fields["ExecMainStatus"])
         result = _escape_unprintable(fields["Result"])
         print(
             f"{name} last run ended with status {status} (Result={result}) "
             "(warning: see journalctl --user -u ramcleaner-watch.service)"
         )
+    elif not fields["ExecMainExitTimestamp"]:
+        print(f"{name} not run yet")
+    else:
+        print(f"{name} last run finished")
 
 
 def _scan_and_detect(
