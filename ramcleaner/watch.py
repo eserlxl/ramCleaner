@@ -289,9 +289,9 @@ def run_watch(
                 result = stopper(finding, config, proc_root=args_like.proc_root)
                 # Journal captures stdout; the notification is transient.
                 print(f"{finding.owner_label}: {format_stop_result(result)}")
-                summary = (
-                    f"{finding.owner_label}: stopped {len(result.stopped)} processes"
-                )
+                count = len(result.stopped)
+                noun = "process" if count == 1 else "processes"
+                summary = f"{finding.owner_label}: stopped {count} {noun}"
                 notifier.inform(summary, format_stop_result(result))
                 if result.still_alive:
                     exit_code = 1

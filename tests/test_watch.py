@@ -64,9 +64,11 @@ class _FakeStopper:
         self,
         still_alive: tuple[int, ...] = (),
         skipped: tuple[tuple[int, str], ...] = (),
+        stopped: tuple[int, ...] = (10, 11, 12, 13),
     ) -> None:
         self.still_alive = still_alive
         self.skipped = skipped
+        self.stopped = stopped
         self.calls: list[tuple[Finding, Config, object]] = []
 
     def __call__(
@@ -80,7 +82,7 @@ class _FakeStopper:
         return StopResult(
             finding_key=finding.key,
             method="SIGTERM",
-            stopped=(10, 11, 12, 13),
+            stopped=self.stopped,
             still_alive=self.still_alive,
             skipped=self.skipped,
         )
@@ -580,6 +582,27 @@ class WatchTest(unittest.TestCase):
                     stdout.getvalue(),
                 )
                 self.assertFalse(self.ignored_file.exists())
+
+    def test_stop_inform_summary_uses_process_count(self) -> None:
+        cases = (
+            ((10,), "org.kde.yakuake tab 850422: stopped 1 process"),
+            ((10, 11), "org.kde.yakuake tab 850422: stopped 2 processes"),
+        )
+        for stopped, expected_summary in cases:
+            with self.subTest(stopped=stopped):
+                notifier = _FakeNotifier("stop")
+                stopper = _FakeStopper(stopped=stopped)
+                with redirect_stdout(io.StringIO()):
+                    rc = run_watch(
+                        self._args(),
+                        Config(),
+                        notifier=notifier,
+                        stopper=stopper,
+                        now=lambda: 5000.0,
+                    )
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(notifier.informed), 1)
+                self.assertEqual(notifier.informed[0][0], expected_summary)
 
     def test_timeout_outcome_neither_stops_nor_suppresses_and_passes_configured_timeout(
         self,
@@ -1338,7 +1361,7 @@ class FormatTest(unittest.TestCase):
             reason="held by <b>x</b>; information only, not stopped",
         )
         summary, body = _format_notification(finding)
-        self.assertEqual(summary, "<b>x</b>: 1 MB in 1 processes")
+        self.assertEqual(summary, "<b>x</b>: 1 MB in 1 process")
         self.assertIn("&lt;b&gt;", body)
         self.assertNotIn("<", body)
 

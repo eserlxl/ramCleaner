@@ -164,9 +164,11 @@ def run_details_dialog(
 
 
 def _format_notification(finding: Finding) -> tuple[str, str]:
+    count = len(finding.pids)
+    noun = "process" if count == 1 else "processes"
     summary = (
         f"{finding.owner_label}: {format_size(finding.rss_kb + finding.swap_kb)} "
-        f"in {len(finding.pids)} processes"
+        f"in {count} {noun}"
     )
     pids = ", ".join(str(pid) for pid in finding.pids)
     # Summary is plain text; Plasma renders the body as markup.
