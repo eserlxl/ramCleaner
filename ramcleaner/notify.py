@@ -238,14 +238,10 @@ class NotifySend:
                     still.append((finding, proc))
                     continue
                 key = finding.key
-                remaining = max(0.0, deadline - time.monotonic())
-                try:
-                    stdout, _ = proc.communicate(timeout=remaining)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.communicate()
-                    answers[key] = "timeout"
-                    continue
+                # notify-send does not fork, so an exited popup's output is already
+                # ready. communicate(timeout=0) raises TimeoutExpired anyway and would
+                # drop a click made while another dialog ran to the deadline.
+                stdout, _ = proc.communicate()
                 if proc.returncode != 0:
                     answers[key] = "unavailable"
                     if warning is None:

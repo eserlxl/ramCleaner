@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A Stop or Hide click that arrives while a Hide or Details dialog runs to the ask deadline is kept instead of being recorded as a timeout.
+
 ## [0.2.1] - 2026-10-22
 
 ### Added
