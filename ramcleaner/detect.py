@@ -26,7 +26,7 @@ class Finding:
     samples: tuple[tuple[float, int], ...] = ()
 
 
-_PROTECTED_COMMS = frozenset({"systemd", "kwin_wayland", "plasmashell", "ksmserver"})
+_PROTECTED_COMMS = frozenset({"systemd", "kwin_wayland", "Xwayland", "plasmashell", "ksmserver"})
 _BROWSER_CHILD_TYPES = frozenset({
     "renderer", "gpu-process", "utility", "zygote", "crashpad-handler", "broker", "ppapi",
 })

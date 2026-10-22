@@ -516,7 +516,7 @@ class DetectTest(unittest.TestCase):
         self.assertFalse(is_protected(self.procs[10], config))
         history = self.growth_history()
         protected = [replace(self.procs[10], comm=name) for name in
-                     ("systemd", "kwin_wayland", "plasmashell", "ksmserver", "custom")]
+                     ("systemd", "kwin_wayland", "Xwayland", "plasmashell", "ksmserver", "custom")]
         protected += [replace(self.procs[10], pid=pid) for pid in (1, 9000, 9001)]
         for proc in protected:
             proc = replace(proc, rss_kb=1024 * 1024)
