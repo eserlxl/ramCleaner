@@ -55,7 +55,7 @@ def _default_config_path() -> Path:
 def _validate_stop_rule(pattern: str, command: str) -> tuple[str, str]:
     try:
         re.compile(pattern)
-    except re.error as exc:
+    except (re.error, OverflowError) as exc:
         raise ConfigError(
             f"Invalid regex pattern {pattern!r} in 'stop_rules': {exc}"
         ) from exc

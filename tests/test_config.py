@@ -149,10 +149,15 @@ class ConfigTest(unittest.TestCase):
     def test_invalid_stop_rules_pattern_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"
-            cfg_path.write_text('stop_rules = [["(", "true"]]\n', encoding="utf-8")
-            with self.assertRaises(ConfigError) as ctx:
-                load_config(cfg_path)
-            self.assertIn("(", str(ctx.exception))
+            for pattern in ("(", "a{9999999999}"):
+                with self.subTest(pattern=pattern):
+                    cfg_path.write_text(
+                        f"stop_rules = [{[pattern, 'true']!r}]\n",
+                        encoding="utf-8",
+                    )
+                    with self.assertRaises(ConfigError) as ctx:
+                        load_config(cfg_path)
+                    self.assertIn(pattern, str(ctx.exception))
 
     def test_example_uncommented_matches_defaults(self) -> None:
         text = _EXAMPLE.read_text(encoding="utf-8")
