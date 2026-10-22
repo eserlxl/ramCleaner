@@ -330,6 +330,20 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.signals, [])
 
+    def test_first_matching_stop_rule_wins(self) -> None:
+        config = Config(
+            stop_rules=(
+                ("context-mode/start\\.mjs", "codex app-server daemon stop"),
+                ("start\\.mjs", "other-stopper stop"),
+            )
+        )
+        result = self.stop(config=config)
+        self.assertEqual(
+            self.runs,
+            [(["codex", "app-server", "daemon", "stop"], False, 60)],
+        )
+        self.assertEqual(result.method, "rule: codex app-server daemon stop")
+
     def test_failing_stop_rule_reports_survivors_without_raising(self) -> None:
         def missing_command(argv, **kwargs):
             raise FileNotFoundError(2, "No such file or directory", argv[0])
