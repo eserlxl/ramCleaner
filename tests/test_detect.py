@@ -333,8 +333,7 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.pids, (20,))
         self.assertEqual(finding.procs, (parent,))
         self.assertEqual(finding.rss_kb, 42)
-        self.assertIn("Parent 20 (daemon) does not reap", finding.reason)
-        self.assertIn("10, 11", finding.reason)
+        self.assertEqual(finding.reason, "Parent 20 (daemon) does not reap zombies 10, 11")
 
     def test_zombie_reason_escapes_parent_name(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="ev\x1b[2J\x9bil")
@@ -343,7 +342,7 @@ class DetectTest(unittest.TestCase):
         finding, = self.findings(second=second, history=history)
         self.assertEqual(
             finding.reason,
-            r"Parent 20 (ev\x1b[2J\x9bil) does not reap zombies 10",
+            r"Parent 20 (ev\x1b[2J\x9bil) does not reap zombie 10",
         )
         self.assertNotIn("\x1b", format_finding(finding))
         self.assertNotIn("\x9b", format_finding(finding))

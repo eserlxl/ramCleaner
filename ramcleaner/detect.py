@@ -174,7 +174,7 @@ def detect(
             rss_kb=parent.rss_kb,
             swap_kb=parent.swap_kb,
             reason=f"Parent {parent.pid} ({_escape_unprintable(parent.comm)}) "
-                   "does not reap zombies "
+                   f"does not reap {'zombie' if len(children) == 1 else 'zombies'} "
                    + ", ".join(str(pid) for pid in sorted(children)),
             procs=(parent,),
         ))
