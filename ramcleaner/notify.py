@@ -322,7 +322,7 @@ class NotifySend:
         return answers
 
     def inform(self, summary: str, body: str = "") -> None:
-        argv = [*_BASE_ARGV, "--", summary, body]
+        argv = [*_BASE_ARGV, "--", summary, html.escape(body, quote=False)]
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
             try:

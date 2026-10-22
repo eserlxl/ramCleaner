@@ -2001,6 +2001,23 @@ class NotifySendTest(unittest.TestCase):
             ],
         )
 
+    def test_inform_escapes_body_and_keeps_summary_plain(self) -> None:
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            proc = _FakePopen(argv, returncode=0)
+            created.append(proc)
+            return proc
+
+        with patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen):
+            NotifySend().inform("Stopped a & b <x>", "a && b <x>")
+
+        self.assertEqual(len(created), 1)
+        self.assertEqual(
+            created[0].argv[-2:],
+            ["Stopped a & b <x>", "a &amp;&amp; b &lt;x&gt;"],
+        )
+
     def test_inform_timeout_kills_and_reaps_only_after_successful_cleanup(self) -> None:
         created: list[_FakePopen] = []
 
