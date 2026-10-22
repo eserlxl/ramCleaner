@@ -246,6 +246,20 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [])
         self.assertEqual(self.runs, [])
 
+    def test_protected_command_is_never_signaled(self) -> None:
+        config = Config(
+            term_timeout=1,
+            protected_commands=(("/usr/bin/bun", "/opt/context-mode/start.mjs"),),
+        )
+        self.ignore_sigterm.update(self.finding.pids)
+        result = self.stop(config=config, force=True)
+        self.assertEqual(result.stopped, ())
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((10, "protected"), (11, "protected")))
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [])
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
     def test_matching_stop_rule_runs_split_argv_without_signaling(self) -> None:
         config = Config(
             stop_rules=(

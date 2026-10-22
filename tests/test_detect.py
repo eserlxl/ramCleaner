@@ -423,6 +423,45 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.rule, "growth")
         self.assertIn("1.0 MB", finding.reason)
 
+    def test_protected_command_prefix_spares_only_that_script(self) -> None:
+        prefix = ("python3", "/home/u/backup.py")
+        config = Config(
+            min_clones=2, min_group_mb=0,
+            protected_commands=(("node", "server.js"), prefix),
+        )
+        for cmdline, protected in (
+            (prefix, True),
+            (prefix + ("--daily",), True),
+            (("python3", "/home/u/backup.py.old"), False),
+            (("/usr/bin/python3", "/home/u/backup.py"), False),
+            (("python3", "--", "/home/u/backup.py"), False),
+            (("python3",), False),
+            ((), False),
+        ):
+            with self.subTest(cmdline=cmdline):
+                self.assertEqual(
+                    is_protected(replace(self.procs[10], cmdline=cmdline), config), protected,
+                )
+        procs = {
+            pid: replace(
+                self.procs[pid], comm="python3", cmdline=cmdline,
+            )
+            for pid, cmdline in zip(
+                range(10, 14),
+                (
+                    prefix + ("--daily",), prefix + ("--daily",),
+                    ("python3", "/home/u/worker.py"), ("python3", "/home/u/worker.py"),
+                ),
+            )
+        }
+        unprotected = self.findings(
+            first=procs, second=procs, config=replace(config, protected_commands=()),
+        )
+        self.assertEqual([finding.pids for finding in unprotected], [(10, 11), (12, 13)])
+        finding, = self.findings(first=procs, second=procs, config=config)
+        self.assertEqual(finding.rule, "idle-clones")
+        self.assertEqual(finding.pids, (12, 13))
+
     def test_protected_processes_never_appear(self) -> None:
         config = Config(min_clones=1, min_group_mb=1, protected=("custom",))
         self.assertFalse(is_protected(self.procs[10], config))

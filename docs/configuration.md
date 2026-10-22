@@ -28,7 +28,18 @@ The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key
 | `other_users_min_mb` | integer (`>= 0`) | `512` | Minimum combined `VmRSS + VmSwap` in MiB (`rss_kb + swap_kb >= other_users_min_mb * 1024`) for an owner belonging to another user, including a root service, to appear in the `ramcleaner report` section `Other users (information only):` and, when `other_users_notify` is true, to raise an information notification in `ramcleaner watch`. Owners below the threshold are omitted. These processes are never findings and are never stopped. |
 | `other_users_notify` | boolean | `true` | When true, `ramcleaner watch` sends an information notification for each other user's owner at or above `other_users_min_mb`. The notification offers only Hide... and has no Stop action. Closing it hides the warning for `ignore_for_hours`; choosing a Hide duration suppresses the key `other-user:<owner_cgroup>` the same way as a finding. Those processes are never stopped. `false` sends none. Only `true` and `false` are accepted; an integer is a configuration error. |
 | `protected` | array of strings | `[]` | Additional process `comm` names (from `/proc/PID/stat`) that are never reported or stopped. Extends the built-in protected set: PID `1`, the current `ramcleaner` process and its parent, and `comm` in `systemd`, `kwin_wayland`, `plasmashell`, and `ksmserver`. A name longer than 15 bytes is a configuration error because `/proc` truncates `comm` to 15 bytes. |
+| `protected_commands` | array of non-empty string arrays | `[]` | Exact argv prefixes that are never reported as findings or stopped. Each prefix matches complete arguments from `argv[0]`; additional trailing arguments are allowed. An empty outer array disables this extra protection. |
 | `stop_rules` | array of `[pattern, command]` pairs, array of `{pattern, command}` tables, or table | `[]` | Ordered list of `(pattern, command)` pairs checked before sending `SIGTERM`. If `re.search(pattern, " ".join(cmdline))` matches any verified target process in the finding, `command` is split with `shlex.split` and run without a shell (60 s timeout) instead of signaling the PIDs directly. Every pattern must be a valid regular expression compilable by `re.compile`, and every command must be non-empty and parseable by `shlex.split`; invalid regex patterns, empty or whitespace commands, and unsplittable command strings (such as unbalanced quotes) are rejected with a configuration error. |
+
+## `protected_commands` matching
+
+Use `protected_commands` to protect one script without protecting every process of its interpreter:
+
+```toml
+protected_commands = [["python3", "/home/u/backup.py"]]
+```
+
+Each prefix must be a non-empty array of strings. Matching is exact, case-sensitive, and starts at `argv[0]`; extra trailing arguments are allowed. This example protects `python3 /home/u/backup.py --daily`, while `python3 /home/u/worker.py` remains eligible. `/usr/bin/python3` is a different first argument from `python3`; use the executable spelling and argument order in the process's `/proc/PID/cmdline`. Paths are not resolved, and no shell, glob, or regex matching is performed. A matching process is excluded from findings and skipped when a stop is approved, including with `--force`.
 
 ## `stop_rules` formats
 

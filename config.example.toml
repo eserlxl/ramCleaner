@@ -33,6 +33,10 @@
 # protected = []
 ## protected = ["my-daemon"]
 
+# Exact argv prefixes that are never reported or stopped.
+# protected_commands = []
+## protected_commands = [["python3", "/home/u/backup.py"]]
+
 # Pattern and command pairs that stop a match without a signal.
 # stop_rules = []
 ## stop_rules = [["\\.codex/plugins/cache/context-mode/.*/start\\.mjs", "codex app-server daemon stop"]]

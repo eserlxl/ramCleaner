@@ -27,7 +27,7 @@ _INT_MINIMUMS: dict[str, int] = {
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify"})
-_ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {"protected", "stop_rules"}
+_ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {"protected", "protected_commands", "stop_rules"}
 
 
 @dataclass(frozen=True)
@@ -44,6 +44,7 @@ class Config:
     other_users_notify: bool = True
     protected: tuple[str, ...] = ()
     stop_rules: tuple[tuple[str, str], ...] = ()
+    protected_commands: tuple[tuple[str, ...], ...] = ()
 
 
 def _default_config_path() -> Path:
@@ -135,6 +136,16 @@ def load_config(path: str | Path | None = None) -> Config:
                         "/proc truncates comm to 15 bytes"
                     )
             kwargs["protected"] = tuple(val)
+        elif key == "protected_commands":
+            if not isinstance(val, list) or not all(
+                isinstance(prefix, list) and prefix
+                and all(isinstance(arg, str) for arg in prefix)
+                for prefix in val
+            ):
+                raise ConfigError(
+                    "Expected list of non-empty lists of strings for key 'protected_commands'"
+                )
+            kwargs["protected_commands"] = tuple(tuple(prefix) for prefix in val)
         elif key == "stop_rules":
             kwargs["stop_rules"] = _parse_stop_rules(val)
 

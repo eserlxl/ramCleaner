@@ -27,6 +27,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.other_users_min_mb, 512)
             self.assertIs(cfg.other_users_notify, True)
             self.assertEqual(cfg.protected, ())
+            self.assertEqual(cfg.protected_commands, ())
             self.assertEqual(cfg.stop_rules, ())
 
     def test_valid_config_file(self) -> None:
@@ -47,6 +48,28 @@ class ConfigTest(unittest.TestCase):
                 cfg.stop_rules,
                 (("codex app-server", "codex app-server daemon stop"),),
             )
+
+    def test_protected_commands_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value, expected in (
+                ("[]", ()),
+                ('[["python3", "/home/u/backup.py"], ["node", "server.js"]]',
+                 (("python3", "/home/u/backup.py"), ("node", "server.js"))),
+                ('[[""]]', (("",),)),
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"protected_commands = {value}\n", encoding="utf-8")
+                    self.assertEqual(load_config(cfg_path).protected_commands, expected)
+            for value in (
+                '"python3"', "1", "true", "{}", '["python3"]', "[[]]",
+                '[["python3"], []]', '[["python3", 1]]', "[[false]]",
+                '[[["python3"]]]', '[{command = "python3"}]',
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"protected_commands = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "protected_commands"):
+                        load_config(cfg_path)
 
     def test_unknown_key_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

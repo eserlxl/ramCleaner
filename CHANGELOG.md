@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `protected_commands` protects specific commands by an exact argv prefix without protecting every process of the same interpreter.
+
 ### Changed
 
 - Idle clones are grouped by the executable and the whole argument list, so programs that share an option value (`python3 -W ignore a.py` and `b.py`) are no longer one finding. Existing idle-clones hides stop matching and the finding is asked once more.

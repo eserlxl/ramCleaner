@@ -34,6 +34,7 @@ def is_protected(proc: Proc, config: Config) -> bool:
         proc.pid in (1, os.getpid(), os.getppid())
         or proc.comm in _PROTECTED_COMMS
         or proc.comm in config.protected
+        or any(proc.cmdline[:len(prefix)] == prefix for prefix in config.protected_commands)
     )
 
 
