@@ -16,6 +16,11 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
     comm = str(spec.get("comm", f"proc-{pid}"))
     cmdline = tuple(spec.get("cmdline", ()))
     uid = int(spec.get("uid", default_uid))
+    raw_uids = spec.get("uids")
+    if raw_uids is None:
+        uids = (uid, uid, uid, uid)
+    else:
+        uids = tuple(int(part) for part in raw_uids)
     rss_kb = spec.get("rss_kb", 0)
     swap_kb = spec.get("swap_kb", 0)
     if "cpu_ticks" in spec:
@@ -51,7 +56,7 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
             f"State:\t{state}",
             f"Pid:\t{pid}",
             f"PPid:\t{ppid}",
-            f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}",
+            f"Uid:\t{uids[0]}\t{uids[1]}\t{uids[2]}\t{uids[3]}",
         ]
         if rss_kb is not None:
             status_lines.append(f"VmRSS:\t{int(rss_kb)} kB")

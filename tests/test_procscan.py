@@ -76,6 +76,18 @@ class ProcscanTest(unittest.TestCase):
             self.assertEqual(procs[100].swap_kb, 0)
             self.assertEqual(procs[100].cmdline, ())
 
+    def test_real_uid_decides_ownership_when_effective_uid_differs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(
+                tmp,
+                [
+                    {"pid": 100, "comm": "setuid-root", "uids": (1000, 0, 0, 0), "rss_kb": 1024},
+                    {"pid": 200, "comm": "dropped", "uids": (0, 1000, 1000, 1000), "rss_kb": 2048},
+                ],
+            )
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(set(procs.keys()), {100})
+
     def test_all_users_keeps_own_scan_and_returns_other_uids(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(
