@@ -2059,6 +2059,16 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(answers, {"k1": "later", "k2": "later"})
         self.assertFalse(any(proc.killed for proc in created))
 
+    def test_details_ignores_out_of_range_row_ids(self) -> None:
+        findings = [self._finding("k1"), self._finding("k2", (12,))]
+        for stdout, expected in (("0|3|x\n", set()), ("2|0\n", {"k2"})):
+            with self.subTest(stdout=stdout):
+
+                def runner(argv, timeout_s, stdout=stdout):
+                    return subprocess.CompletedProcess(argv, 0, stdout, "")
+
+                self.assertEqual(run_details_dialog(findings, 5.0, runner), (expected, None))
+
     def test_details_timeout_answers_later_and_opens_nothing_under_one_second(self) -> None:
         def fake_popen(argv, *, stdout=None, text=None):
             return _FakePopen(argv, stdout_text="details\n")
