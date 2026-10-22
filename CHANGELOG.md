@@ -14,14 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `protected_commands` protects specific commands by an exact argv prefix without protecting every process of the same interpreter.
 - `ramcleaner ignored --clear-key KEY` removes one stored suppression and leaves the other hides in place.
 - `ramcleaner report --growth-history` prints the RSS + swap samples behind each growth finding.
-- `ramcleaner check` reports the config path and parse result, whether `notify-send` (required) and `zenity` are on `PATH`, and whether `ramcleaner-watch.timer` is active, and whether the last `ramcleaner-watch.service` run finished, failed, or has not happened yet, without scanning or touching state files.
+- The `d` answer in `ramcleaner clean` shows the samples behind a growth finding.
+- `ramcleaner check` reports the config path and parse result, whether `notify-send` (required) and `zenity` are on `PATH`, whether `ramcleaner-watch.timer` is active, and the status of the last `ramcleaner-watch.service` run (finished, failed, or not yet run), without scanning or touching state files.
 
 ### Changed
 
 - Idle clones are grouped by the executable and the whole argument list, so programs that share an option value (`python3 -W ignore a.py` and `b.py`) are no longer one finding. Existing idle-clones hides stop matching and the finding is asked once more.
+- Plain child cgroups of a service outside `app.slice`, `session.slice`, and `background.slice` are attributed to that service. Owner rows and `other-user:<owner_cgroup>` suppression keys change, so existing hides for those warnings stop matching and the warning is asked once more.
 
 ### Fixed
 
+- Hides and dismissals are saved before approved stops run, so a shutdown during a slow stop keeps them.
+- Popups, stop summaries, and the zombie reason use the singular noun for one process.
+- A target that exited but remains unreaped before the stop is reported as gone.
+- `make install` puts user units under `XDG_DATA_HOME` when it is set.
 - A protected name longer than 15 bytes is rejected, because `/proc` truncates `comm` to 15 bytes and a longer name would never match.
 - A history entry stamped ahead of the current time no longer hides an unreaped zombie, and the next recorded scan drops it.
 - User services under `background.slice` are attributed to their service unit, the same way as services under `app.slice` and `session.slice`.
@@ -34,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The stop-result notification body is escaped as markup.
 - Suppression keys escape terminal control characters in `ramcleaner ignored` output.
 - Process names and command lines escape terminal control characters in report, clean, and watch output.
 
