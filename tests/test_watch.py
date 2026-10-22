@@ -138,6 +138,7 @@ class _FakePopen:
         self.wait_timeouts.append(timeout)
         if self._fail_cleanup_wait:
             raise subprocess.TimeoutExpired(self.argv, timeout or 0.0)
+        self.reaped = True
         return self.returncode
 
     def communicate(self, timeout: float | None = None) -> tuple[str, str]:
@@ -2177,7 +2178,7 @@ class NotifySendTest(unittest.TestCase):
                 self.assertEqual(len(proc.communicate_timeouts), 2)
                 _assert_positive_timeouts(self, proc.communicate_timeouts)
                 self.assertTrue(proc.killed)
-                self.assertFalse(proc.reaped)
+                self.assertEqual(proc.reaped, not fail_wait)
                 self.assertEqual(len(proc.wait_timeouts), 1)
                 _assert_positive_timeouts(self, proc.wait_timeouts)
                 self.assertEqual(len(stderr.getvalue().splitlines()), 1)
