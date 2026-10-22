@@ -25,6 +25,7 @@ from ramcleaner.procscan import (
     scan_processes,
 )
 from ramcleaner.watch import (
+    _active,
     format_finding,
     format_stop_result,
     load_ignored,
@@ -193,10 +194,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         boot_id = read_boot_id(args.proc_root)
         lines: list[str] = []
         for key, value in ignored.items():
+            if not _active(value, now, boot_id):
+                continue
             if isinstance(value, dict):
-                if value["boot_id"] == boot_id:
-                    lines.append(f"{key}  until reboot")
-            elif value > now:
+                lines.append(f"{key}  until reboot")
+            else:
                 until_iso = datetime.fromtimestamp(value).isoformat(timespec="seconds")
                 lines.append(f"{key}  until {until_iso}")
         if not lines:
