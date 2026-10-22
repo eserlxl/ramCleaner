@@ -317,9 +317,12 @@ class WatchTest(unittest.TestCase):
 
     def test_quiet_hours_record_history_without_asking(self) -> None:
         cases = (
+            (("22:00", "07:00"), 22, 0, True),
             (("22:00", "07:00"), 23, 30, True),
             (("22:00", "07:00"), 3, 0, True),
+            (("22:00", "07:00"), 6, 59, True),
             (("22:00", "07:00"), 7, 0, False),
+            (("22:00", "07:00"), 21, 59, False),
             (("22:00", "07:00"), 12, 0, False),
             (("09:00", "17:00"), 9, 0, True),
             (("09:00", "17:00"), 16, 59, True),
