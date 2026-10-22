@@ -246,6 +246,58 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [])
         self.assertEqual(self.runs, [])
 
+    def test_comm_that_becomes_protected_after_scan_is_skipped(self) -> None:
+        write_proc(self.proc_root, {**self.specs[0], "comm": "kwin_wayland"})
+        result = self.stop(config=Config(term_timeout=1))
+        self.assertEqual(result.stopped, (11,))
+        self.assertIn((10, "protected"), result.skipped)
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
+    def test_pid_gone_after_pidfd_open_is_skipped(self) -> None:
+        def open_then_exit_10(pid: int) -> int:
+            token = self.fake_pidfd_open(pid)
+            if pid == 10:
+                shutil.rmtree(self.proc_root / "10")
+            return token
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            pidfd_open=open_then_exit_10,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.skipped, ((10, "gone"),))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+        self.assertIn(self.opened_tokens[0], self.closed_tokens)
+
+    def test_pidfd_open_permission_denied_is_skipped(self) -> None:
+        def deny_10(pid: int) -> int:
+            if pid == 10:
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            return self.fake_pidfd_open(pid)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            pidfd_open=deny_10,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.skipped, ((10, "not permitted"),))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+
     def test_protected_command_is_never_signaled(self) -> None:
         config = Config(
             term_timeout=1,
