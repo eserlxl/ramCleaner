@@ -248,6 +248,7 @@ def run_watch(
             print(format_finding(finding))
 
         answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
+        answered_at = float(now())
         exit_code = 0
         suppressed_any = False
 
@@ -279,14 +280,14 @@ def run_watch(
                     ignored[finding.key] = {"boot_id": boot_id}
                     suppressed_any = True
             elif answer in _HIDE_HOURS:
-                ignored[finding.key] = stamp + _HIDE_HOURS[answer] * 3600
+                ignored[finding.key] = answered_at + _HIDE_HOURS[answer] * 3600
                 suppressed_any = True
             else:
                 # Dismissal, a missing or failed zenity, or any other answer.
-                ignored[finding.key] = stamp + config.ignore_for_hours * 3600
+                ignored[finding.key] = answered_at + config.ignore_for_hours * 3600
                 suppressed_any = True
 
         if suppressed_any or has_expired:
-            save_ignored(ignored_path, ignored, stamp, boot_id)
+            save_ignored(ignored_path, ignored, answered_at, boot_id)
 
         return exit_code

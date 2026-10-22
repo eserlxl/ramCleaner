@@ -361,6 +361,37 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(set(updated.keys()), {key})
                 self.assertEqual(updated[key], 1000.0 + 14400.0)
 
+    def test_suppression_starts_when_answers_return(self) -> None:
+        config = Config(ignore_for_hours=2)
+        for answer, hours in (
+            ("1 hour", 1),
+            ("6 hours", 6),
+            ("24 hours", 24),
+            ("ignore", 2),
+            ("", 2),
+        ):
+            with self.subTest(answer=answer):
+                self.history_file.unlink(missing_ok=True)
+                save_ignored(self.ignored_file, {"stale:key": 1200.0}, 1000.0)
+                notifier = _FakeNotifier(answer)
+
+                def now(notifier: _FakeNotifier = notifier) -> float:
+                    return 1540.0 if notifier.asked else 1000.0
+
+                with redirect_stdout(io.StringIO()):
+                    rc = run_watch(self._args(), config, notifier=notifier, now=now)
+
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(notifier.asked), 1)
+                self.assertEqual(
+                    load_ignored(self.ignored_file),
+                    {finding.key: 1540.0 + hours * 3600 for finding in notifier.asked[0]},
+                )
+                self.assertEqual(
+                    [entry["time"] for entry in load_history(self.history_file)],
+                    [1000.0],
+                )
+
     def test_boot_suppression_same_boot_other_boot_prune_and_mixed_round_trip(self) -> None:
         _, owner_cgroup = resolve_owner(self.cgroup)
         key = f"idle-clones:{owner_cgroup}:{('bun', ('/opt/context-mode/start.mjs',))}"
