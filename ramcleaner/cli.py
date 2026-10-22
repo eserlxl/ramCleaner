@@ -329,7 +329,15 @@ def _scan_and_detect(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+    try:
+        return _run(parser, args)
+    except KeyboardInterrupt:
+        # Ctrl-C ends the line the prompt or scan left open; 130 is the shell's SIGINT status.
+        print(file=sys.stderr)
+        return 130
 
+
+def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command == "check":
         return _check_setup()
 

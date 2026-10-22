@@ -196,6 +196,31 @@ class CleanTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 mock_stop.assert_not_called()
 
+    def test_ctrl_c_at_prompt_exits_130_without_traceback(self) -> None:
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=KeyboardInterrupt),
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(stderr),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 130)
+        self.assertTrue(stderr.getvalue().endswith("\n"))
+        self.assertNotIn("Traceback", stderr.getvalue())
+        mock_stop.assert_not_called()
+
     def test_survivors_exit_1(self) -> None:
         stdout = io.StringIO()
         fake_result = StopResult(
