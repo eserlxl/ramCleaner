@@ -126,13 +126,29 @@ class InstallTest(unittest.TestCase):
                                  (f"{home}/.local/", f"{home}/.local/share/systemd/user"),
                                  ("/usr", "/usr/lib/systemd/user")):
             with self.subTest(prefix=prefix):
+                env = {**self._clean_env(), "HOME": home}
+                env.pop("XDG_DATA_HOME", None)
                 result = subprocess.run(
                     ["make", "-n", "install", f"PREFIX={prefix}"],
-                    cwd=REPO_ROOT, env={**self._clean_env(), "HOME": home},
+                    cwd=REPO_ROOT, env=env,
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"{unit_dir}/ramcleaner-watch.timer", result.stdout)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            install_home = str(Path(tmp) / "home")
+            xdg = Path(tmp) / "xdg"
+            env = {**self._clean_env(), "HOME": install_home, "XDG_DATA_HOME": str(xdg)}
+            result = subprocess.run(
+                ["make", "install", f"PREFIX={install_home}/.local"],
+                cwd=REPO_ROOT, env=env,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            unit_dir = xdg / "systemd" / "user"
+            self.assertTrue((unit_dir / "ramcleaner-watch.service").is_file())
+            self.assertTrue((unit_dir / "ramcleaner-watch.timer").is_file())
 
     def test_make_install_rejects_mismatched_libdir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
