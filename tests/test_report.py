@@ -733,12 +733,20 @@ class CheckTest(unittest.TestCase):
         timer: str = "active",
         service: str | Exception = SERVICE_FINISHED,
         service_rc: int = 0,
+        environment: str | Exception = "DISPLAY=:0\n",
+        environment_rc: int = 0,
     ) -> tuple[int, str]:
         def which(name: str) -> str | None:
             return None if name in missing else f"/usr/bin/{name}"
 
         def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             self.calls.append(argv)
+            if argv[2] == "show-environment":
+                if isinstance(environment, Exception):
+                    raise environment
+                return subprocess.CompletedProcess(
+                    argv, environment_rc, stdout=environment, stderr=""
+                )
             if argv[2] == "show":
                 if isinstance(service, Exception):
                     raise service
@@ -770,6 +778,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(
             self.calls,
             [
+                ["systemctl", "--user", "show-environment"],
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
                 [
                     "systemctl", "--user", "show", "ramcleaner-watch.service",
@@ -778,6 +787,39 @@ class CheckTest(unittest.TestCase):
                 ],
             ],
         )
+
+    def test_display_in_systemd_environment_prints_no_warning(self) -> None:
+        for environment in ("DISPLAY=:0\n", "PATH=/usr/bin\nWAYLAND_DISPLAY=wayland-0\n"):
+            with self.subTest(environment=environment):
+                rc, out = self._check(environment=environment)
+                self.assertEqual(rc, 0)
+                self.assertNotIn("display:", out)
+
+    def test_missing_display_only_warns(self) -> None:
+        for missing, expected_rc in (((), 0), (("notify-send",), 1)):
+            with self.subTest(missing=missing):
+                rc, out = self._check(missing=missing, environment="PATH=/usr/bin\n")
+                self.assertEqual(rc, expected_rc)
+                self.assertIn(
+                    "display: none in the systemd user session (warning: Hide... "
+                    "falls back to the dismissal duration and Details... is "
+                    "unavailable for timer runs; import DISPLAY or WAYLAND_DISPLAY "
+                    "with systemctl --user import-environment)\n",
+                    out,
+                )
+
+    def test_failed_systemd_environment_prints_no_display_line(self) -> None:
+        for environment, environment_rc in (
+            ("", 1),
+            (OSError("unavailable"), 0),
+            (subprocess.TimeoutExpired("systemctl", 5), 0),
+        ):
+            with self.subTest(environment=environment, environment_rc=environment_rc):
+                rc, out = self._check(
+                    environment=environment, environment_rc=environment_rc
+                )
+                self.assertEqual(rc, 0)
+                self.assertNotIn("display:", out)
 
     def test_service_states_only_warn(self) -> None:
         for service, line in (
@@ -837,9 +879,12 @@ class CheckTest(unittest.TestCase):
             (("systemctl",), "active", "timer: systemctl missing (warning"),
         ):
             with self.subTest(phrase=phrase):
+                self.calls.clear()
                 rc, out = self._check(missing=missing, timer=timer)
                 self.assertEqual(rc, 0)
                 self.assertIn(phrase, out)
+                if missing:
+                    self.assertNotIn(["systemctl", "--user", "show-environment"], self.calls)
 
     def test_found_config_and_invalid_config(self) -> None:
         self.config_file.parent.mkdir(parents=True)

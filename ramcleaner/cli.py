@@ -202,6 +202,28 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
     if not which("systemctl"):
         print("timer: systemctl missing (warning: watch does not run periodically)")
     else:
+        if zenity:
+            try:
+                completed = run(
+                    ["systemctl", "--user", "show-environment"],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+            else:
+                if completed.returncode == 0 and not any(
+                    line.startswith(("DISPLAY=", "WAYLAND_DISPLAY="))
+                    for line in completed.stdout.splitlines()
+                ):
+                    print(
+                        "display: none in the systemd user session (warning: Hide... "
+                        "falls back to the dismissal duration and Details... is "
+                        "unavailable for timer runs; import DISPLAY or WAYLAND_DISPLAY "
+                        "with systemctl --user import-environment)"
+                    )
         try:
             completed = run(
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
