@@ -15,7 +15,13 @@ from pathlib import Path
 from ramcleaner import __version__
 from ramcleaner.actions import stop_finding
 from ramcleaner.config import Config, ConfigError, _default_config_path, load_config
-from ramcleaner.detect import Finding, detect, format_size, same_boot_history
+from ramcleaner.detect import (
+    GROWTH_MIN_RECORDED_SCANS,
+    Finding,
+    detect,
+    format_size,
+    same_boot_history,
+)
 from ramcleaner.history import default_history_path, load_history
 from ramcleaner.notify import NotifySend
 from ramcleaner.owner import OwnerUsage, _escape_unprintable, group_by_owner
@@ -405,9 +411,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             if now - config.history_hours * 3600 <= entry["time"] <= now
         )
         note = (
-            f"Note: {recent} of 4 watch scans in the last {config.history_hours} h; "
-            "growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer"
-            if recent < 4
+            f"Note: {recent} of {GROWTH_MIN_RECORDED_SCANS} watch scans "
+            f"in the last {config.history_hours} h; "
+            f"growth checks need {GROWTH_MIN_RECORDED_SCANS} and zombie checks need 1, "
+            "recorded by the ramcleaner-watch timer"
+            if recent < GROWTH_MIN_RECORDED_SCANS
             else None
         )
 

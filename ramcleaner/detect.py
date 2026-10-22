@@ -10,6 +10,8 @@ from ramcleaner.config import Config
 from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import Proc
 
+GROWTH_MIN_RECORDED_SCANS = 4
+
 
 @dataclass(frozen=True)
 class Finding:
@@ -200,7 +202,7 @@ def detect(
         sizes = [size for _, size in recorded]
         sizes.append(live_kb)
         if (
-            len(sizes) >= 5
+            len(recorded) >= GROWTH_MIN_RECORDED_SCANS
             and all(after * 100 >= before * 99 for before, after in pairwise(sizes))
             # A single fresh sample can be a transient spike.
             and min(sizes[-2], sizes[-1]) - sizes[0] >= max(config.min_growth_mb * 1024, 1)
