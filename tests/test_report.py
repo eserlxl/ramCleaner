@@ -695,6 +695,21 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("\x07", text)
 
 
+def _service_show(
+    active: str = "inactive",
+    result: str = "success",
+    status: str = "0",
+    exited: str = "Thu 2026-10-22 18:00:00 +03",
+) -> str:
+    return (
+        f"ActiveState={active}\nResult={result}\nExecMainStatus={status}\n"
+        f"ExecMainExitTimestamp={exited}\n"
+    )
+
+
+SERVICE_FINISHED = _service_show()
+
+
 class CheckTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -713,12 +728,17 @@ class CheckTest(unittest.TestCase):
         self,
         missing: tuple[str, ...] = (),
         timer: str = "active",
+        service: str | Exception = SERVICE_FINISHED,
     ) -> tuple[int, str]:
         def which(name: str) -> str | None:
             return None if name in missing else f"/usr/bin/{name}"
 
         def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             self.calls.append(argv)
+            if argv[2] == "show":
+                if isinstance(service, Exception):
+                    raise service
+                return subprocess.CompletedProcess(argv, 0, stdout=service, stderr="")
             return subprocess.CompletedProcess(
                 argv, 0 if timer == "active" else 3, stdout=f"{timer}\n", stderr=""
             )
@@ -738,11 +758,53 @@ class CheckTest(unittest.TestCase):
             f"config: {self.config_file} (not found, using defaults)\n"
             "notify-send: /usr/bin/notify-send\n"
             "zenity: /usr/bin/zenity\n"
-            "timer: ramcleaner-watch.timer active\n",
+            "timer: ramcleaner-watch.timer active\n"
+            "service: ramcleaner-watch.service last run finished\n",
         )
         self.assertEqual(
-            self.calls, [["systemctl", "--user", "is-active", "ramcleaner-watch.timer"]]
+            self.calls,
+            [
+                ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
+                [
+                    "systemctl", "--user", "show", "ramcleaner-watch.service",
+                    "-p", "ActiveState", "-p", "Result",
+                    "-p", "ExecMainStatus", "-p", "ExecMainExitTimestamp",
+                ],
+            ],
         )
+
+    def test_service_states_only_warn(self) -> None:
+        for service, line in (
+            (
+                _service_show(active="activating", exited=""),
+                "service: ramcleaner-watch.service running\n",
+            ),
+            (
+                _service_show(exited=""),
+                "service: ramcleaner-watch.service not run yet\n",
+            ),
+            (
+                _service_show(result="exit-code", status="2"),
+                (
+                    "service: ramcleaner-watch.service last run ended with status 2 "
+                    "(Result=exit-code) (warning: see journalctl --user -u "
+                    "ramcleaner-watch.service)\n"
+                ),
+            ),
+            (
+                "garbage\n",
+                "service: unknown (warning: unparsable systemctl show output)\n",
+            ),
+            (
+                subprocess.TimeoutExpired("systemctl", 5),
+                "service: unknown (warning: systemctl failed: ",
+            ),
+        ):
+            with self.subTest(line=line):
+                rc, out = self._check(service=service)
+                self.assertEqual(rc, 0)
+                self.assertIn(line, out)
+                self.assertNotIn("last run finished", out)
 
     def test_missing_notify_send_fails(self) -> None:
         rc, out = self._check(missing=("notify-send",))

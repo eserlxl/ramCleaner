@@ -221,7 +221,49 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
                     f"timer: ramcleaner-watch.timer {_escape_unprintable(state)} "
                     "(warning: watch does not run periodically)"
                 )
+        _print_service_state(run)
     return 1 if failed else 0
+
+
+def _print_service_state(run) -> None:
+    # An active timer can still start a service that fails every run.
+    try:
+        completed = run(
+            [
+                "systemctl", "--user", "show", "ramcleaner-watch.service",
+                "-p", "ActiveState", "-p", "Result",
+                "-p", "ExecMainStatus", "-p", "ExecMainExitTimestamp",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        print(f"service: unknown (warning: systemctl failed: {exc})")
+        return
+    fields = dict(
+        line.split("=", 1) for line in completed.stdout.splitlines() if "=" in line
+    )
+    keys = ("ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestamp")
+    if any(key not in fields for key in keys):
+        print("service: unknown (warning: unparsable systemctl show output)")
+        return
+    name = "service: ramcleaner-watch.service"
+    if fields["ActiveState"] == "activating":
+        print(f"{name} running")
+    elif not fields["ExecMainExitTimestamp"]:
+        print(f"{name} not run yet")
+    elif fields["Result"] == "success":
+        print(f"{name} last run finished")
+    else:
+        # Exit status 1 is a partial stop, not a crash, so only the status is named.
+        status = _escape_unprintable(fields["ExecMainStatus"])
+        result = _escape_unprintable(fields["Result"])
+        print(
+            f"{name} last run ended with status {status} (Result={result}) "
+            "(warning: see journalctl --user -u ramcleaner-watch.service)"
+        )
 
 
 def _scan_and_detect(
