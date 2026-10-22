@@ -848,6 +848,65 @@ class WatchTest(unittest.TestCase):
         self.assertNotIn(key, stdout.getvalue())
         self.assertNotIn("other-user", stdout.getvalue())
 
+    def test_other_user_warning_is_sent_alongside_own_processes(self) -> None:
+        journald = "/system.slice/systemd-journald.service"
+        write_proc(
+            self.proc_root,
+            {
+                "pid": 80,
+                "ppid": 1,
+                "comm": "systemd-journald",
+                "uid": 0 if os.getuid() != 0 else 65534,
+                "rss_kb": 512 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": journald,
+            },
+        )
+        key = f"other-user:{resolve_owner(journald)[1]}"
+        notifier = _FakeNotifier("later")
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
+        self.assertEqual(rc, 0)
+        self.assertIn(key, [finding.key for finding in notifier.asked[0]])
+        self.assertIn("systemd-journald.service", stdout.getvalue())
+
+    def test_other_users_notify_false_still_samples_cpu_a_second_time(self) -> None:
+        def busy_sleep(seconds: float) -> None:
+            for pid in range(10, 15):
+                write_proc(
+                    self.proc_root,
+                    {
+                        "pid": pid,
+                        "ppid": 20,
+                        "comm": "bun",
+                        "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                        "rss_kb": 256 * 1024,
+                        "swap_kb": 64 * 1024,
+                        "start_ticks": 100,
+                        "cpu_ticks": 500,
+                        "cgroup": self.cgroup,
+                    },
+                )
+
+        notifier = _FakeNotifier("later")
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.watch.time.sleep", side_effect=busy_sleep),
+            redirect_stdout(stdout),
+        ):
+            rc = run_watch(
+                self._args(),
+                Config(other_users_notify=False),
+                notifier=notifier,
+                now=lambda: 1000.0,
+            )
+        self.assertEqual(rc, 0)
+        asked = [finding.key for findings in notifier.asked for finding in findings]
+        self.assertFalse([key for key in asked if key.startswith("idle-clones")])
+        self.assertNotIn("idle-clones", stdout.getvalue())
+
     def test_hidden_other_user_warning_stays_hidden(self) -> None:
         args, key = self._other_user_args()
         stamp = 1000.0
