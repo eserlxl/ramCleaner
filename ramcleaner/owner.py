@@ -60,10 +60,6 @@ class OwnerUsage:
     held_by: Proc
 
     @property
-    def cgroup_path(self) -> str:
-        return self.cgroup
-
-    @property
     def ram_bytes(self) -> int:
         if self.cgroup_bytes is not None:
             return self.cgroup_bytes
@@ -140,11 +136,6 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
 
     owner_cg = "/" + "/".join(parts)
     return Owner(app=None, unit=parts[-1], tab=None), owner_cg
-
-
-def owner_of(cgroup_path: str) -> Owner:
-    owner, _ = resolve_owner(cgroup_path)
-    return owner
 
 
 def _pick_held_by(members: list[Proc]) -> Proc:

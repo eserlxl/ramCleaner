@@ -4,29 +4,31 @@ from __future__ import annotations
 import tempfile
 import unittest
 
-from ramcleaner.owner import Owner, group_by_owner, owner_of, resolve_owner
+from ramcleaner.owner import Owner, group_by_owner, resolve_owner
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
 
 
 class OwnerTest(unittest.TestCase):
-    def test_owner_of_patterns(self) -> None:
+    def test_resolve_owner_patterns(self) -> None:
         yakuake = (
             "/user.slice/user-1000.slice/user@1000.service/app.slice/"
             "app-org.kde.yakuake-850410.scope/tab(850422).scope"
         )
         self.assertEqual(
-            owner_of(yakuake),
+            resolve_owner(yakuake)[0],
             Owner(app="org.kde.yakuake", unit=None, tab="850422"),
         )
-        self.assertEqual(resolve_owner(yakuake + "/child.scope"), (owner_of(yakuake), yakuake))
+        self.assertEqual(
+            resolve_owner(yakuake + "/child.scope"), (resolve_owner(yakuake)[0], yakuake)
+        )
 
         konsole = (
             "/user.slice/user-1000.slice/user@1000.service/app.slice/"
             "app-org.kde.konsole@1a2b.service/tab(9100).scope"
         )
         self.assertEqual(
-            owner_of(konsole),
+            resolve_owner(konsole)[0],
             Owner(app="org.kde.konsole", unit=None, tab="9100"),
         )
 
@@ -35,7 +37,7 @@ class OwnerTest(unittest.TestCase):
             r"app-antigravity\x2dide@09ea.service"
         )
         self.assertEqual(
-            owner_of(escaped),
+            resolve_owner(escaped)[0],
             Owner(app="antigravity-ide", unit=None, tab=None),
         )
 
@@ -44,13 +46,13 @@ class OwnerTest(unittest.TestCase):
             "plasma-kwin_wayland.service"
         )
         self.assertEqual(
-            owner_of(service),
+            resolve_owner(service)[0],
             Owner(app=None, unit="plasma-kwin_wayland", tab=None),
         )
 
         fallback = "/user.slice/user-1000.slice/session-2.scope"
         self.assertEqual(
-            owner_of(fallback),
+            resolve_owner(fallback)[0],
             Owner(app=None, unit="session-2.scope", tab=None),
         )
 
