@@ -253,7 +253,8 @@ def run_watch(
             "zombies": sorted(
                 f"{proc.pid}:{proc.start_ticks}"
                 for proc in procs.values()
-                if proc.state == "Z"
+                # Match detect's zombie rule: a leader with live threads is not reapable yet.
+                if proc.state == "Z" and proc.threads <= 1
             ),
         }
         if boot_id is not None:

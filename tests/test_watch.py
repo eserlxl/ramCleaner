@@ -422,6 +422,30 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
         self.assertEqual(history[0]["zombies"], ["30:200"])
 
+    def test_history_zombies_omit_leader_with_live_threads(self) -> None:
+        write_proc(
+            self.proc_root,
+            {
+                "pid": 31,
+                "ppid": 20,
+                "comm": "leader",
+                "state": "Z",
+                "threads": 2,
+                "rss_kb": 0,
+                "swap_kb": 0,
+                "start_ticks": 300,
+                "cgroup": self.cgroup,
+            },
+        )
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(
+                self._args(), Config(), notifier=_FakeNotifier("ignore"), now=lambda: 1000.0
+            )
+        self.assertEqual(rc, 0)
+        history = load_history(self.history_file)
+        self.assertIn("31:300", history[0]["procs"])
+        self.assertEqual(history[0]["zombies"], ["30:200"])
+
     def test_boot_id_recorded_when_readable(self) -> None:
         notifier = _FakeNotifier("ignore")
         with (
