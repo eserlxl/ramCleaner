@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import signal
 import subprocess
 import tempfile
 import unittest
@@ -113,10 +114,14 @@ class _FakePopen:
         self.wait_timeouts: list[float | None] = []
         self.killed = False
         self.reaped = False
+        self._timed_out = False
         # inform() inspects stdout after a failed cleanup communicate.
         self.stdout = None
 
     def kill(self) -> None:
+        # Like subprocess, SIGKILL only changes the status of a child still running.
+        if self._timed_out or self.poll() is None:
+            self.returncode = -signal.SIGKILL
         self.killed = True
 
     def poll(self) -> int | None:
@@ -143,6 +148,7 @@ class _FakePopen:
             raise subprocess.TimeoutExpired(self.argv, timeout)
         if self._expire_on_first:
             self._expire_on_first = False
+            self._timed_out = True
             raise subprocess.TimeoutExpired(self.argv, timeout or 0.0)
         if self.killed and self._expire_cleanup:
             raise subprocess.TimeoutExpired(self.argv, timeout or 0.0)
@@ -1344,7 +1350,10 @@ class WatchTest(unittest.TestCase):
                             self.assertTrue(proc.killed)
                             self.assertTrue(proc.reaped)
                             self.assertEqual(proc.wait_timeouts, [])
-                            self.assertEqual(stderr.getvalue(), "")
+                            self.assertEqual(
+                                stderr.getvalue(),
+                                "Warning: notify-send exited with status -9\n",
+                            )
                         elif mode == "failed_cleanup":
                             self.assertEqual(len(proc.communicate_timeouts), 2)
                             self.assertTrue(proc.killed)
@@ -2134,10 +2143,13 @@ class NotifySendTest(unittest.TestCase):
         self.assertTrue(proc.killed)
         self.assertTrue(proc.reaped)
         self.assertEqual(proc.wait_timeouts, [])
-        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(stderr.getvalue(), "Warning: notify-send exited with status -9\n")
 
     def test_inform_cleanup_timeout_waits_with_positive_timeout(self) -> None:
-        for fail_wait, warning in ((False, False), (True, True)):
+        for fail_wait, warning in (
+            (False, "Warning: notify-send exited with status -9"),
+            (True, "Warning: failed to reap notify-send"),
+        ):
             with self.subTest(fail_wait=fail_wait):
                 created: list[_FakePopen] = []
 
@@ -2168,11 +2180,8 @@ class NotifySendTest(unittest.TestCase):
                 self.assertFalse(proc.reaped)
                 self.assertEqual(len(proc.wait_timeouts), 1)
                 _assert_positive_timeouts(self, proc.wait_timeouts)
-                if warning:
-                    self.assertEqual(len(stderr.getvalue().splitlines()), 1)
-                    self.assertIn("Warning:", stderr.getvalue())
-                else:
-                    self.assertEqual(stderr.getvalue(), "")
+                self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+                self.assertTrue(stderr.getvalue().startswith(warning))
 
     def test_inform_spawn_error_warns_once_and_returns(self) -> None:
         for exc_type in (OSError, FileNotFoundError):
