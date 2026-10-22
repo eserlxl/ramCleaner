@@ -161,6 +161,7 @@ def detect(
         parent = eligible.get(proc.ppid)
         if (
             proc.state == "Z"
+            and proc.threads <= 1
             and f"{proc.pid}:{proc.start_ticks}" in previous_zombies
             and parent is not None
             and parent.state not in ("Z", "X", "x")

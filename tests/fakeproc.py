@@ -57,6 +57,7 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
             f"Pid:\t{pid}",
             f"PPid:\t{ppid}",
             f"Uid:\t{uids[0]}\t{uids[1]}\t{uids[2]}\t{uids[3]}",
+            f"Threads:\t{int(spec.get('threads', 1))}",
         ]
         if rss_kb is not None:
             status_lines.append(f"VmRSS:\t{int(rss_kb)} kB")

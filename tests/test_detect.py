@@ -350,6 +350,17 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.rss_kb, 42)
         self.assertEqual(finding.reason, "Parent 20 (daemon) does not reap zombies 10, 11")
 
+    def test_zombie_leader_with_live_threads_is_not_reported(self) -> None:
+        parent = replace(self.procs[10], pid=20, comm="daemon")
+        history = [{"time": 999900, "procs": {}, "zombies": ["10:100"]}]
+        for threads, expected_rules in ((1, ["zombie"]), (2, [])):
+            with self.subTest(threads=threads):
+                second = {20: parent, 10: replace(self.procs[10], state="Z", threads=threads)}
+                findings = self.findings(second=second, history=history)
+                self.assertEqual([finding.rule for finding in findings], expected_rules)
+                if findings:
+                    self.assertEqual(findings[0].pids, (20,))
+
     def test_zombie_reason_escapes_parent_name(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="ev\x1b[2J\x9bil")
         second = {20: parent, 10: replace(self.procs[10], state="Z")}

@@ -19,6 +19,7 @@ class Proc:
     cpu_ticks: int
     start_ticks: int
     cgroup: str
+    threads: int = 1
 
 
 def _parse_stat(text: str) -> tuple[int, str, str, int, int, int]:
@@ -35,10 +36,11 @@ def _parse_stat(text: str) -> tuple[int, str, str, int, int, int]:
     return pid, comm, state, ppid, cpu_ticks, start_ticks
 
 
-def _parse_status(text: str) -> tuple[int | None, int, int]:
+def _parse_status(text: str) -> tuple[int | None, int, int, int]:
     uid: int | None = None
     rss_kb = 0
     swap_kb = 0
+    threads = 1
     for line in text.splitlines():
         if line.startswith("Uid:"):
             parts = line.split()
@@ -52,7 +54,11 @@ def _parse_status(text: str) -> tuple[int | None, int, int]:
             parts = line.split()
             if len(parts) >= 2:
                 swap_kb = int(parts[1])
-    return uid, rss_kb, swap_kb
+        elif line.startswith("Threads:"):
+            parts = line.split()
+            if len(parts) >= 2:
+                threads = int(parts[1])
+    return uid, rss_kb, swap_kb, threads
 
 
 def _parse_cmdline(raw: bytes) -> tuple[str, ...]:
@@ -98,7 +104,7 @@ def scan_processes(
 
         try:
             pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat_text)
-            real_uid, rss_kb, swap_kb = _parse_status(status_text)
+            real_uid, rss_kb, swap_kb, threads = _parse_status(status_text)
         except (ValueError, IndexError):
             continue
 
@@ -117,6 +123,7 @@ def scan_processes(
             cpu_ticks=cpu_ticks,
             start_ticks=start_ticks,
             cgroup=_parse_cgroup(cgroup_text),
+            threads=threads,
         )
         if real_uid == target_uid:
             procs[pid] = proc

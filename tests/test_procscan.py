@@ -49,6 +49,26 @@ class ProcscanTest(unittest.TestCase):
             self.assertEqual(p.cpu_ticks, 150)
             self.assertEqual(p.start_ticks, 98765)
 
+    def test_threads_from_status(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(
+                tmp,
+                [
+                    {"pid": 10, "uid": 1000, "threads": 2},
+                    {"pid": 11, "uid": 1000},
+                ],
+            )
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(procs[10].threads, 2)
+            self.assertEqual(procs[11].threads, 1)
+
+    def test_missing_threads_defaults_to_one(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [{"pid": 10, "uid": 1000}])
+            (proc_root / "10/status").write_text("Uid:\t1000\n", encoding="utf-8")
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(procs[10].threads, 1)
+
     def test_cgroup_uses_the_unified_line_on_hybrid_hosts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(tmp, [{"pid": 10, "comm": "foo", "uid": 1000}])
