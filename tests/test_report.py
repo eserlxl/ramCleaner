@@ -467,6 +467,33 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn(marker, rows[2])
         self.assertIn("in zswap", rows[2])
 
+    def test_report_top_limits_owner_rows(self) -> None:
+        app_slice = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        cgroups = [f"{app_slice}/app-{name}-{index}.scope"
+                   for index, name in enumerate(("foo", "bar", "baz"), start=1)]
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [
+                {"pid": 100 * index, "ppid": 1, "comm": f"proc{index}", "rss_kb": 100000,
+                 "cgroup": cgroup}
+                for index, cgroup in enumerate(cgroups, start=1)
+            ],
+            cgroups={cgroup: (200 * 1024**2, 0) for cgroup in cgroups},
+        )
+        for top, expected in (("1", 1), ("0", 0), ("-1", 0)):
+            with self.subTest(top=top):
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    rc = main([
+                        "report", "--proc-root", str(proc_root),
+                        "--cgroup-root", str(cgroup_root), "--interval", "0", "--top", top,
+                    ])
+                self.assertEqual(rc, 0)
+                lines = stdout.getvalue().splitlines()
+                findings = next(i for i, line in enumerate(lines) if line.startswith("Findings"))
+                self.assertEqual(lines[0], "RAM = anonymous memory, page cache excluded")
+                self.assertEqual(len(lines[1:findings]), expected)
+
     def test_report_history_note_when_scans_under_four(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
         stdout = io.StringIO()
