@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `protected_commands` protects specific commands by an exact argv prefix without protecting every process of the same interpreter.
 - `ramcleaner ignored --clear-key KEY` removes one stored suppression and leaves the other hides in place.
 - `ramcleaner report --growth-history` prints the RSS + swap samples behind each growth finding.
+- `ramcleaner check` reports the config path and parse result, whether `notify-send` (required) and `zenity` are on `PATH`, and whether `ramcleaner-watch.timer` is active, without scanning or touching state files.
 
 ### Changed
 

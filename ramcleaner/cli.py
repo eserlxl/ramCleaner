@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import fcntl
 import math
+import shutil
+import subprocess
 import sys
 import time
 from collections.abc import Sequence
@@ -12,7 +14,7 @@ from pathlib import Path
 
 from ramcleaner import __version__
 from ramcleaner.actions import stop_finding
-from ramcleaner.config import Config, ConfigError, load_config
+from ramcleaner.config import Config, ConfigError, _default_config_path, load_config
 from ramcleaner.detect import Finding, detect, format_size, same_boot_history
 from ramcleaner.history import default_history_path, load_history
 from ramcleaner.notify import NotifySend
@@ -138,6 +140,11 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="KEY",
         help="Clear one suppressed finding by its stored key.",
     )
+
+    subparsers.add_parser(
+        "check",
+        help="Check the config, notification tools, and watch timer without scanning.",
+    )
     return parser
 
 
@@ -162,6 +169,59 @@ def _print_growth_samples(finding: Finding) -> None:
         print(f"  {when}  {format_size(kb)}")
     for _, kb in finding.samples[-1:]:
         print(f"  now  {format_size(kb)}")
+
+
+def _check_setup(run=subprocess.run, which=shutil.which) -> int:
+    failed = False
+    config_path = _default_config_path()
+    try:
+        load_config(config_path)
+    except (ConfigError, OSError) as exc:
+        print(f"config: error: {_escape_unprintable(str(exc))}")
+        failed = True
+    else:
+        state = "found" if config_path.exists() else "not found, using defaults"
+        print(f"config: {_escape_unprintable(str(config_path))} ({state})")
+
+    notify_send = which("notify-send")
+    if notify_send:
+        print(f"notify-send: {notify_send}")
+    else:
+        print("notify-send: missing (required: watch cannot show notifications)")
+        failed = True
+
+    zenity = which("zenity")
+    if zenity:
+        print(f"zenity: {zenity}")
+    else:
+        print(
+            "zenity: missing (warning: Hide... falls back to the dismissal duration, "
+            "Details... is unavailable)"
+        )
+
+    if not which("systemctl"):
+        print("timer: systemctl missing (warning: watch does not run periodically)")
+    else:
+        try:
+            completed = run(
+                ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"timer: unknown (warning: systemctl failed: {exc})")
+        else:
+            state = completed.stdout.strip() or f"exit status {completed.returncode}"
+            if completed.returncode == 0:
+                print(f"timer: ramcleaner-watch.timer {state}")
+            else:
+                print(
+                    f"timer: ramcleaner-watch.timer {_escape_unprintable(state)} "
+                    "(warning: watch does not run periodically)"
+                )
+    return 1 if failed else 0
 
 
 def _scan_and_detect(
@@ -192,6 +252,9 @@ def _scan_and_detect(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
+
+    if args.command == "check":
+        return _check_setup()
 
     if args.command == "ignored":
         history_path = Path(args.history_file)

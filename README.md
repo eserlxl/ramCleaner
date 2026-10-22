@@ -21,8 +21,11 @@ ramCleaner finds processes that hold memory they no longer use (idle helper copi
 make install PREFIX=~/.local
 mkdir -p ~/.config/ramcleaner
 cp ~/.local/share/ramcleaner/config.example.toml ~/.config/ramcleaner/config.toml
+ramcleaner check
 ramcleaner report
 ```
+
+`ramcleaner check` reports the config path, missing `notify-send` or `zenity`, and whether the watch timer is active, without scanning.
 
 ## Install
 

@@ -72,9 +72,17 @@ systemctl --user daemon-reload
 systemctl --user enable --now ramcleaner-watch.timer
 ```
 
+Then confirm the setup in one step:
+
+```sh
+ramcleaner check
+```
+
+It prints the config path and whether it parses, whether `notify-send` and `zenity` are on `PATH`, and whether `ramcleaner-watch.timer` is active, and exits `1` when a required check fails. See [cli-reference.md](cli-reference.md#ramcleaner-check).
+
 `ramcleaner-watch.timer` runs `ramcleaner-watch.service` 10 minutes after boot (`OnBootSec=10min`) and then every 15 minutes (`OnUnitActiveSec=15min`); while a run still waits for a notification answer, the timer starts no second run. `ramcleaner-watch.service` uses `Type=oneshot` and `TimeoutStartSec=infinity` while `ramcleaner watch` bounds its notification wait to `ask_timeout_minutes` (default `10` minutes). Keep `ask_timeout_minutes` below the 15-minute timer interval so unanswered notifications finish before the next scheduled scan and history recording continues on every tick.
 
-Check the timer schedule and last service run:
+For the timer schedule and last service run:
 
 ```sh
 systemctl --user status ramcleaner-watch.timer

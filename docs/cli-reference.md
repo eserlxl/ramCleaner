@@ -5,18 +5,20 @@
 ```text
 usage: ramcleaner [-h] [--proc-root PROC_ROOT] [--cgroup-root CGROUP_ROOT]
                   [--version]
-                  {report,clean,watch,ignored} ...
+                  {report,clean,watch,ignored,check} ...
 
 Report memory usage attributed to owning applications and units.
 
 positional arguments:
-  {report,clean,watch,ignored}
+  {report,clean,watch,ignored,check}
     report              Print memory usage grouped by owning application or
                         unit.
     clean               Interactively approve and stop reported findings.
     watch               Scan once, record history, and notify about new
                         findings.
     ignored             List or clear active watch suppressions.
+    check               Check the config, notification tools, and watch timer
+                        without scanning.
 
 options:
   -h, --help            show this help message and exit
@@ -126,6 +128,24 @@ Lists or clears findings suppressed by `ramcleaner watch`:
 
 Neither mode touches `history.json`.
 
+### `ramcleaner check`
+
+```text
+usage: ramcleaner check [-h]
+
+options:
+  -h, --help  show this help message and exit
+```
+
+Checks first-run setup and prints one line per check:
+
+- `config: <path> (found)` or `config: <path> (not found, using defaults)` for `config.toml`, or `config: error: <message>` with the same message `report`, `clean`, and `watch` would reject the file with.
+- `notify-send: <path>` when `notify-send` is on `PATH`, else `notify-send: missing (required: watch cannot show notifications)`.
+- `zenity: <path>` when `zenity` is on `PATH`, else a warning that **Hide...** falls back to the dismissal duration and **Details...** is unavailable.
+- `timer: ramcleaner-watch.timer active` when `systemctl --user is-active ramcleaner-watch.timer` succeeds within 5 seconds. A timer that is not active, a missing `systemctl`, or a failed or timed-out `systemctl` prints a warning instead.
+
+Exits `1` when `config.toml` is invalid or `notify-send` is missing, and `0` otherwise, including when only warnings were printed. `check` never scans processes, sends notifications, or reads or creates state files.
+
 ## State files
 
 By default, state files live in `$XDG_STATE_HOME/ramcleaner/` when `XDG_STATE_HOME` is set and non-empty, or `~/.local/state/ramcleaner/` otherwise. Passing `--history-file PATH` places `ignored.json` and `watch.lock` in `PATH`'s parent directory. `history.json` and `ignored.json` are written with mode 0600 because `ignored.json` holds command lines.
@@ -142,6 +162,6 @@ If `history.json` or `ignored.json` is malformed or unreadable, ramCleaner print
 
 | Exit status | Meaning |
 | --- | --- |
-| `0` | Success: `report` completed; `ignored` listed active suppressions, emptied `ignored.json`, or removed one suppression; `clean` or `watch` had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop left no surviving processes (`still_alive` is empty). |
-| `1` | Partial stop or lock collision: at least one approved finding in `clean` or `watch` still had surviving target processes (`still_alive` is non-empty) after waiting for exit; `ramcleaner ignored --clear` or `--clear-key` found `watch.lock` held by another watch process; or `--clear-key` named a key that is not stored. |
+| `0` | Success: `report` completed; `check` found a valid config and `notify-send`; `ignored` listed active suppressions, emptied `ignored.json`, or removed one suppression; `clean` or `watch` had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop left no surviving processes (`still_alive` is empty). |
+| `1` | Partial stop or lock collision: at least one approved finding in `clean` or `watch` still had surviving target processes (`still_alive` is non-empty) after waiting for exit; `ramcleaner ignored --clear` or `--clear-key` found `watch.lock` held by another watch process; or `--clear-key` named a key that is not stored; `ramcleaner check` found an invalid `config.toml` or no `notify-send`. |
 | `2` | Usage or configuration error: invalid CLI arguments (including negative or non-finite `--interval`), invalid or unreadable `config.toml`, or `ramcleaner clean` run when `stdin` is not a TTY. |

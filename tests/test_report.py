@@ -16,7 +16,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import ramcleaner
-from ramcleaner.cli import main
+from ramcleaner.cli import _check_setup, main
 from ramcleaner.detect import format_size
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
@@ -693,6 +693,89 @@ class ReportTest(unittest.TestCase):
         )
         self.assertNotIn("\x1b", text)
         self.assertNotIn("\x07", text)
+
+
+class CheckTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        environment = patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.calls: list[list[str]] = []
+
+    def _check(
+        self,
+        missing: tuple[str, ...] = (),
+        timer: str = "active",
+    ) -> tuple[int, str]:
+        def which(name: str) -> str | None:
+            return None if name in missing else f"/usr/bin/{name}"
+
+        def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(
+                argv, 0 if timer == "active" else 3, stdout=f"{timer}\n", stderr=""
+            )
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), patch("ramcleaner.cli.scan_processes") as scan:
+            rc = _check_setup(run=run, which=which)
+        scan.assert_not_called()
+        self.assertFalse((self.root / "state").exists())
+        return rc, stdout.getvalue()
+
+    def test_everything_present_exits_zero(self) -> None:
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            out,
+            f"config: {self.config_file} (not found, using defaults)\n"
+            "notify-send: /usr/bin/notify-send\n"
+            "zenity: /usr/bin/zenity\n"
+            "timer: ramcleaner-watch.timer active\n",
+        )
+        self.assertEqual(
+            self.calls, [["systemctl", "--user", "is-active", "ramcleaner-watch.timer"]]
+        )
+
+    def test_missing_notify_send_fails(self) -> None:
+        rc, out = self._check(missing=("notify-send",))
+        self.assertEqual(rc, 1)
+        self.assertIn("notify-send: missing (required", out)
+
+    def test_missing_zenity_or_inactive_timer_only_warns(self) -> None:
+        for missing, timer, phrase in (
+            (("zenity",), "active", "zenity: missing (warning"),
+            ((), "inactive", "timer: ramcleaner-watch.timer inactive (warning"),
+            (("systemctl",), "active", "timer: systemctl missing (warning"),
+        ):
+            with self.subTest(phrase=phrase):
+                rc, out = self._check(missing=missing, timer=timer)
+                self.assertEqual(rc, 0)
+                self.assertIn(phrase, out)
+
+    def test_found_config_and_invalid_config(self) -> None:
+        self.config_file.parent.mkdir(parents=True)
+        self.config_file.write_text("min_clones = 3\n", encoding="utf-8")
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertIn(f"config: {self.config_file} (found)\n", out)
+
+        self.config_file.write_text("bogus = 1\n", encoding="utf-8")
+        rc, out = self._check()
+        self.assertEqual(rc, 1)
+        self.assertIn("config: error: Unknown configuration key: bogus\n", out)
+
+    def test_main_dispatches_check(self) -> None:
+        with patch("ramcleaner.cli._check_setup", return_value=1) as check:
+            self.assertEqual(main(["check"]), 1)
+        check.assert_called_once_with()
 
 
 if __name__ == "__main__":
