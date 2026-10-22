@@ -143,9 +143,9 @@ Stopping is per finding and only after approval.
   `ignored.json` (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with
   `--clear` empties the file under `watch.lock` so the next run asks again. `--clear-key KEY`
   clears only the suppression with that stored key, also under `watch.lock`.
-- `ramcleaner check` — first-run setup, one line each: the config path and whether it parses,
-  `notify-send` and `zenity` on `PATH`, whether `ramcleaner-watch.timer` is active, and the last
-  `ramcleaner-watch.service` run. Exits 1 when `config.toml` is invalid or `notify-send` is
+- `ramcleaner check` — first-run setup, one line each: the config path, or the config error when
+  it does not load; `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is
+  active; and, when `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. Exits 1 when `config.toml` is invalid or `notify-send` is
   missing, else 0, including when only warnings were printed. Never scans processes, sends
   notifications, or reads or creates state files.
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
