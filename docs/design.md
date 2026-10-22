@@ -46,7 +46,7 @@ The owner of a process is derived from its cgroup path, not its parent:
   (for example `org.kde.yakuake`), with any `\x2d` escape decoded.
 - a `tab(<pid>).scope` (Konsole/Yakuake) below such a scope is its own owner, "`<appid>` tab
   `<pid>`": each tab runs unrelated work, and a daemon started from a tab stays in it.
-- `<name>.service` under `app.slice` or `session.slice` → the unit `<name>`.
+- `<name>.service` under `app.slice`, `session.slice` or `background.slice` → the unit `<name>`.
 
 Each report row names both the owner and the process that is really responsible (the root of the
 heaviest process subtree inside that cgroup, followed down to the child holding most of it), so the
