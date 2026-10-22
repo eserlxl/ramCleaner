@@ -173,7 +173,16 @@ class CleanTest(unittest.TestCase):
         self.assertIn("Note: 0 of 4 watch scans", stderr.getvalue())
 
     def test_decline_or_eof_does_not_stop(self) -> None:
-        for side_effect in (["n"], [""], ["no"], EOFError):
+        for side_effect in (
+            ["n"],
+            [""],
+            ["no"],
+            ["maybe"],
+            ["ok"],
+            ["yy"],
+            ["1"],
+            EOFError,
+        ):
             with self.subTest(side_effect=side_effect):
                 stdout = io.StringIO()
                 with (
@@ -226,8 +235,8 @@ class CleanTest(unittest.TestCase):
         fake_result = StopResult(
             finding_key="idle-clones",
             method="SIGTERM",
-            stopped=(10, 11, 12, 13),
-            still_alive=(14,),
+            stopped=(10, 11, 12),
+            still_alive=(13, 14),
             skipped=(),
         )
         with (
