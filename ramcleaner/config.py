@@ -128,6 +128,12 @@ def load_config(path: str | Path | None = None) -> Config:
         elif key == "protected":
             if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
                 raise ConfigError("Expected list of strings for key 'protected'")
+            for name in val:
+                if len(name.encode("utf-8")) > 15:
+                    raise ConfigError(
+                        f"Protected name {name!r} is longer than 15 bytes; "
+                        "/proc truncates comm to 15 bytes"
+                    )
             kwargs["protected"] = tuple(val)
         elif key == "stop_rules":
             kwargs["stop_rules"] = _parse_stop_rules(val)

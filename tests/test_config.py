@@ -188,6 +188,23 @@ class ConfigTest(unittest.TestCase):
                     with self.assertRaises(ConfigError):
                         load_config(cfg_path)
 
+    def test_protected_name_longer_than_comm_raises_config_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text(
+                'protected = ["my-backup-helper"]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(cfg_path)
+            self.assertIn("my-backup-helper", str(ctx.exception))
+            cfg_path.write_text(
+                'protected = ["my-backup-helpe"]\n',
+                encoding="utf-8",
+            )
+            cfg = load_config(cfg_path)
+            self.assertEqual(cfg.protected, ("my-backup-helpe",))
+
 
 if __name__ == "__main__":
     unittest.main()

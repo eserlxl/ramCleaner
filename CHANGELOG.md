@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A protected name longer than 15 bytes is rejected, because `/proc` truncates `comm` to 15 bytes and a longer name would never match.
 - A history entry stamped ahead of the current time no longer hides an unreaped zombie, and the next recorded scan drops it.
 - User services under `background.slice` are attributed to their service unit, the same way as services under `app.slice` and `session.slice`.
 - Flat memory usage no longer produces a growth finding when `min_growth_mb` is zero.
