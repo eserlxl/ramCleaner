@@ -393,8 +393,11 @@ class ReportTest(unittest.TestCase):
             )
         self.assertEqual(rc, 0)
         rows = stdout.getvalue().splitlines()[1:4]
+        self.assertEqual(len(rows), 3)
         self.assertTrue(rows[0].startswith("org.kde.yakuake tab 850422"))
         self.assertTrue(rows[0].endswith("  1000.0 MB RAM    700.0 MB swap    150.0 MB in zswap"))
+        self.assertTrue(any(row.startswith("org.kde.yakuake ") for row in rows[1:]))
+        self.assertTrue(any(row.startswith("plasma-kwin_wayland ") for row in rows[1:]))
         for row in rows[1:]:
             self.assertNotIn("zswap", row)
 
