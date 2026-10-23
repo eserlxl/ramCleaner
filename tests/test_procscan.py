@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from ramcleaner.procscan import (
@@ -16,6 +17,17 @@ from tests.fakeproc import build_tree
 
 
 class ProcscanTest(unittest.TestCase):
+    def test_non_utf8_comm_and_cmdline_use_replacement_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [{"pid": 42, "uid": 1000, "comm": "app"}])
+            stat = proc_root / "42/stat"
+            stat.write_bytes(stat.read_bytes().replace(b"(app)", b"(app\xff)"))
+            (proc_root / "42/cmdline").write_bytes(b"/usr/bin/app\x00--arg=\xff\x00")
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(set(procs), {42})
+            self.assertEqual(procs[42].comm, "app\ufffd")
+            self.assertEqual(procs[42].cmdline, ("/usr/bin/app", "--arg=\ufffd"))
+
     def test_cmdline_preserves_spaces_in_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(
@@ -195,6 +207,16 @@ class ProcscanTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(tmp, [])
             self.assertEqual(read_boot_id(proc_root), "boot-fixture")
+
+    def test_read_boot_id_permission_denied_returns_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [])
+            boot = proc_root / "sys/kernel/random/boot_id"
+            with patch.object(
+                Path, "read_text", autospec=True, side_effect=PermissionError("denied"),
+            ) as read_text:
+                self.assertIsNone(read_boot_id(proc_root))
+            read_text.assert_called_once_with(boot, encoding="utf-8")
 
     def test_read_boot_id_absent_or_unreadable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

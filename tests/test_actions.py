@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -169,6 +170,23 @@ class ActionsTest(unittest.TestCase):
             [(10, signal.SIGTERM), (11, signal.SIGTERM)],
         )
         self.assertEqual(self.runs, [])
+
+    def test_non_utf8_comm_and_cmdline_target_is_stopped(self) -> None:
+        stat = self.proc_root / "10/stat"
+        stat.write_bytes(stat.read_bytes().replace(b"(bun)", b"(bun\xff)"))
+        (self.proc_root / "10/cmdline").write_bytes(b"/usr/bin/bun\x00--arg=\xff\x00")
+        procs = scan_processes(self.proc_root)
+        self.assertEqual(procs[10].comm, "bun\ufffd")
+        self.assertEqual(procs[10].cmdline, ("/usr/bin/bun", "--arg=\ufffd"))
+        finding = replace(self.finding, procs=(procs[10], procs[11]))
+
+        result = self.stop(finding)
+
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.skipped, ())
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.signals, [(10, signal.SIGTERM), (11, signal.SIGTERM)])
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
     def test_ignoring_sigterm_stays_alive_by_default(self) -> None:
         self.ignore_sigterm.add(11)

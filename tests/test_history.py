@@ -170,6 +170,16 @@ class HistoryTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True), patch.object(Path, "home", return_value=Path("/fixture")):
             self.assertEqual(default_history_path(), Path("/fixture/.local/state/ramcleaner/history.json"))
 
+    def test_empty_xdg_state_home_uses_home_state_directory(self) -> None:
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"HOME": tmp, "XDG_STATE_HOME": ""}, clear=True),
+        ):
+            self.assertEqual(
+                default_history_path(),
+                Path(tmp) / ".local/state/ramcleaner/history.json",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
