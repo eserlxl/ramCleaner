@@ -16,6 +16,15 @@ from tests.fakeproc import build_tree
 
 
 class ProcscanTest(unittest.TestCase):
+    def test_cmdline_preserves_spaces_in_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(
+                tmp,
+                [{"pid": 42, "uid": 1000, "cmdline": ("/opt/My App/app", "--x")}],
+            )
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(procs[42].cmdline, ("/opt/My App/app", "--x"))
+
     def test_comm_with_spaces_and_parens(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(

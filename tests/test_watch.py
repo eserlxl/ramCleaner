@@ -450,6 +450,22 @@ class WatchTest(unittest.TestCase):
         self.assertIn("31:300", history[0]["procs"])
         self.assertEqual(history[0]["zombies"], ["30:200"])
 
+    def test_previous_boot_zombie_does_not_prompt(self) -> None:
+        write_proc(self.proc_root, {"pid": 20, "comm": "daemon"})
+        self.state_dir.mkdir(parents=True)
+        self.history_file.write_text(json.dumps([{
+            "time": 900,
+            "procs": {},
+            "zombies": ["30:200"],
+            "boot_id": "previous-boot",
+        }]), encoding="utf-8")
+        notifier = _FakeNotifier()
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertEqual([finding.rule for finding in notifier.asked[0]], ["idle-clones"])
+
     def test_boot_id_recorded_when_readable(self) -> None:
         notifier = _FakeNotifier("ignore")
         with (

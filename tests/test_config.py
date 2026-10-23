@@ -231,6 +231,13 @@ class ConfigTest(unittest.TestCase):
                 load_config(cfg_path)
             self.assertIn("other_users_notify", str(ctx.exception))
 
+    def test_other_users_notify_rejects_quoted_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text('other_users_notify = "false"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "other_users_notify"):
+                load_config(cfg_path)
+
     def test_valid_stop_rules_shapes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

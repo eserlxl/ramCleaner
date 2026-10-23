@@ -98,6 +98,17 @@ class DetectTest(unittest.TestCase):
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
 
+    def test_seven_hour_clones_exceed_six_hour_minimum(self) -> None:
+        procs = {
+            pid: replace(proc, start_ticks=(100000 - 7 * 3600) * 100)
+            for pid, proc in self.procs.items()
+        }
+        finding, = self.findings(
+            first=procs, second=procs, config=Config(min_age_hours=6),
+        )
+        self.assertEqual(finding.rule, "idle-clones")
+        self.assertEqual(finding.pids, (10, 11, 12, 13, 14))
+
     def test_io_blocked_processes_are_not_idle_clones(self) -> None:
         blocked = {pid: replace(proc, state="D") for pid, proc in self.procs.items()}
         # Each scan is checked on its own: blocked in either one is not idle.

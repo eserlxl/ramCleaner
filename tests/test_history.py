@@ -97,6 +97,18 @@ class HistoryTest(unittest.TestCase):
                 self.assertEqual(load_history(path), [])
             self.assertEqual(len(stderr.getvalue().splitlines()), 1)
 
+    def test_null_zombies_is_empty_with_one_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.json"
+            path.write_text(
+                '[{"time": 1000, "procs": {}, "zombies": null}]', encoding="utf-8",
+            )
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(load_history(path), [])
+            self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+            self.assertIn("Warning:", stderr.getvalue())
+
     def test_boot_id_nonempty_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "history.json"
