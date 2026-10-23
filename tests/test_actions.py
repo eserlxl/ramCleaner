@@ -242,6 +242,41 @@ class ActionsTest(unittest.TestCase):
         self.assertIn((11, signal.SIGKILL), self.signals)
         self._assert_stop_partition(result)
 
+    def test_survivor_after_sigkill_is_still_alive(self) -> None:
+        self.ignore_sigterm.add(11)
+        post_kill_sleeps: list[float] = []
+
+        def send(token: int, sig: int) -> None:
+            if sig == signal.SIGKILL:
+                self.signals.append((self.token_to_pid[token], sig))
+            else:
+                self.fake_send_signal(token, sig)
+
+        def sleep(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if (11, signal.SIGKILL) in self.signals:
+                post_kill_sleeps.append(seconds)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "SIGTERM+SIGKILL")
+        self.assertIn(11, result.still_alive)
+        self.assertNotIn(11, result.stopped)
+        self.assertIn((11, signal.SIGTERM), self.signals)
+        self.assertIn((11, signal.SIGKILL), self.signals)
+        self.assertTrue(post_kill_sleeps)
+        self._assert_stop_partition(result)
+
     def test_reused_or_gone_pid_is_skipped_and_never_signaled(self) -> None:
         write_proc(self.proc_root, {**self.specs[0], "start_ticks": 999})
         result = self.stop()
