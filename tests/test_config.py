@@ -1,17 +1,41 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from dataclasses import fields
 from pathlib import Path
+from unittest.mock import patch
 
-from ramcleaner.config import Config, ConfigError, load_config
+from ramcleaner.config import Config, ConfigError, _default_config_path, load_config
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 
 
 class ConfigTest(unittest.TestCase):
+    def test_default_config_path_without_xdg_config_home(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / ".config" / "ramcleaner" / "config.toml"
+            cfg_path.parent.mkdir(parents=True)
+            cfg_path.write_text(
+                'protected = ["my-daemon"]\n'
+                'stop_rules = [["my-daemon", "stop-my-daemon"]]\n',
+                encoding="utf-8",
+            )
+            for xdg in (None, ""):
+                with self.subTest(xdg=xdg), patch.dict(os.environ, {"HOME": tmp}):
+                    if xdg is None:
+                        os.environ.pop("XDG_CONFIG_HOME", None)
+                    else:
+                        os.environ["XDG_CONFIG_HOME"] = xdg
+                    self.assertEqual(_default_config_path(), cfg_path)
+                    cfg = load_config()
+                    self.assertEqual(cfg.protected, ("my-daemon",))
+                    self.assertEqual(
+                        cfg.stop_rules, (("my-daemon", "stop-my-daemon"),)
+                    )
+
     def test_missing_file_returns_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg = load_config(Path(tmp) / "nonexistent.toml")
