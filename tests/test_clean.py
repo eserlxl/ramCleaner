@@ -177,6 +177,7 @@ class CleanTest(unittest.TestCase):
     def test_approve_second_finding_stops_only_that_finding(self) -> None:
         first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")
         second = Finding("second", "idle-clones", "second owner", (11,), 1024, 0, "idle")
+        third = Finding("third", "idle-clones", "third owner", (12,), 1024, 0, "idle")
         result = StopResult(
             finding_key=second.key,
             method="SIGTERM",
@@ -186,8 +187,8 @@ class CleanTest(unittest.TestCase):
         )
         with (
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
-            patch("ramcleaner.cli.detect", return_value=[first, second]),
-            patch("builtins.input", side_effect=["n", "y"]) as mock_input,
+            patch("ramcleaner.cli.detect", return_value=[first, second, third]),
+            patch("builtins.input", side_effect=["n", "y", "n"]) as mock_input,
             patch("ramcleaner.cli.stop_finding", return_value=result) as mock_stop,
             redirect_stdout(io.StringIO()),
             redirect_stderr(io.StringIO()),
@@ -204,7 +205,7 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d] ")] * 2)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d] ")] * 3)
         self.assertEqual(mock_stop.call_count, 1)
         self.assertIs(mock_stop.call_args.args[0], second)
 

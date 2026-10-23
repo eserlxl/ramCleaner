@@ -30,7 +30,7 @@ class ActionsTest(unittest.TestCase):
                 "pid": pid,
                 "ppid": 20,
                 "comm": "bun",
-                "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs", "--original"),
                 "rss_kb": 256 * 1024,
                 "swap_kb": 64 * 1024,
                 "start_ticks": 100,
@@ -411,7 +411,7 @@ class ActionsTest(unittest.TestCase):
     def test_changed_arguments_after_scan_is_skipped_and_never_signaled(self) -> None:
         write_proc(
             self.proc_root,
-            {**self.specs[0], "cmdline": ("/usr/bin/bun", "/opt/other.mjs")},
+            {**self.specs[0], "cmdline": (*self.specs[0]["cmdline"][:2], "--changed")},
         )
 
         result = self.stop()
@@ -853,7 +853,7 @@ class ActionsTest(unittest.TestCase):
             if sig == signal.SIGTERM and self.token_to_pid[token] == 10:
                 write_proc(
                     self.proc_root,
-                    {**self.specs[0], "cmdline": ("/usr/bin/bun", "/opt/other.mjs")},
+                    {**self.specs[0], "cmdline": (*self.specs[0]["cmdline"][:2], "--changed")},
                 )
 
         result = stop_finding(

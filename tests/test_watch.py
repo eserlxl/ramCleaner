@@ -2047,6 +2047,35 @@ class NotifySendTest(unittest.TestCase):
                 self.assertEqual(answers, {"k1": expected, "k2": "1 hour"})
                 self.assertEqual(len(runs), 1)
 
+    def test_popup_exiting_with_empty_output_after_the_deadline_keeps_empty_answer(self) -> None:
+        first = self._finding("k1", (10, 11))
+        second = self._finding("k2", (12, 13))
+        created: list[_FakePopen] = []
+        clock = {"now": 100.0}
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            if not created:
+                proc = _FakePopen(argv, stdout_text="", returncode=0, finish_at=150.0)
+            else:
+                proc = _FakePopen(argv, stdout_text="hide\n")
+            created.append(proc)
+            return proc
+
+        def runner(argv, timeout_s):
+            self.assertFalse(created[0].communicated)
+            clock["now"] = 1000.0
+            return subprocess.CompletedProcess(argv, 0, "1 hour\n", "")
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            patch("ramcleaner.notify.time.monotonic", side_effect=lambda: clock["now"]),
+        ):
+            answers = NotifySend(dialog_runner=runner).ask([first, second], 30)
+
+        self.assertEqual(answers, {"k1": "", "k2": "1 hour"})
+        self.assertEqual(created[0].communicate_timeouts, [None])
+        self.assertFalse(created[0].killed)
+
     def test_popup_failing_after_the_deadline_is_unavailable(self) -> None:
         first = self._finding("k1", (10, 11))
         second = self._finding("k2", (12, 13))
