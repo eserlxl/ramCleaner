@@ -849,6 +849,27 @@ class WatchTest(unittest.TestCase):
                 )
                 self.assertFalse(self.ignored_file.exists())
 
+    def test_stop_second_finding_stops_only_that_finding(self) -> None:
+        first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")
+        second = Finding("second", "idle-clones", "second owner", (11,), 1024, 0, "idle")
+        notifier = _FakeNotifier({first.key: "later", second.key: "stop"})
+        stopper = _FakeStopper(stopped=second.pids)
+        with (
+            patch("ramcleaner.watch.detect", return_value=[first, second]),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = run_watch(
+                self._args(),
+                Config(),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 5000.0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [[first, second]])
+        self.assertEqual(len(stopper.calls), 1)
+        self.assertIs(stopper.calls[0][0], second)
+
     def test_stop_inform_summary_uses_process_count(self) -> None:
         cases = (
             ((10,), "org.kde.yakuake tab 850422: stopped 1 process"),

@@ -14,7 +14,7 @@ from unittest.mock import call, patch
 
 from ramcleaner.actions import StopResult
 from ramcleaner.cli import main
-from ramcleaner.detect import format_size
+from ramcleaner.detect import Finding, format_size
 from tests.fakeproc import build_tree, write_proc
 
 
@@ -173,6 +173,40 @@ class CleanTest(unittest.TestCase):
                 self.assertIn(fake_result.method, output)
                 self.assertIn("10, 11, 12, 13", output)
                 self.assertIn("14 (pid reused)", output)
+
+    def test_approve_second_finding_stops_only_that_finding(self) -> None:
+        first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")
+        second = Finding("second", "idle-clones", "second owner", (11,), 1024, 0, "idle")
+        result = StopResult(
+            finding_key=second.key,
+            method="SIGTERM",
+            stopped=second.pids,
+            still_alive=(),
+            skipped=(),
+        )
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[first, second]),
+            patch("builtins.input", side_effect=["n", "y"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding", return_value=result) as mock_stop,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d] ")] * 2)
+        self.assertEqual(mock_stop.call_count, 1)
+        self.assertIs(mock_stop.call_args.args[0], second)
 
     def test_history_note_follows_prompts_when_findings_exist(self) -> None:
         stdout = io.StringIO()
