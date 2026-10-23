@@ -234,6 +234,32 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(10, signal.SIGTERM), (11, signal.SIGTERM)])
         self._assert_stop_partition(result)
 
+    def test_force_waits_beyond_default_sigterm_timeout(self) -> None:
+        self.ignore_sigterm.add(11)
+
+        def sleep(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if self.now >= 15 and (self.proc_root / "11").exists():
+                shutil.rmtree(self.proc_root / "11")
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=20),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "SIGTERM")
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.signals, [(10, signal.SIGTERM), (11, signal.SIGTERM)])
+        self._assert_stop_partition(result)
+
     def test_exit_during_post_sigkill_wait_counts_as_stopped(self) -> None:
         self.ignore_sigterm.add(11)
 
@@ -460,6 +486,41 @@ class ActionsTest(unittest.TestCase):
             [(["codex", "app-server", "daemon", "stop"], False, 60)],
         )
         self.assertEqual(self.signals, [])
+
+    def test_stop_rule_waits_beyond_default_term_timeout(self) -> None:
+        def run(
+            argv: list[str],
+            *,
+            check: bool = False,
+            timeout: int = 60,
+        ) -> None:
+            self.runs.append((argv, check, timeout))
+
+        def sleep(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if self.now >= 15:
+                for pid in self.finding.pids:
+                    pid_dir = self.proc_root / str(pid)
+                    if pid_dir.exists():
+                        shutil.rmtree(pid_dir)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=20, stop_rules=(("start\\.mjs", "codex stop"),)),
+            proc_root=self.proc_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=run,
+            sleep=sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "rule: codex stop")
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.runs, [(["codex", "stop"], False, 60)])
+        self.assertEqual(self.signals, [])
+        self._assert_stop_partition(result)
 
     def test_stop_rule_preserves_quoted_argument(self) -> None:
         config = Config(
