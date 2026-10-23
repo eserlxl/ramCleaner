@@ -408,6 +408,20 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.signals, [])
 
+    def test_changed_arguments_after_scan_is_skipped_and_never_signaled(self) -> None:
+        write_proc(
+            self.proc_root,
+            {**self.specs[0], "cmdline": ("/usr/bin/bun", "/opt/other.mjs")},
+        )
+
+        result = self.stop()
+
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((10, "pid reused"),))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
     def test_unreaped_exit_is_gone_not_pid_reused(self) -> None:
         write_proc(self.proc_root, {**self.specs[0], "state": "Z", "cmdline": ()})
         result = self.stop()
@@ -829,6 +843,43 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.skipped, ((10, "protected"),))
         self.assertNotIn((10, signal.SIGKILL), self.signals)
         self.assertIn((11, signal.SIGKILL), self.signals)
+        self._assert_stop_partition(result)
+
+    def test_force_changed_arguments_before_sigkill_is_skipped(self) -> None:
+        self.ignore_sigterm.update({10, 11})
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if sig == signal.SIGTERM and self.token_to_pid[token] == 10:
+                write_proc(
+                    self.proc_root,
+                    {**self.specs[0], "cmdline": ("/usr/bin/bun", "/opt/other.mjs")},
+                )
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((10, "pid reused"),))
+        self.assertEqual(
+            self.signals,
+            [
+                (10, signal.SIGTERM),
+                (11, signal.SIGTERM),
+                (11, signal.SIGKILL),
+            ],
+        )
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
         self._assert_stop_partition(result)
 
     def test_force_sigkill_permission_denied_skips_and_continues(self) -> None:
