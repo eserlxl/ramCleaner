@@ -98,6 +98,14 @@ class DetectTest(unittest.TestCase):
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
 
+    def test_io_blocked_processes_are_not_idle_clones(self) -> None:
+        blocked = {pid: replace(proc, state="D") for pid, proc in self.procs.items()}
+        # Each scan is checked on its own: blocked in either one is not idle.
+        for first, second in ((self.procs, blocked), (blocked, self.procs)):
+            with self.subTest(first_state=first[10].state, second_state=second[10].state):
+                self.assertEqual(self.findings(first=first, second=second), [])
+        self.assertTrue(self.findings(first=self.procs, second=self.procs))
+
     def test_idle_clones_with_different_executable_paths_stay_apart(self) -> None:
         procs = {
             pid: replace(self.procs[pid], comm="helper", cmdline=(executable, "--worker"))

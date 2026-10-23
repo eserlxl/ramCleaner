@@ -478,7 +478,8 @@ class ReportTest(unittest.TestCase):
                  "cgroup": cgroup}
                 for index, cgroup in enumerate(cgroups, start=1)
             ],
-            cgroups={cgroup: (200 * 1024**2, 0) for cgroup in cgroups},
+            cgroups={cgroup: (index * 200 * 1024**2, 0)
+                     for index, cgroup in enumerate(cgroups, start=1)},
         )
         for top, expected in (("1", 1), ("0", 0), ("-1", 0)):
             with self.subTest(top=top):
@@ -493,6 +494,10 @@ class ReportTest(unittest.TestCase):
                 findings = next(i for i, line in enumerate(lines) if line.startswith("Findings"))
                 self.assertEqual(lines[0], "RAM = anonymous memory, page cache excluded")
                 self.assertEqual(len(lines[1:findings]), expected)
+                if top == "1":
+                    self.assertTrue(lines[1].startswith("baz  "))
+                    self.assertNotIn("foo  ", stdout.getvalue())
+                    self.assertNotIn("bar  ", stdout.getvalue())
 
     def test_report_history_note_when_scans_under_four(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
