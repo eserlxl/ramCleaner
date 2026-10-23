@@ -170,6 +170,24 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.runs, [])
 
+    def test_ignoring_sigterm_stays_alive_by_default(self) -> None:
+        self.ignore_sigterm.add(11)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+
+        self.assertEqual(result.still_alive, (11,))
+        self.assertEqual(self.signals, [(10, signal.SIGTERM), (11, signal.SIGTERM)])
+
     def test_ignoring_sigterm_stays_alive_without_force_and_stops_with_force(self) -> None:
         self.ignore_sigterm.add(11)
         without_force = self.stop(config=Config(term_timeout=1), force=False)
