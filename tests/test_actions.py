@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import errno
+import inspect
+import os
 import shutil
 import signal
 import tempfile
@@ -135,6 +137,12 @@ class ActionsTest(unittest.TestCase):
             sleep=self.fake_sleep,
             monotonic=self.fake_monotonic,
         )
+
+    def test_stop_finding_defaults_use_pidfd_bindings(self) -> None:
+        parameters = inspect.signature(stop_finding).parameters
+        self.assertIs(parameters["pidfd_open"].default, os.pidfd_open)
+        self.assertIs(parameters["send_signal"].default, signal.pidfd_send_signal)
+        self.assertIs(parameters["close"].default, os.close)
 
     def test_sigterm_stops_processes(self) -> None:
         result = self.stop()
