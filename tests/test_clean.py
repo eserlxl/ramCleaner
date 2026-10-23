@@ -15,7 +15,7 @@ from unittest.mock import call, patch
 from ramcleaner.actions import StopResult
 from ramcleaner.cli import main
 from ramcleaner.detect import format_size
-from tests.fakeproc import build_tree
+from tests.fakeproc import build_tree, write_proc
 
 
 class CleanTest(unittest.TestCase):
@@ -95,6 +95,37 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
+        self.assertEqual(stdout.getvalue().strip(), "Findings: none")
+        mock_input.assert_not_called()
+        mock_stop.assert_not_called()
+
+    def test_clean_rescans_cpu_activity_before_offering_to_stop(self) -> None:
+        def gain_cpu(_interval: float) -> None:
+            for pid in range(10, 15):
+                write_proc(self.proc_root, {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 100 * 1024,
+                    "start_ticks": 100,
+                    "cpu_ticks": 100,
+                })
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.time.sleep", side_effect=gain_cpu) as sleep,
+            patch("builtins.input", return_value="n") as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(["clean", "--interval", "0.25", "--proc-root", str(self.proc_root),
+                       "--cgroup-root", str(self.cgroup_root)])
+        self.assertEqual(rc, 0)
+        sleep.assert_called_once_with(0.25)
         self.assertEqual(stdout.getvalue().strip(), "Findings: none")
         mock_input.assert_not_called()
         mock_stop.assert_not_called()

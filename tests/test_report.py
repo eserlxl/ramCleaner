@@ -187,6 +187,26 @@ class ReportTest(unittest.TestCase):
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
         self.assertEqual(set(self.root.iterdir()), {proc_root, cgroup_root, history})
 
+    def test_report_ignores_zombie_history_from_previous_boot(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [{"pid": 10, "ppid": 20, "state": "Z", "start_ticks": 100},
+             {"pid": 20, "comm": "daemon", "rss_kb": 1000}],
+            boot_id="current-boot",
+        )
+        history = self.root / "history.json"
+        history.write_text(json.dumps([
+            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "previous-boot"},
+        ]), encoding="utf-8")
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main(["report", "--proc-root", str(proc_root),
+                       "--cgroup-root", str(cgroup_root), "--interval", "0",
+                       "--history-file", str(history)])
+        self.assertEqual(rc, 0)
+        self.assertIn("Findings: none", stdout.getvalue())
+        self.assertNotIn("zombie", stdout.getvalue())
+
     def test_report_growth_history_prints_samples(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,
