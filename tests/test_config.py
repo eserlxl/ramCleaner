@@ -56,6 +56,17 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.quiet_hours, ())
             self.assertEqual(cfg.idle_group_limits, ())
 
+    def test_unreadable_file_raises_instead_of_using_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            with patch.object(
+                Path, "read_bytes", autospec=True, side_effect=PermissionError("denied")
+            ) as read_bytes:
+                # cli turns the OSError into exit status 2; it must never fall back to defaults.
+                with self.assertRaises(PermissionError):
+                    load_config(cfg_path)
+                read_bytes.assert_called_once_with(cfg_path)
+
     def test_valid_config_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

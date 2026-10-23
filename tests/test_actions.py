@@ -659,6 +659,26 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.still_alive, (10, 11))
         self.assertEqual(self.signals, [])
 
+    def test_timed_out_stop_rule_reports_survivors_without_raising(self) -> None:
+        def hung_command(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, 60)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1, stop_rules=(("start\\.mjs", "hung-stopper"),)),
+            proc_root=self.proc_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=hung_command,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertTrue(result.method.startswith("rule failed: hung-stopper"))
+        self.assertEqual(result.still_alive, (10, 11))
+        self.assertEqual(self.signals, [])
+        self._assert_stop_partition(result)
+
     def test_pid_missing_from_scan_is_never_signaled(self) -> None:
         finding = Finding(**{**self.finding.__dict__, "procs": (self.procs[10],)})
         result = self.stop(finding)
