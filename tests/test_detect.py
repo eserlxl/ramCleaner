@@ -265,13 +265,14 @@ class DetectTest(unittest.TestCase):
             proc, cmdline=("/usr/bin/bun", "--silent", "/opt/context-mode/start.mjs"))))
 
     def test_single_string_cmdline_browser_child_exclusions(self) -> None:
-        for command, expected in (
-            ("/usr/lib/chromium/chromium --type=renderer --foo", []),
-            ("/usr/lib/chromium/chromium --type=batch", ["idle-clones", "growth"]),
+        for cmdline, expected in (
+            (("/usr/lib/chromium/chromium --type=renderer --foo",), []),
+            (("/usr/lib/chromium/chromium --type=renderer", "", ""), []),
+            (("/usr/lib/chromium/chromium --type=batch",), ["idle-clones", "growth"]),
         ):
-            with self.subTest(command=command):
+            with self.subTest(cmdline=cmdline):
                 procs = {
-                    pid: replace(proc, cmdline=(command,), rss_kb=2100 * 1024, swap_kb=0)
+                    pid: replace(proc, cmdline=cmdline, rss_kb=2100 * 1024, swap_kb=0)
                     for pid, proc in self.procs.items()
                 }
                 findings = self.findings(
