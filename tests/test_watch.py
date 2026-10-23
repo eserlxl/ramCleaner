@@ -487,9 +487,10 @@ class WatchTest(unittest.TestCase):
 
     def test_history_keeps_entries_within_configured_hours(self) -> None:
         stamp = 200000.0
+        expired_entry = {"time": stamp - 49 * 3600, "procs": {}, "zombies": []}
         old_entry = {"time": stamp - 30 * 3600, "procs": {}, "zombies": []}
         self.state_dir.mkdir(parents=True)
-        self.history_file.write_text(json.dumps([old_entry]), encoding="utf-8")
+        self.history_file.write_text(json.dumps([expired_entry, old_entry]), encoding="utf-8")
         with redirect_stdout(io.StringIO()):
             rc = run_watch(
                 self._args(),
