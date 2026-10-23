@@ -426,6 +426,23 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
         self.assertEqual(history[0]["zombies"], ["30:200"])
 
+    def test_history_keeps_entries_within_configured_hours(self) -> None:
+        stamp = 200000.0
+        old_entry = {"time": stamp - 30 * 3600, "procs": {}, "zombies": []}
+        self.state_dir.mkdir(parents=True)
+        self.history_file.write_text(json.dumps([old_entry]), encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(
+                self._args(),
+                Config(history_hours=48),
+                notifier=_FakeNotifier("ignore"),
+                now=lambda: stamp,
+            )
+        self.assertEqual(rc, 0)
+        history = load_history(self.history_file)
+        self.assertIn(old_entry, history)
+        self.assertEqual([entry["time"] for entry in history], [old_entry["time"], stamp])
+
     def test_history_zombies_omit_leader_with_live_threads(self) -> None:
         write_proc(
             self.proc_root,
