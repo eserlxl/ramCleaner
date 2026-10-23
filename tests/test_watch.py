@@ -806,6 +806,16 @@ class WatchTest(unittest.TestCase):
                     self.assertEqual(load_ignored(self.ignored_file), {})
                 self.assertIn("Warning: cannot read ignored", stderr.getvalue())
 
+    def test_load_ignored_unreadable_file_warns_and_treats_as_empty(self) -> None:
+        stderr = io.StringIO()
+        with (
+            patch.object(Path, "read_text", side_effect=PermissionError("denied")),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(load_ignored(self.ignored_file), {})
+        self.assertIn("Warning: cannot read ignored", stderr.getvalue())
+        self.assertIn("denied", stderr.getvalue())
+
     def test_stop_action_calls_stopper_and_informs_and_reports_survivors(self) -> None:
         config = Config(term_timeout=7)
         cases = (
