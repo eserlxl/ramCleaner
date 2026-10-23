@@ -930,6 +930,13 @@ class CheckTest(unittest.TestCase):
                 )
                 self.assertNotIn("last run finished", out)
 
+    def test_service_probe_oserror_only_warns(self) -> None:
+        for missing, expected_rc in (((), 0), (("notify-send",), 1)):
+            with self.subTest(missing=missing):
+                rc, out = self._check(missing=missing, service=OSError("unavailable"))
+                self.assertEqual(rc, expected_rc)
+                self.assertIn("service: unknown (warning: systemctl failed: unavailable)", out)
+
     def test_display_in_systemd_environment_prints_no_warning(self) -> None:
         for environment in ("DISPLAY=:0\n", "PATH=/usr/bin\nWAYLAND_DISPLAY=wayland-0\n"):
             with self.subTest(environment=environment):

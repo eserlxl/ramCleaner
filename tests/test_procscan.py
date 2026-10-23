@@ -17,6 +17,34 @@ from tests.fakeproc import build_tree
 
 
 class ProcscanTest(unittest.TestCase):
+    def test_non_utf8_status_and_cgroup_use_replacement_characters(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [{"pid": 42, "uid": 1000, "comm": "app"}])
+            status = proc_root / "42/status"
+            status.write_bytes(status.read_bytes().replace(b"Name:\tapp", b"Name:\tapp\xff"))
+            (proc_root / "42/cgroup").write_bytes(b"0::/app.slice/app-\xff.scope\n")
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(set(procs), {42})
+            self.assertEqual(procs[42].uid, 1000)
+            self.assertEqual(procs[42].cgroup, "/app.slice/app-\ufffd.scope")
+
+    def test_permission_denied_status_skips_only_that_pid(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(
+                tmp,
+                [{"pid": 10, "uid": 1000}, {"pid": 11, "uid": 1000}],
+            )
+            denied = proc_root / "11/status"
+            read_text = Path.read_text
+
+            def read(path: Path, *args: object, **kwargs: object) -> str:
+                if path == denied:
+                    raise PermissionError("denied")
+                return read_text(path, *args, **kwargs)
+
+            with patch.object(Path, "read_text", autospec=True, side_effect=read):
+                self.assertEqual(set(scan_processes(proc_root=proc_root, uid=1000)), {10})
+
     def test_non_utf8_comm_and_cmdline_use_replacement_characters(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(tmp, [{"pid": 42, "uid": 1000, "comm": "app"}])
@@ -195,6 +223,18 @@ class ProcscanTest(unittest.TestCase):
                 with self.subTest(contents=contents):
                     (cg_dir / "memory.stat").write_text(contents, encoding="utf-8")
                     self.assertIsNone(read_cgroup_memory(cgroup_root, cg_path))
+
+    def test_read_cgroup_memory_permission_denied_returns_none(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cg_path = "/app.slice/app-foo.scope"
+            _, cgroup_root = build_tree(tmp, [], cgroups={cg_path: (1048576, 524288)})
+            with patch.object(
+                Path, "read_text", autospec=True, side_effect=PermissionError("denied"),
+            ) as read_text:
+                self.assertIsNone(read_cgroup_memory(cgroup_root, cg_path))
+            read_text.assert_called_once_with(
+                cgroup_root / cg_path.lstrip("/") / "memory.stat", encoding="utf-8",
+            )
 
     def test_read_boot_id_custom_token(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

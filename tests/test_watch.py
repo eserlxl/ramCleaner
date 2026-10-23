@@ -2274,11 +2274,15 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(completed.stdout, "6 hours\n")
 
     def test_spawn_dialog_without_a_display_raises(self) -> None:
-        with (
-            patch.dict(os.environ, {}, clear=True),
-            self.assertRaisesRegex(OSError, "^no display$"),
-        ):
-            notify_module._spawn_dialog([sys.executable, "-c", "print('6 hours')"], 10.0)
+        for environment in ({}, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
+            with (
+                self.subTest(environment=environment),
+                patch.dict(os.environ, environment, clear=True),
+                patch("ramcleaner.notify.subprocess.Popen") as popen,
+                self.assertRaisesRegex(OSError, "^no display$"),
+            ):
+                notify_module._spawn_dialog([sys.executable, "-c", "print('6 hours')"], 10.0)
+            popen.assert_not_called()
 
     def test_hide_dialog_without_a_display_falls_back_instead_of_cancelling(self) -> None:
         environ = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
