@@ -984,16 +984,17 @@ class WatchTest(unittest.TestCase):
         notifier = _FakeNotifier("later")
         stdout = io.StringIO()
         with (
-            patch("ramcleaner.watch.time.sleep", side_effect=busy_sleep),
+            patch("ramcleaner.watch.time.sleep", side_effect=busy_sleep) as sleep,
             redirect_stdout(stdout),
         ):
             rc = run_watch(
-                self._args(),
+                self._args(interval=0.25),
                 Config(other_users_notify=False),
                 notifier=notifier,
                 now=lambda: 1000.0,
             )
         self.assertEqual(rc, 0)
+        sleep.assert_called_once_with(0.25)
         asked = [finding.key for findings in notifier.asked for finding in findings]
         self.assertFalse([key for key in asked if key.startswith("idle-clones")])
         self.assertNotIn("idle-clones", stdout.getvalue())
@@ -1214,11 +1215,13 @@ class WatchTest(unittest.TestCase):
         self.assertIsInstance(mocked_watch.call_args.kwargs["notifier"], NotifySend)
 
     def test_ignored_listing_hides_expired_and_preserves_history(self) -> None:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
+        history_file = self.root / "custom" / "history.json"
+        ignored_file = history_file.with_name("ignored.json")
+        history_file.parent.mkdir(parents=True)
         now = 1000.0
         active_until = now + 3600.0
         expired_until = now - 50.0
-        self.ignored_file.write_text(
+        ignored_file.write_text(
             json.dumps(
                 {
                     "idle-clones:tab(850422).scope": active_until,
@@ -1232,14 +1235,24 @@ class WatchTest(unittest.TestCase):
             patch("ramcleaner.cli.time.time", return_value=now),
             redirect_stdout(stdout),
         ):
-            rc = main(["ignored", "--history-file", str(self.history_file)])
+            rc = main(["--proc-root", str(self.proc_root), "ignored",
+                       "--history-file", str(history_file)])
         self.assertEqual(rc, 0)
         expected_iso = datetime.fromtimestamp(active_until).isoformat(timespec="seconds")
         expected_line = f"idle-clones:tab(850422).scope  until {expected_iso}"
         self.assertEqual(stdout.getvalue().splitlines(), [expected_line])
-        self.assertFalse(self.history_file.exists())
+        self.assertFalse(history_file.exists())
+
+        rc_clear = main(["ignored", "--history-file", str(history_file), "--clear"])
+        self.assertEqual(rc_clear, 0)
+        self.assertEqual(load_ignored(ignored_file), {})
+        self.assertFalse(history_file.exists())
 
     def test_ignored_listing_prints_until_reboot_for_current_boot(self) -> None:
+        def fixture_boot_id(proc_root: str | Path) -> str | None:
+            self.assertEqual(Path(proc_root), self.proc_root)
+            return read_boot_id(proc_root)
+
         self.state_dir.mkdir(parents=True, exist_ok=True)
         now = 1000.0
         active_until = now + 3600.0
@@ -1255,11 +1268,12 @@ class WatchTest(unittest.TestCase):
         )
         stdout = io.StringIO()
         with (
-            patch("ramcleaner.cli.read_boot_id", return_value="boot-fixture"),
+            patch("ramcleaner.cli.read_boot_id", side_effect=fixture_boot_id),
             patch("ramcleaner.cli.time.time", return_value=now),
             redirect_stdout(stdout),
         ):
-            rc = main(["ignored", "--history-file", str(self.history_file)])
+            rc = main(["--proc-root", str(self.proc_root), "ignored",
+                       "--history-file", str(self.history_file)])
         self.assertEqual(rc, 0)
         expected_iso = datetime.fromtimestamp(active_until).isoformat(timespec="seconds")
         self.assertEqual(
@@ -1300,7 +1314,8 @@ class WatchTest(unittest.TestCase):
     def test_ignored_listing_when_none_or_all_expired(self) -> None:
         stdout = io.StringIO()
         with redirect_stdout(stdout):
-            rc = main(["ignored", "--history-file", str(self.history_file)])
+            rc = main(["--proc-root", str(self.proc_root), "ignored",
+                       "--history-file", str(self.history_file)])
         self.assertEqual(rc, 0)
         self.assertEqual(stdout.getvalue().strip(), "Suppressed findings: none")
 
@@ -1314,7 +1329,8 @@ class WatchTest(unittest.TestCase):
             patch("ramcleaner.cli.time.time", return_value=1000.0),
             redirect_stdout(stdout),
         ):
-            rc = main(["ignored", "--history-file", str(self.history_file)])
+            rc = main(["--proc-root", str(self.proc_root), "ignored",
+                       "--history-file", str(self.history_file)])
         self.assertEqual(rc, 0)
         self.assertEqual(stdout.getvalue().strip(), "Suppressed findings: none")
         self.assertFalse(self.history_file.exists())
@@ -1443,7 +1459,7 @@ class WatchTest(unittest.TestCase):
             patch("ramcleaner.cli.time.time", return_value=1000.0),
             redirect_stdout(stdout),
         ):
-            rc = main(["ignored"])
+            rc = main(["--proc-root", str(self.proc_root), "ignored"])
         self.assertEqual(rc, 0)
         expected_iso = datetime.fromtimestamp(2000.0).isoformat()
         self.assertEqual(

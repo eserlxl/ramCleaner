@@ -163,6 +163,7 @@ class CleanTest(unittest.TestCase):
                 mock_input.assert_called_once_with("Stop it? [y/N/d] ")
                 self.assertEqual(mock_stop.call_count, 1)
                 self.assertEqual(mock_stop.call_args.kwargs["force"], force)
+                self.assertEqual(mock_stop.call_args.kwargs["proc_root"], str(self.proc_root))
                 output = stdout.getvalue()
                 self.assertIn("idle-clones", output)
                 self.assertIn(fake_result.method, output)
