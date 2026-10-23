@@ -357,12 +357,16 @@ class DetectTest(unittest.TestCase):
                 self.assertEqual(self.findings(second=second, config=Config(min_clones=5)), [])
 
     def test_zombie_names_parent_and_groups_children(self) -> None:
-        parent = replace(self.procs[10], pid=20, comm="daemon", rss_kb=42)
+        parent = replace(
+            self.procs[10], pid=20, comm="daemon", rss_kb=42,
+            cgroup="/app.slice/app-org.example.daemon-1.scope",
+        )
         second = {20: parent, 10: replace(self.procs[10], state="Z"),
                   11: replace(self.procs[11], state="Z")}
         history = [{"time": 999900, "procs": {}, "zombies": ["10:100", "11:100"]}]
         finding, = self.findings(second=second, history=history)
         self.assertEqual(finding.rule, "zombie")
+        self.assertEqual(finding.owner_label, "org.example.daemon")
         self.assertEqual(finding.key, "zombie:20:100")
         self.assertEqual(finding.pids, (20,))
         self.assertEqual(finding.procs, (parent,))
@@ -420,11 +424,15 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.rule, "zombie")
 
     def test_growth(self) -> None:
-        proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
+        proc = replace(
+            self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024,
+            cgroup="/app.slice/app-org.example.worker-2.scope",
+        )
         for sizes in ((100, 200, 300, 612), (100, 200, 200, 612), (100, 200, 198, 612)):
             with self.subTest(sizes=sizes):
                 finding, = self.findings(second={10: proc}, history=self.growth_history(sizes))
                 self.assertEqual(finding.rule, "growth")
+                self.assertEqual(finding.owner_label, "org.example.worker")
                 self.assertEqual(finding.key, "growth:10:100")
                 self.assertEqual(finding.pids, (10,))
                 self.assertEqual(finding.procs, (proc,))
