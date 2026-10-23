@@ -405,6 +405,18 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.runs, [])
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_nonmatching_stop_rule_stops_processes_with_sigterm(self) -> None:
+        result = self.stop(config=Config(stop_rules=(("nonmatching", "ignore this"),)))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(result.method, "SIGTERM")
+        self.assertEqual(
+            self.signals,
+            [(10, signal.SIGTERM), (11, signal.SIGTERM)],
+        )
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ())
+
     def test_matching_stop_rule_runs_split_argv_without_signaling(self) -> None:
         config = Config(
             stop_rules=(
