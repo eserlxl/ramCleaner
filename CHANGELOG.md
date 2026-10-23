@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Chromium children whose argv is rewritten into a single string are excluded from idle-clone and growth findings, so stopping a finding does not close their tabs.
 - Hides and dismissals are saved before approved stops run, so a shutdown during a slow stop keeps them.
 - Popups, stop summaries, and the zombie reason use the singular noun for one process.
 - A target that exited but remains unreaped before the stop is reported as gone.

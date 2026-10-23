@@ -264,6 +264,22 @@ class DetectTest(unittest.TestCase):
         self.assertFalse(_is_browser_child(replace(
             proc, cmdline=("/usr/bin/bun", "--silent", "/opt/context-mode/start.mjs"))))
 
+    def test_single_string_cmdline_browser_child_exclusions(self) -> None:
+        for command, expected in (
+            ("/usr/lib/chromium/chromium --type=renderer --foo", []),
+            ("/usr/lib/chromium/chromium --type=batch", ["idle-clones", "growth"]),
+        ):
+            with self.subTest(command=command):
+                procs = {
+                    pid: replace(proc, cmdline=(command,), rss_kb=2100 * 1024, swap_kb=0)
+                    for pid, proc in self.procs.items()
+                }
+                findings = self.findings(
+                    first=procs, second=procs,
+                    history=self.growth_history((100, 800, 1500, 2100)),
+                )
+                self.assertEqual([finding.rule for finding in findings], expected)
+
     def test_non_browser_type_option_does_not_exclude_growth(self) -> None:
         proc = replace(
             self.procs[10], comm="python3",
