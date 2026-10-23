@@ -131,6 +131,9 @@ class CleanTest(unittest.TestCase):
         mock_stop.assert_not_called()
 
     def test_approve_stops_finding_and_prints_summary(self) -> None:
+        config_path = self.root / "config" / "ramcleaner" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("term_timeout = 7\n", encoding="utf-8")
         for answer, force in (("y", False), ("YES", True)):
             with self.subTest(answer=answer, force=force):
                 stdout = io.StringIO()
@@ -162,6 +165,7 @@ class CleanTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 mock_input.assert_called_once_with("Stop it? [y/N/d] ")
                 self.assertEqual(mock_stop.call_count, 1)
+                self.assertEqual(mock_stop.call_args.args[1].term_timeout, 7)
                 self.assertEqual(mock_stop.call_args.kwargs["force"], force)
                 self.assertEqual(mock_stop.call_args.kwargs["proc_root"], str(self.proc_root))
                 output = stdout.getvalue()
@@ -340,9 +344,17 @@ class CleanTest(unittest.TestCase):
         ]
         history = self.root / "history.json"
         history.write_text(json.dumps(entries), encoding="utf-8")
+
+        def grow(_interval: float) -> None:
+            write_proc(proc_root, {
+                "pid": 10, "comm": "grower", "rss_kb": 648 * 1024,
+                "swap_kb": 64 * 1024, "start_ticks": 100,
+            })
+
         stdout = io.StringIO()
         with (
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.time.sleep", side_effect=grow),
             patch("ramcleaner.detect.time.time", return_value=now),
             patch("ramcleaner.cli.time.time", return_value=now),
             patch("builtins.input", side_effect=["d", "n"]),
@@ -359,10 +371,11 @@ class CleanTest(unittest.TestCase):
             f"  {format_size(entry['procs']['10:100'])}"
             for entry in entries
         ]
-        sample_lines.append(f"  now  {format_size(612 * 1024)}")
+        sample_lines.append(f"  now  {format_size(712 * 1024)}")
         lines = stdout.getvalue().splitlines()
         self.assertTrue(lines[0].startswith("growth "))
-        self.assertTrue(lines[1].startswith("  10  612 MB  "))
+        self.assertIn("648 MB RAM  64 MB swap", lines[0])
+        self.assertTrue(lines[1].startswith("  10  712 MB  "))
         self.assertEqual(lines[2:], sample_lines)
 
     def test_details_escapes_command_line_and_process_name_fallback(self) -> None:

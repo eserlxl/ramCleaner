@@ -514,16 +514,29 @@ class WatchTest(unittest.TestCase):
             }
             for stamp, size_mb in ((600, 64), (700, 128), (800, 192), (900, 256))
         ]), encoding="utf-8")
+
+        def grow(_interval: float) -> None:
+            write_proc(self.proc_root, {
+                "pid": 10, "ppid": 20, "comm": "bun",
+                "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                "rss_kb": 384 * 1024, "swap_kb": 64 * 1024,
+                "start_ticks": 100, "cpu_ticks": 10, "cgroup": self.cgroup,
+            })
+
         notifier = _FakeNotifier()
-        with redirect_stdout(io.StringIO()):
+        with (
+            patch("ramcleaner.watch.time.sleep", side_effect=grow),
+            redirect_stdout(io.StringIO()),
+        ):
             rc = run_watch(
                 self._args(), Config(min_growth_mb=128), notifier=notifier, now=lambda: 1000
             )
         self.assertEqual(rc, 0)
         self.assertEqual(len(notifier.asked), 1)
         self.assertEqual(
-            [finding.pids for finding in notifier.asked[0] if finding.rule == "growth"],
-            [(10,)],
+            [(finding.pids, finding.rss_kb)
+             for finding in notifier.asked[0] if finding.rule == "growth"],
+            [((10,), 384 * 1024)],
         )
 
     def test_previous_boot_zombie_does_not_prompt(self) -> None:
@@ -752,6 +765,7 @@ class WatchTest(unittest.TestCase):
                 self.assertIn("Warning: cannot read ignored", stderr.getvalue())
 
     def test_stop_action_calls_stopper_and_informs_and_reports_survivors(self) -> None:
+        config = Config(term_timeout=7)
         cases = (
             ((), (), 0),
             ((14,), ((16, "protected"),), 1),
@@ -767,7 +781,7 @@ class WatchTest(unittest.TestCase):
                 with redirect_stdout(stdout):
                     rc = run_watch(
                         self._args(),
-                        Config(),
+                        config,
                         notifier=notifier,
                         stopper=stopper,
                         now=lambda: 5000.0,
@@ -775,6 +789,7 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(rc, expected_rc)
                 self.assertIn("idle-clones", stdout.getvalue())
                 self.assertEqual(len(stopper.calls), 1)
+                self.assertIs(stopper.calls[0][1], config)
                 self.assertEqual(stopper.calls[0][2], self.proc_root)
                 self.assertEqual(len(notifier.informed), 1)
                 summary, body = notifier.informed[0]
