@@ -37,11 +37,11 @@
 # quiet_hours = []
 ## quiet_hours = ["22:00", "07:00"]
 
-# Extra comm names that are never reported or stopped.
+# Extra comm names that are never findings and never stopped (they still appear in report's memory rows).
 # protected = []
 ## protected = ["my-daemon"]
 
-# Exact argv prefixes that are never reported or stopped.
+# Exact argv prefixes that are never findings and never stopped (they still appear in report's memory rows).
 # protected_commands = []
 ## protected_commands = [["python3", "/home/u/backup.py"]]
 
