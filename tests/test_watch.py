@@ -535,6 +535,31 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(set(updated.keys()), {key})
                 self.assertEqual(updated[key], 1000.0 + 14400.0)
 
+    def test_zero_hour_dismissal_expires_at_answer_time(self) -> None:
+        notifier = _FakeNotifier("")
+
+        def now() -> float:
+            return 1540.0 if notifier.asked else 1000.0
+
+        with (
+            patch("ramcleaner.watch.save_ignored", wraps=save_ignored) as saved,
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = run_watch(
+                self._args(), Config(ignore_for_hours=0), notifier=notifier, now=now
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertTrue(notifier.asked[0])
+        saved.assert_called_once_with(
+            self.ignored_file,
+            {finding.key: 1540.0 for finding in notifier.asked[0]},
+            1540.0,
+            "boot-fixture",
+        )
+        self.assertEqual(json.loads(self.ignored_file.read_text(encoding="utf-8")), {})
+
     def test_suppression_starts_when_answers_return(self) -> None:
         config = Config(ignore_for_hours=2)
         for answer, hours in (
@@ -1087,6 +1112,21 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(stderr.getvalue().strip(), "another watch is running")
         scan.assert_not_called()
+        self.assertEqual(notifier.asked, [])
+
+    def test_shared_lock_prevents_watch_without_writing_history(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.state_dir / "watch.lock"
+        with lock_path.open("w", encoding="utf-8") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
+            stderr = io.StringIO()
+            notifier = _FakeNotifier("ignore")
+            with redirect_stderr(stderr), redirect_stdout(io.StringIO()):
+                rc = run_watch(self._args(), Config(), notifier=notifier)
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(stderr.getvalue().strip(), "another watch is running")
+        self.assertFalse(self.history_file.exists())
         self.assertEqual(notifier.asked, [])
 
     def test_cli_watch_dispatches_to_run_watch(self) -> None:
@@ -2321,6 +2361,19 @@ class NotifySendTest(unittest.TestCase):
             answers = NotifySend().ask(findings, 600)
         self.assertEqual(answers, {"k1": "unavailable", "k2": "unavailable"})
         self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+
+    def test_killed_notify_send_returns_unavailable(self) -> None:
+        finding = self._finding()
+        with (
+            patch(
+                "ramcleaner.notify.subprocess.Popen",
+                side_effect=lambda argv, **kw: _FakePopen(argv, returncode=-9),
+            ),
+            redirect_stderr(io.StringIO()),
+        ):
+            answers = NotifySend().ask([finding], 30)
+
+        self.assertEqual(answers, {finding.key: "unavailable"})
 
     def test_inform_runs_without_actions(self) -> None:
         created: list[_FakePopen] = []
