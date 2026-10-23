@@ -18,6 +18,8 @@ from ramcleaner.config import Config, ConfigError, _default_config_path, load_co
 from ramcleaner.detect import (
     GROWTH_MIN_RECORDED_SCANS,
     Finding,
+    command_key,
+    command_label,
     detect,
     format_size,
     same_boot_history,
@@ -157,7 +159,13 @@ def _build_parser() -> argparse.ArgumentParser:
 def _format_row(usage: OwnerUsage) -> str:
     ram_mb = usage.ram_bytes / (1024 * 1024)
     swap_mb = usage.swap_bytes / (1024 * 1024)
-    held = f"{_escape_unprintable(usage.held_by.comm)} (pid {usage.held_by.pid})"
+    executable, argument = command_key(usage.held_by)
+    # Chromium and others rewrite argv into one space-joined string; their comm reads better.
+    if any(char.isspace() for char in executable):
+        name = usage.held_by.comm
+    else:
+        name = command_label(executable, argument)
+    held = f"{_escape_unprintable(name)} (pid {usage.held_by.pid})"
     row = f"{usage.owner.label:<32}  {held:<28}  {ram_mb:7.1f} MB RAM  {swap_mb:7.1f} MB swap"
     if usage.zswap_bytes > 0:
         zswap_mb = usage.zswap_bytes / (1024 * 1024)

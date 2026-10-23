@@ -173,6 +173,30 @@ class ReportTest(unittest.TestCase):
         self.assertNotIn("\x1b", stdout.getvalue())
         self.assertNotIn("\x9b", stdout.getvalue())
 
+    def test_report_names_holding_command(self) -> None:
+        for cmdline, expected in (
+            (("/usr/bin/python3", "/opt/app/server.py"), "python3 server.py"),
+            (("/usr/bin/python3", "/opt/app/server\x1b[2J\x9b.py"),
+             r"python3 server\x1b[2J\x9b.py"),
+            ((), r"helper\x1b[2J\x9b"),
+            (("/usr/lib/chromium/chromium --type=zygote --enable-crash-reporter",),
+             r"helper\x1b[2J\x9b"),
+        ):
+            with self.subTest(cmdline=cmdline), tempfile.TemporaryDirectory() as tmp:
+                proc_root, cgroup_root = build_tree(
+                    tmp,
+                    [{"pid": 10, "comm": "helper\x1b[2J\x9b", "cmdline": cmdline,
+                      "rss_kb": 1024}],
+                )
+                stdout = io.StringIO()
+                with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                    rc = main(["report", "--proc-root", str(proc_root),
+                               "--cgroup-root", str(cgroup_root), "--interval", "0"])
+                self.assertEqual(rc, 0)
+                self.assertIn(f"{expected} (pid 10)", stdout.getvalue())
+                self.assertNotIn("\x1b", stdout.getvalue())
+                self.assertNotIn("\x9b", stdout.getvalue())
+
     def test_report_reads_history_without_writing_it(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,
