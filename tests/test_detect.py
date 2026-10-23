@@ -473,6 +473,21 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(finding.pids, (10,))
         self.assertEqual(finding.samples[0], (1000000 - 30 * 3600, 100 * 1024))
 
+    def test_shorter_history_lookback_excludes_old_growth_sample(self) -> None:
+        proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
+        history = self.growth_history()
+        history[0]["time"] = 1000000 - 3 * 3600
+        self.assertEqual(
+            self.findings(second={10: proc}, history=history, config=Config(history_hours=2)),
+            [],
+        )
+        finding, = self.findings(
+            second={10: proc}, history=history, config=Config(history_hours=4),
+        )
+        self.assertEqual(finding.rule, "growth")
+        self.assertEqual(finding.pids, (10,))
+        self.assertEqual(finding.samples[0], (1000000 - 3 * 3600, 100 * 1024))
+
     def test_growth_ignores_spike_only_in_fresh_sample(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         self.assertEqual(
