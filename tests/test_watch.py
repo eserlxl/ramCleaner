@@ -484,6 +484,48 @@ class WatchTest(unittest.TestCase):
         self.assertIn("31:300", history[0]["procs"])
         self.assertEqual(history[0]["zombies"], ["30:200"])
 
+    def test_same_boot_history_zombie_prompts(self) -> None:
+        write_proc(self.proc_root, {"pid": 20, "comm": "daemon"})
+        self.state_dir.mkdir(parents=True)
+        self.history_file.write_text(json.dumps([{
+            "time": 900,
+            "procs": {},
+            "zombies": ["30:200"],
+            "boot_id": "boot-fixture",
+        }]), encoding="utf-8")
+        notifier = _FakeNotifier()
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertEqual(
+            [finding.pids for finding in notifier.asked[0] if finding.rule == "zombie"],
+            [(20,)],
+        )
+
+    def test_same_boot_history_growth_prompts(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        self.history_file.write_text(json.dumps([
+            {
+                "time": stamp,
+                "procs": {"10:100": size_mb * 1024},
+                "zombies": [],
+                "boot_id": "boot-fixture",
+            }
+            for stamp, size_mb in ((600, 64), (700, 128), (800, 192), (900, 256))
+        ]), encoding="utf-8")
+        notifier = _FakeNotifier()
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(
+                self._args(), Config(min_growth_mb=128), notifier=notifier, now=lambda: 1000
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertEqual(
+            [finding.pids for finding in notifier.asked[0] if finding.rule == "growth"],
+            [(10,)],
+        )
+
     def test_previous_boot_zombie_does_not_prompt(self) -> None:
         write_proc(self.proc_root, {"pid": 20, "comm": "daemon"})
         self.state_dir.mkdir(parents=True)
