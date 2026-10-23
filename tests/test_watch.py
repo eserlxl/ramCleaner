@@ -893,6 +893,35 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(notifier.informed, [])
         self.assertFalse(self.ignored_file.exists())
 
+    def test_other_user_warning_respects_configured_threshold(self) -> None:
+        args, _key = self._other_user_args()
+        write_proc(
+            args.proc_root,
+            {
+                "pid": 80,
+                "ppid": 1,
+                "comm": "systemd-journald",
+                "uid": 0 if os.getuid() != 0 else 65534,
+                "rss_kb": 600 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": "/system.slice/systemd-journald.service",
+            },
+        )
+        notifier = _FakeNotifier("later")
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                args,
+                Config(other_users_min_mb=1024),
+                notifier=notifier,
+                stopper=_FakeStopper(),
+                now=lambda: 1000.0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [])
+        self.assertNotIn("other-user", stdout.getvalue())
+
     def test_other_users_notify_false_sends_no_warning(self) -> None:
         args, key = self._other_user_args()
         notifier = _FakeNotifier("later")

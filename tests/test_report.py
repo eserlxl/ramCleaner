@@ -575,6 +575,44 @@ class ReportTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertEqual(stderr.getvalue(), expected)
 
+    def test_report_history_note_respects_configured_hours(self) -> None:
+        proc_root, cgroup_root = build_tree(self.root, [])
+        config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        config_file.parent.mkdir(parents=True)
+        config_file.write_text("history_hours = 2\n", encoding="utf-8")
+        now = 200000.0
+        entries = [
+            {
+                "time": now - hours * 3600,
+                "procs": {},
+                "zombies": [],
+                "boot_id": "boot-fixture",
+            }
+            for hours in (3, 1)
+        ]
+        self.history.parent.mkdir(parents=True)
+        self.history.write_text(json.dumps(entries), encoding="utf-8")
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(stderr),
+        ):
+            rc = main(
+                [
+                    "report",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--interval",
+                    "0",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("1 of 4 watch scans", stderr.getvalue())
+        self.assertIn("in the last 2 h", stderr.getvalue())
+
     def test_report_lists_other_users_at_or_above_threshold(self) -> None:
         # Five idle clones of another uid would be an idle-clones finding if the own-user scan included them.
         service_uid = 0 if os.getuid() != 0 else 65534
