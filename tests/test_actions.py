@@ -6,7 +6,9 @@ import inspect
 import os
 import shutil
 import signal
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -143,6 +145,12 @@ class ActionsTest(unittest.TestCase):
         self.assertIs(parameters["pidfd_open"].default, os.pidfd_open)
         self.assertIs(parameters["send_signal"].default, signal.pidfd_send_signal)
         self.assertIs(parameters["close"].default, os.close)
+
+    def test_stop_finding_defaults_use_runtime_bindings(self) -> None:
+        parameters = inspect.signature(stop_finding).parameters
+        self.assertIs(parameters["run"].default, subprocess.run)
+        self.assertIs(parameters["sleep"].default, time.sleep)
+        self.assertIs(parameters["monotonic"].default, time.monotonic)
 
     def test_sigterm_stops_processes(self) -> None:
         result = self.stop()

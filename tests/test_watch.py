@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import inspect
 import io
 import json
 import os
@@ -10,14 +11,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
+import ramcleaner.cli as cli_module
 import ramcleaner.notify as notify_module
-from ramcleaner.actions import StopResult
+import ramcleaner.watch as watch_module
+from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.cli import main
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
@@ -164,6 +168,19 @@ def _assert_positive_timeouts(test: unittest.TestCase, timeouts: list[float | No
     for timeout in timeouts:
         test.assertIsInstance(timeout, (int, float))
         test.assertGreater(timeout, 0)
+
+
+class WatchDefaultsTest(unittest.TestCase):
+    def test_run_watch_defaults_use_runtime_bindings(self) -> None:
+        parameters = inspect.signature(run_watch).parameters
+        self.assertIs(parameters["stopper"].default, stop_finding)
+        self.assertIs(parameters["now"].default, time.time)
+        self.assertIs(parameters["session_locked"].default, watch_module._session_locked)
+        self.assertIs(cli_module.run_watch, watch_module.run_watch)
+
+    def test_session_locked_defaults_use_subprocess_run(self) -> None:
+        parameters = inspect.signature(_session_locked).parameters
+        self.assertIs(parameters["run"].default, subprocess.run)
 
 
 class WatchTest(unittest.TestCase):

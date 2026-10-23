@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import inspect
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import ramcleaner
+import ramcleaner.actions as actions_module
+import ramcleaner.cli as cli_module
 from ramcleaner.cli import _check_setup, main
 from ramcleaner.detect import format_size
 from ramcleaner.procscan import scan_processes
@@ -23,6 +27,14 @@ from tests.fakeproc import build_tree
 
 
 class ReportTest(unittest.TestCase):
+    def test_check_setup_defaults_use_runtime_bindings(self) -> None:
+        parameters = inspect.signature(_check_setup).parameters
+        self.assertIs(parameters["run"].default, subprocess.run)
+        self.assertIs(parameters["which"].default, shutil.which)
+
+    def test_cli_uses_stop_finding_binding(self) -> None:
+        self.assertIs(cli_module.stop_finding, actions_module.stop_finding)
+
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
