@@ -16,6 +16,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import ramcleaner.cli as cli_module
@@ -442,6 +443,47 @@ class WatchTest(unittest.TestCase):
         self.assertEqual([entry["time"] for entry in history], [1000.0, 1900.0])
         self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
         self.assertEqual(history[0]["zombies"], ["30:200"])
+
+    def test_history_records_second_scan_sizes_and_zombies(self) -> None:
+        def change_processes(_interval: float) -> None:
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": 10,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "rss_kb": 384 * 1024,
+                    "swap_kb": 64 * 1024,
+                    "start_ticks": 100,
+                    "cgroup": self.cgroup,
+                },
+            )
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": 11,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "state": "Z",
+                    "rss_kb": 0,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": self.cgroup,
+                },
+            )
+
+        with (
+            patch("ramcleaner.watch.time.sleep", side_effect=change_processes),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = run_watch(
+                self._args(), Config(), notifier=_FakeNotifier("ignore"), now=lambda: 1000.0
+            )
+        self.assertEqual(rc, 0)
+        history = load_history(self.history_file)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["procs"]["10:100"], 448 * 1024)
+        self.assertEqual(history[0]["zombies"], ["11:100", "30:200"])
 
     def test_history_keeps_entries_within_configured_hours(self) -> None:
         stamp = 200000.0
@@ -959,10 +1001,17 @@ class WatchTest(unittest.TestCase):
         args, key = self._other_user_args()
         notifier = _FakeNotifier("stop")
         stopper = _FakeStopper()
-        with redirect_stdout(io.StringIO()):
+        with (
+            patch("ramcleaner.watch.pwd.getpwuid", return_value=SimpleNamespace(pw_name="service-user")),
+            redirect_stdout(io.StringIO()),
+        ):
             rc = run_watch(args, Config(), notifier=notifier, stopper=stopper, now=lambda: 1000.0)
         self.assertEqual(rc, 0)
         self.assertEqual([finding.key for finding in notifier.asked[0]], [key])
+        warning = notifier.asked[0][0]
+        self.assertEqual(warning.pids, (80,))
+        self.assertEqual(warning.rss_kb, 512 * 1024)
+        self.assertIn("service-user", warning.reason)
         self.assertEqual(stopper.calls, [])
         self.assertEqual(notifier.informed, [])
         self.assertFalse(self.ignored_file.exists())

@@ -641,7 +641,7 @@ class ReportTest(unittest.TestCase):
                 "comm": "journald",
                 "uid": service_uid,
                 "rss_kb": 250 * 1024,
-                "swap_kb": 1024 if idx == 0 else 0,
+                "swap_kb": 256 * 1024 if idx == 0 else 0,
                 "start_ticks": 100,
                 "cgroup": journald,
             }
@@ -715,7 +715,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             [line for line in other.splitlines() if line.strip()],
             [
-                f"{service_name}  systemd-journald.service  1.2 GB",
+                f"{service_name}  systemd-journald.service  1.5 GB",
                 f"{service_name}  postgres.service  512 MB",
             ],
         )
@@ -725,7 +725,7 @@ class ReportTest(unittest.TestCase):
         config_file.write_text("other_users_min_mb = 513\n", encoding="utf-8")
         text = run()
         self.assertIn(
-            f"Other users (information only):\n{service_name}  systemd-journald.service  1.2 GB\nFindings: none\n",
+            f"Other users (information only):\n{service_name}  systemd-journald.service  1.5 GB\nFindings: none\n",
             text,
         )
         self.assertNotIn("postgres.service", text)
@@ -744,7 +744,7 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             [line for line in other.splitlines() if line.strip()],
             [
-                f"{service_name}  systemd-journald.service  1.2 GB",
+                f"{service_name}  systemd-journald.service  1.5 GB",
                 f"{service_name}  postgres.service  512 MB",
                 f"{tiny_uid}  tiny.service  100 MB",
             ],
