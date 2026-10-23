@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Idle clones are grouped by the executable and the whole argument list, so programs that share an option value (`python3 -W ignore a.py` and `b.py`) are no longer one finding. Existing idle-clones hides stop matching and the finding is asked once more.
 - Plain child cgroups of a service outside `app.slice`, `session.slice`, and `background.slice` are attributed to that service. Owner rows and `other-user:<owner_cgroup>` suppression keys change, so existing hides for those warnings stop matching and the warning is asked once more.
 - Growth reasons end with the time the samples span (for example `across 5 scans in 2 h`).
+- `Xwayland`, `kwin_x11` and `Xorg` join the built-in protected names, so the X server and the Plasma X11 compositor are never findings and never stopped.
+- Owner rows in `ramcleaner report` name the holding command (for example `python3 server.py`) instead of only its process name, falling back to the process name for empty or space-joined command lines.
+- Ctrl-C during `report`, `clean` or `watch` exits with status 130 and no traceback.
 
 ### Fixed
 
@@ -40,6 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Browser-child exclusions match only Chromium's known `--type=` values, so other programs using options such as `--type=batch` are checked for idle clones and growth.
 - A Stop click made while a Hide or Details dialog runs to the ask deadline is kept instead of being recorded as a timeout. A Hide click then has no time left for its dialog, so the finding is asked again on the next run.
 - A Stop click on a popup that was still open at the last poll, and that exits while a later Hide or Details dialog runs to the ask deadline, is kept instead of being recorded as a timeout.
+- A thread-group leader whose main thread exited while its other threads still run is no longer reported as an unreaped zombie, and `ramcleaner watch` no longer records it as one.
+- `ramcleaner check` treats an empty `DISPLAY=` or `WAYLAND_DISPLAY=` in the systemd user session as no display.
 
 ### Security
 
