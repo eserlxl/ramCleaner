@@ -250,6 +250,34 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(10, signal.SIGTERM), (11, signal.SIGTERM)])
         self._assert_stop_partition(result)
 
+    def test_force_sigkills_by_configured_sigterm_timeout(self) -> None:
+        self.ignore_sigterm.add(11)
+        sigkill_times: list[float] = []
+
+        def send(token: int, sig: int) -> None:
+            if sig == signal.SIGKILL:
+                sigkill_times.append(self.now)
+            self.fake_send_signal(token, sig)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=3),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "SIGTERM+SIGKILL")
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(len(sigkill_times), 1)
+        self.assertLessEqual(sigkill_times[0], 3.2)
+        self._assert_stop_partition(result)
+
     def test_force_waits_beyond_default_sigterm_timeout(self) -> None:
         self.ignore_sigterm.add(11)
 
