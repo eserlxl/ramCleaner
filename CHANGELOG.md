@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-10-25
+
 ### Fixed
 
 - A Hide or dismissal in `ramcleaner watch` now follows the job (full command line) instead of the process: a growth, zombie or idle-clones finding hidden until reboot or for some hours stays hidden when the same command restarts under a new pid or app scope. Entries stored in the old pid- or cgroup-based form are asked once more.
