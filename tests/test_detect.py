@@ -707,6 +707,42 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(clone_a.key, clone_b.key)
         self.assertTrue(clone_a.key.startswith("idle-clones:"))
 
+    def test_ignore_key_follows_the_job_across_restarts(self) -> None:
+        def ignore_keys(shift, cgroup, cmdline):
+            # A restart: new pids, new start time and a new app scope.
+            procs = {
+                pid + shift: replace(proc, pid=pid + shift, ppid=20 + shift,
+                                     start_ticks=100 + shift, cgroup=cgroup, cmdline=cmdline)
+                for pid, proc in self.procs.items()
+            }
+            pid = 10 + shift
+            identity = f"{pid}:{100 + shift}"
+            grown = {pid: replace(procs[pid], rss_kb=548 * 1024, swap_kb=64 * 1024)}
+            growth = [
+                {**entry, "procs": {identity: entry["procs"]["10:100"]}, "boot_id": "b"}
+                for entry in self.growth_history()
+            ]
+            parent = replace(procs[pid], pid=20 + shift)
+            zombies = {parent.pid: parent, pid: replace(procs[pid], state="Z")}
+            previous = [{"time": 999900, "procs": {}, "zombies": [identity], "boot_id": "b"}]
+            findings = [
+                *self.findings(first=procs, second=procs, boot_id="b"),
+                *self.findings(second=grown, history=growth, boot_id="b"),
+                *self.findings(second=zombies, history=previous, boot_id="b"),
+            ]
+            self.assertEqual([f.rule for f in findings], ["idle-clones", "growth", "zombie"])
+            return [finding.ignore_key for finding in findings]
+
+        cmdline = self.procs[10].cmdline
+        first = ignore_keys(0, self.cgroup, cmdline)
+        self.assertEqual(
+            ignore_keys(100, "/app.slice/app-org.kde.yakuake-2.scope/tab(7).scope", cmdline),
+            first,
+        )
+        self.assertEqual(first[1], f"growth:{(cmdline[0], cmdline[1:])}")
+        other = ignore_keys(0, self.cgroup, (*cmdline[:-1], "/opt/other/start.mjs"))
+        self.assertTrue(all(a != b for a, b in zip(first, other)))
+
 
 if __name__ == "__main__":
     unittest.main()

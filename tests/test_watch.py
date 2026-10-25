@@ -702,7 +702,7 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(notifier.asked[0])
         saved.assert_called_once_with(
             self.ignored_file,
-            {finding.key: 1540.0 for finding in notifier.asked[0]},
+            {finding.ignore_key: 1540.0 for finding in notifier.asked[0]},
             1540.0,
             "boot-fixture",
         )
@@ -732,7 +732,7 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(len(notifier.asked), 1)
                 self.assertEqual(
                     load_ignored(self.ignored_file),
-                    {finding.key: 1540.0 + hours * 3600 for finding in notifier.asked[0]},
+                    {finding.ignore_key: 1540.0 + hours * 3600 for finding in notifier.asked[0]},
                 )
                 self.assertEqual(
                     [entry["time"] for entry in load_history(self.history_file)],
@@ -740,8 +740,7 @@ class WatchTest(unittest.TestCase):
                 )
 
     def test_boot_suppression_same_boot_other_boot_prune_and_mixed_round_trip(self) -> None:
-        _, owner_cgroup = resolve_owner(self.cgroup)
-        key = f"idle-clones:{owner_cgroup}:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
+        key = f"idle-clones:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         mixed = {key: {"boot_id": "boot-fixture"}, "kept:number": 9000.0}
         self.ignored_file.write_text(json.dumps(mixed), encoding="utf-8")
@@ -772,8 +771,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(load_ignored(self.ignored_file), {})
 
     def test_pruning_an_expired_entry_keeps_a_current_boot_entry(self) -> None:
-        _, owner_cgroup = resolve_owner(self.cgroup)
-        key = f"idle-clones:{owner_cgroup}:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
+        key = f"idle-clones:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_text(
             json.dumps({key: {"boot_id": "boot-fixture"}, "expired:number": 500.0}),
@@ -1191,8 +1189,7 @@ class WatchTest(unittest.TestCase):
     def test_hide_menu_records_choice_or_leaves_finding_open(self) -> None:
         config = Config(ignore_for_hours=2)
         stamp = 1000.0
-        _, owner_cgroup = resolve_owner(self.cgroup)
-        key = f"idle-clones:{owner_cgroup}:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
+        key = f"idle-clones:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
         zenity_argv = [
             "zenity",
             "--forms",
@@ -1644,9 +1641,8 @@ class WatchTest(unittest.TestCase):
                     "cgroup": second_cgroup,
                 },
             )
-        _, owner_cgroup = resolve_owner(second_cgroup)
         command = ("/usr/bin/bun", ("/opt/context-mode/start.mjs",))
-        expected_key = f"idle-clones:{owner_cgroup}:{command}"
+        expected_key = f"idle-clones:{command}"
         stamp = 5000.0
         config = Config()
         modes = ("timeout", "failed_cleanup", "oserror", "nonzero")
@@ -1785,7 +1781,7 @@ class WatchTest(unittest.TestCase):
 
         self.assertEqual([finding.key for finding in notifier.asked[0]], [stop_key, hide_key])
         self.assertEqual(stopped, [stop_key])
-        self.assertEqual(load_ignored(self.ignored_file), {hide_key: 5000.0 + 6 * 3600})
+        self.assertEqual(load_ignored(self.ignored_file), {f"idle-clones:{command}": 5000.0 + 6 * 3600})
         lock_path = self.state_dir / "watch.lock"
         with lock_path.open("a", encoding="utf-8") as held:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)

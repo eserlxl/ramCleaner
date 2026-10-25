@@ -267,12 +267,12 @@ def run_watch(
         unsuppressed = [
             finding
             for finding in findings
-            if not _active(ignored.get(finding.key, 0.0), stamp, boot_id)
+            if not _active(ignored.get(finding.ignore_key, 0.0), stamp, boot_id)
         ]
         warnings = [
             warning
             for warning in _other_user_warnings(others, config.other_users_min_mb)
-            if not _active(ignored.get(warning.key, 0.0), stamp, boot_id)
+            if not _active(ignored.get(warning.ignore_key, 0.0), stamp, boot_id)
         ]
         pending = [*unsuppressed, *warnings]
 
@@ -313,14 +313,14 @@ def run_watch(
                 if boot_id is None:
                     print(f"{finding.owner_label}: no boot id, will ask again")
                 else:
-                    ignored[finding.key] = {"boot_id": boot_id}
+                    ignored[finding.ignore_key] = {"boot_id": boot_id}
                     suppressed_any = True
             elif answer in _HIDE_HOURS:
-                ignored[finding.key] = answered_at + _HIDE_HOURS[answer] * 3600
+                ignored[finding.ignore_key] = answered_at + _HIDE_HOURS[answer] * 3600
                 suppressed_any = True
             else:
                 # Dismissal, a missing or failed zenity, or any other answer.
-                ignored[finding.key] = answered_at + config.ignore_for_hours * 3600
+                ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                 suppressed_any = True
 
         # Stops can each wait term_timeout; save first so a shutdown mid-stop keeps the hides.

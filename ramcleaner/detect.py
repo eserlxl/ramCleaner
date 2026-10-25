@@ -24,6 +24,12 @@ class Finding:
     reason: str
     procs: tuple[Proc, ...] = ()
     samples: tuple[tuple[float, int], ...] = ()
+    # Hide decisions are stored under this key; empty means the finding key.
+    job: str = ""
+
+    @property
+    def ignore_key(self) -> str:
+        return self.job or self.key
 
 
 _PROTECTED_COMMS = frozenset({
@@ -47,6 +53,12 @@ def command_key(proc: Proc) -> tuple[str, str]:
     executable = os.path.basename(proc.cmdline[0] if proc.cmdline else proc.comm)
     argument = next((arg for arg in proc.cmdline[1:] if not arg.startswith("-")), "")
     return executable, argument
+
+
+def job_key(rule: str, proc: Proc) -> str:
+    # A restarted job gets a new pid and cgroup scope, but a hide must still cover it.
+    executable = proc.cmdline[0] if proc.cmdline else proc.comm
+    return f"{rule}:{(executable, tuple(proc.cmdline[1:]))}"
 
 
 def command_label(executable: str, argument: str) -> str:
@@ -155,6 +167,7 @@ def detect(
                        f"{_escape_unprintable(command_label(*command_key(ordered[0])))}, "
                        f"running for {'' if age_s < 60 else 'at least '}{format_age(age_s)}",
                 procs=ordered,
+                job=job_key("idle-clones", ordered[0]),
             ))
 
     if now is None:
@@ -193,6 +206,7 @@ def detect(
                    f"does not reap {'zombie' if len(children) == 1 else 'zombies'} "
                    + ", ".join(str(pid) for pid in sorted(children)),
             procs=(parent,),
+            job=job_key("zombie", parent),
         ))
 
     recent = sorted(
@@ -232,6 +246,7 @@ def detect(
                        f"across {len(sizes)} scans in {format_age(now - recorded[0][0])}",
                 procs=(proc,),
                 samples=(*recorded, (now, live_kb)),
+                job=job_key("growth", proc),
             ))
 
     return sorted(findings, key=lambda finding: -(finding.rss_kb + finding.swap_kb))

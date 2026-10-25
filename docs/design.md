@@ -92,14 +92,15 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    `$XDG_STATE_HOME/ramcleaner/history.json` (default `~/.local/state/ramcleaner/`), pruned to the
    window. When `/proc/sys/kernel/random/boot_id` is readable, growth and zombie persistence use
    only history entries from that boot; entries from another boot, or recorded without a boot id,
-   are ignored. When that boot id is known, zombie and growth suppression keys are
-   `zombie:<boot_id>:<pid>:<start_ticks>` and `growth:<boot_id>:<pid>:<start_ticks>`; without one
-   they stay `zombie:<pid>:<start_ticks>` and `growth:<pid>:<start_ticks>`. Idle-clones keys name an
-   owner cgroup, the full executable path (or `comm` when `cmdline` is empty), and the full
-   argument list, and stay independent of the boot.
-   An `ignored.json` entry in the previous zombie or growth form, or in the previous idle-clones
-   form (executable plus the first non-option argument), stops matching and expires, so the
-   finding is asked once more.
+   are ignored. Hide decisions follow the job, not the process: idle-clones, zombie and growth
+   suppression keys are `<rule>:(<executable>, (<arguments>...))`, built from the full executable
+   path (`cmdline[0]`, or `comm` when `cmdline` is empty) and the full argument list of the
+   reported process (the zombie's parent, the growing process, or the first idle copy). They name
+   no pid, start time, owner cgroup or boot, so a job that restarts under a new pid or app scope
+   stays hidden, while the same program with other arguments is asked about separately.
+   An `ignored.json` entry in a previous form (pid-based zombie or growth keys, idle-clones keys
+   that name the owner cgroup or only the first non-option argument) stops matching and expires,
+   so the finding is asked once more.
    Each `ignored.json` value is either a number (an expiry timestamp) or an object
    `{"boot_id": "<id>"}`. A number hides the finding until that time. A boot-id object hides it
    while the current boot id equals `<id>`, and is dropped on the next save after the boot id
