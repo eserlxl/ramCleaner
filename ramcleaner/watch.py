@@ -332,7 +332,7 @@ def run_watch(
             save_ignored(ignored_path, ignored, answered_at, boot_id)
 
         for finding in pending:
-            # Information warnings have no Stop action and must not be stopped or hidden.
+            # Information warnings are never stopped.
             if answers.get(finding.key, "") != "stop" or finding.rule == "other-user":
                 continue
             result = stopper(finding, config, proc_root=args_like.proc_root)

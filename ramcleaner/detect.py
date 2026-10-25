@@ -190,7 +190,7 @@ def detect(
     for parent_pid, children in zombies.items():
         parent = eligible[parent_pid]
         owner, _ = resolve_owner(parent.cgroup)
-        # start_ticks counts from boot, so a known boot_id keeps the suppression on that boot.
+        # The key identifies the finding within one run.
         if boot_id is None:
             zombie_key = f"zombie:{parent.pid}:{parent.start_ticks}"
         else:
