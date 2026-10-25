@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A Hide or dismissal in `ramcleaner watch` now follows the job (full command line) instead of the process: a growth, zombie or idle-clones finding hidden until reboot or for some hours stays hidden when the same command restarts under a new pid or app scope. Entries stored in the old pid- or cgroup-based form are asked once more.
+- When one `ramcleaner watch` run asks about two findings of the same job, closing one popup no longer replaces a Hide chosen on the other, and no longer hides the job when the other was answered Later or its Hide was cancelled. A Stop on the other finding still lets the dismissal record.
+- `ramcleaner ignored` no longer crashes on a hide whose expiry is past year 9999 (for example a hand-edited entry); it prints the stored number instead of a date.
 
 ## [0.3.0] - 2026-10-25
 
