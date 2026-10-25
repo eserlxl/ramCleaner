@@ -754,6 +754,14 @@ class WatchTest(unittest.TestCase):
             ("", "Until reboot", {"boot_id": "boot-fixture"}),
             ("6 hours", "", 1000.0 + 6 * 3600),
             ("", "6 hours", 1000.0 + 6 * 3600),
+            # Later and a cancelled Hide record nothing, in either order; Stop does not block
+            # the dismissal of the other finding.
+            ("later", "", None),
+            ("", "later", None),
+            ("stop", "", 1000.0 + 24 * 3600),
+            ("", "stop", 1000.0 + 24 * 3600),
+            ("cancel", "", None),
+            ("", "cancel", None),
         )
         for heavy_answer, light_answer, expected in cases:
             with self.subTest(heavy=heavy_answer, light=light_answer):
@@ -763,7 +771,11 @@ class WatchTest(unittest.TestCase):
                 notifier = _FakeNotifier({heavy_key: heavy_answer, light_key: light_answer})
                 with redirect_stdout(io.StringIO()):
                     rc = run_watch(
-                        self._args(), Config(), notifier=notifier, now=lambda: 1000.0
+                        self._args(),
+                        Config(),
+                        notifier=notifier,
+                        stopper=_FakeStopper(),
+                        now=lambda: 1000.0,
                     )
                 self.assertEqual(rc, 0)
                 zombies = [
@@ -773,7 +785,11 @@ class WatchTest(unittest.TestCase):
                     [(finding.key, finding.ignore_key) for finding in zombies],
                     [(heavy_key, ignore_key), (light_key, ignore_key)],
                 )
-                self.assertEqual(load_ignored(self.ignored_file)[ignore_key], expected)
+                stored = load_ignored(self.ignored_file)
+                if expected is None:
+                    self.assertNotIn(ignore_key, stored)
+                else:
+                    self.assertEqual(stored[ignore_key], expected)
 
     def test_suppression_starts_when_answers_return(self) -> None:
         config = Config(ignore_for_hours=2)
