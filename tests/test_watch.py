@@ -1503,6 +1503,39 @@ class WatchTest(unittest.TestCase):
             ],
         )
 
+    def test_ignored_listing_prints_out_of_range_expiry(self) -> None:
+        def fixture_boot_id(proc_root: str | Path) -> str | None:
+            self.assertEqual(Path(proc_root), self.proc_root)
+            return read_boot_id(proc_root)
+
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        now = 1000.0
+        self.ignored_file.write_text(
+            json.dumps(
+                {
+                    "idle-clones:far": 9999999999999.0,
+                    "idle-clones:huge": 1e20,
+                }
+            ),
+            encoding="utf-8",
+        )
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.read_boot_id", side_effect=fixture_boot_id),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(stdout),
+        ):
+            rc = main(["--proc-root", str(self.proc_root), "ignored",
+                       "--history-file", str(self.history_file)])
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            stdout.getvalue().splitlines(),
+            [
+                "idle-clones:far  until 9999999999999.0",
+                f"idle-clones:huge  until {1e20}",
+            ],
+        )
+
     def test_ignored_listing_escapes_control_characters_in_keys(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         now = 1000.0

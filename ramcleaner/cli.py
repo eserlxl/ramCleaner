@@ -396,8 +396,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             if isinstance(value, dict):
                 lines.append(f"{_escape_unprintable(key)}  until reboot")
             else:
-                until_iso = datetime.fromtimestamp(value).isoformat(timespec="seconds")
-                lines.append(f"{_escape_unprintable(key)}  until {until_iso}")
+                try:
+                    until = datetime.fromtimestamp(value).isoformat(timespec="seconds")
+                except (OverflowError, ValueError, OSError):
+                    until = str(value)
+                lines.append(f"{_escape_unprintable(key)}  until {until}")
         if not lines:
             print("Suppressed findings: none")
             return 0
