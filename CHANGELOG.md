@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Xwayland`, `kwin_x11` and `Xorg` join the built-in protected names, so the X server and the Plasma X11 compositor are never findings and never stopped.
 - Owner rows in `ramcleaner report` name the holding command (for example `python3 server.py`) instead of only its process name, falling back to the process name for empty or space-joined command lines.
 - Ctrl-C during `report`, `clean` or `watch` exits with status 130 and no traceback.
+- `ramcleaner clean` and `ramcleaner watch` refuse to run as root (real or effective uid 0) and exit with status 2, so a `sudo` run cannot offer system services as findings; `report` and `check` still run as root.
 
 ### Fixed
 

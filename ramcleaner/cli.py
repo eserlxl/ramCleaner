@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -407,6 +408,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command in ("report", "clean", "watch"):
         if not math.isfinite(args.interval) or args.interval < 0:
             parser.error("--interval must be finite and non-negative")
+        # As root the scan would offer system services as findings; report stays allowed.
+        if args.command in ("clean", "watch") and 0 in (os.getuid(), os.geteuid()):
+            print(
+                f"{args.command} stops your own processes; run it as your user, not root",
+                file=sys.stderr,
+            )
+            return 2
         if args.command == "clean" and not sys.stdin.isatty():
             print(
                 "clean needs an interactive terminal; ramcleaner watch sends notifications",

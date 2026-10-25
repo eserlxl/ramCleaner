@@ -74,6 +74,49 @@ class CleanTest(unittest.TestCase):
         )
         scan.assert_not_called()
 
+    def test_root_identity_refuses_clean_and_watch_without_scanning(self) -> None:
+        for command in ("clean", "watch"):
+            for uid, euid in ((0, 0), (0, 1000), (1000, 0)):
+                with self.subTest(command=command, uid=uid, euid=euid):
+                    stderr = io.StringIO()
+                    with (
+                        patch("ramcleaner.cli.os.getuid", return_value=uid),
+                        patch("ramcleaner.cli.os.geteuid", return_value=euid),
+                        patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                        patch("ramcleaner.cli.load_config") as load,
+                        patch("ramcleaner.cli.scan_processes") as scan,
+                        redirect_stderr(stderr),
+                    ):
+                        rc = main([command, "--interval", "0"])
+                    self.assertEqual(rc, 2)
+                    self.assertEqual(
+                        stderr.getvalue(),
+                        f"{command} stops your own processes; run it as your user, not root\n",
+                    )
+                    load.assert_not_called()
+                    scan.assert_not_called()
+
+    def test_root_identity_still_allows_report(self) -> None:
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.os.getuid", return_value=0),
+            patch("ramcleaner.cli.os.geteuid", return_value=0),
+            redirect_stdout(stdout),
+        ):
+            rc = main(
+                [
+                    "report",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("RAM = anonymous memory", stdout.getvalue())
+
     def test_no_findings_prints_none_and_exits_0(self) -> None:
         empty_proc, empty_cg = build_tree(self.root / "empty", [])
         stdout = io.StringIO()

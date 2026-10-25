@@ -71,7 +71,7 @@ options:
   --force               Send SIGKILL to processes that survive SIGTERM.
 ```
 
-Requires an interactive terminal (`sys.stdin.isatty()`). Takes two samples `--interval` seconds apart and prints `Findings: none` when nothing is detected.
+Refuses to run as root (real or effective uid 0): prints `clean stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning. Requires an interactive terminal (`sys.stdin.isatty()`). Takes two samples `--interval` seconds apart and prints `Findings: none` when nothing is detected.
 
 For each finding, `clean` prints the finding line and prompts `Stop it? [y/N/d] `. Answering `d` or `details` prints one line per process in the finding (`  <pid>  <rss+swap MB> MB  <' '.join(cmdline) or comm>`) and re-prompts. For a growth finding, those lines are followed by the same RSS + swap sample lines `report --growth-history` prints. Only `y` or `yes` (case-insensitive) approves stopping; any other input or `EOF` skips the finding. After stopping an approved finding, `clean` prints:
 
@@ -96,6 +96,8 @@ options:
                         History file to read and append each scan to (default:
                         XDG state directory).
 ```
+
+Refuses to run as root (real or effective uid 0): prints `watch stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning.
 
 Runs a single scan pass intended for `ramcleaner-watch.service`:
 
@@ -166,5 +168,5 @@ If `history.json` or `ignored.json` is malformed or unreadable, ramCleaner print
 | --- | --- |
 | `0` | Success: `report` completed; `check` found a valid config and `notify-send`; `ignored` listed active suppressions, emptied `ignored.json`, or removed one suppression; `clean` or `watch` had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop left no surviving processes (`still_alive` is empty). |
 | `1` | Partial stop or lock collision: at least one approved finding in `clean` or `watch` still had surviving target processes (`still_alive` is non-empty) after waiting for exit; `ramcleaner ignored --clear` or `--clear-key` found `watch.lock` held by another watch process; or `--clear-key` named a key that is not stored; `ramcleaner check` found an invalid `config.toml` or no `notify-send`. |
-| `2` | Usage or configuration error: invalid CLI arguments (including negative or non-finite `--interval`), invalid or unreadable `config.toml`, or `ramcleaner clean` run when `stdin` is not a TTY. |
+| `2` | Usage or configuration error: invalid CLI arguments (including negative or non-finite `--interval`), invalid or unreadable `config.toml`, `ramcleaner clean` run when `stdin` is not a TTY, or `clean` or `watch` run as root. |
 | `130` | Interrupted: Ctrl-C (`SIGINT`) during any command, such as at the `clean` prompt or between `report --interval` scans; ramCleaner prints a newline to `stderr` instead of a traceback. |
