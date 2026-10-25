@@ -61,7 +61,7 @@ systemctl --user enable --now ramcleaner-watch.timer
 - `SIGTERM` is sent by default; `SIGKILL` is never sent unless `--force` is passed to `ramcleaner clean`.
 - Configured `stop_rules` run the configured graceful stop command (split with `shlex.split`, without a shell) instead of sending signals directly.
 - Other users' processes are only reported and are never stopped.
-- `clean` and `watch` refuse to run as root; run them as your own user (`report` and `check` still work).
+- `clean` and `watch` refuse to run as root; run them as your own user (`report`, `check`, and `ignored` still work).
 
 ## Documentation
 
