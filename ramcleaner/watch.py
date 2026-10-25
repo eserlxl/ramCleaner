@@ -296,6 +296,8 @@ def run_watch(
         answered_at = float(now())
         exit_code = 0
         suppressed_any = False
+        # Findings of one job share ignore_key; remember an explicit Hide so a later close cannot replace it.
+        explicit_hides = set()
 
         for finding in pending:
             answer = answers.get(finding.key, "")
@@ -314,11 +316,13 @@ def run_watch(
                     print(f"{finding.owner_label}: no boot id, will ask again")
                 else:
                     ignored[finding.ignore_key] = {"boot_id": boot_id}
+                    explicit_hides.add(finding.ignore_key)
                     suppressed_any = True
             elif answer in _HIDE_HOURS:
                 ignored[finding.ignore_key] = answered_at + _HIDE_HOURS[answer] * 3600
+                explicit_hides.add(finding.ignore_key)
                 suppressed_any = True
-            else:
+            elif finding.ignore_key not in explicit_hides:
                 # Dismissal, a missing or failed zenity, or any other answer.
                 ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                 suppressed_any = True

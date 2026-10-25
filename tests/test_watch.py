@@ -708,6 +708,73 @@ class WatchTest(unittest.TestCase):
         )
         self.assertEqual(json.loads(self.ignored_file.read_text(encoding="utf-8")), {})
 
+    def test_explicit_hide_survives_same_job_dismissal(self) -> None:
+        # Two zombie parents share one job key. The heavier one is asked first.
+        command = ("/bin/bash", ("script.sh",))
+        ignore_key = f"zombie:{command}"
+        heavy_key = "zombie:boot-fixture:41:400"
+        light_key = "zombie:boot-fixture:42:400"
+        for pid, rss_kb in ((41, 200 * 1024), (42, 100 * 1024)):
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": pid,
+                    "ppid": 1,
+                    "comm": "bash",
+                    "cmdline": ("/bin/bash", "script.sh"),
+                    "rss_kb": rss_kb,
+                    "swap_kb": 0,
+                    "start_ticks": 400,
+                    "cpu_ticks": 10,
+                    "cgroup": self.cgroup,
+                },
+            )
+        for pid, ppid, start_ticks in ((51, 41, 501), (52, 42, 502)):
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": pid,
+                    "ppid": ppid,
+                    "comm": "defunct",
+                    "state": "Z",
+                    "rss_kb": 0,
+                    "swap_kb": 0,
+                    "start_ticks": start_ticks,
+                    "cgroup": self.cgroup,
+                },
+            )
+        history = json.dumps([{
+            "time": 900.0,
+            "procs": {},
+            "zombies": ["51:501", "52:502"],
+            "boot_id": "boot-fixture",
+        }])
+        cases = (
+            ("Until reboot", "", {"boot_id": "boot-fixture"}),
+            ("", "Until reboot", {"boot_id": "boot-fixture"}),
+            ("6 hours", "", 1000.0 + 6 * 3600),
+            ("", "6 hours", 1000.0 + 6 * 3600),
+        )
+        for heavy_answer, light_answer, expected in cases:
+            with self.subTest(heavy=heavy_answer, light=light_answer):
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                self.history_file.write_text(history, encoding="utf-8")
+                self.ignored_file.unlink(missing_ok=True)
+                notifier = _FakeNotifier({heavy_key: heavy_answer, light_key: light_answer})
+                with redirect_stdout(io.StringIO()):
+                    rc = run_watch(
+                        self._args(), Config(), notifier=notifier, now=lambda: 1000.0
+                    )
+                self.assertEqual(rc, 0)
+                zombies = [
+                    finding for finding in notifier.asked[0] if finding.rule == "zombie"
+                ]
+                self.assertEqual(
+                    [(finding.key, finding.ignore_key) for finding in zombies],
+                    [(heavy_key, ignore_key), (light_key, ignore_key)],
+                )
+                self.assertEqual(load_ignored(self.ignored_file)[ignore_key], expected)
+
     def test_suppression_starts_when_answers_return(self) -> None:
         config = Config(ignore_for_hours=2)
         for answer, hours in (
