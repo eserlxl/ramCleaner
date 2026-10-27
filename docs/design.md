@@ -99,7 +99,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    argument list of the reported process (the zombie's parent, the growing process, or the first
    idle copy). They name no pid, start time, owner cgroup or boot, so a job that restarts under a
    new pid or app scope stays hidden, while the same program with other arguments is asked about
-   separately.
+   separately. A process that rewrites its own command line while running gets a new key each
+   time the text changes, so its finding is asked again; other-user warnings are keyed by owner
+   cgroup and are not affected.
    An `ignored.json` entry in a previous form (pid-based zombie or growth keys, idle-clones keys
    that name the owner cgroup or only the first non-option argument) stops matching and expires,
    so the finding is asked once more.
