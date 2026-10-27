@@ -15,6 +15,7 @@ from ramcleaner.detect import (
     format_age,
     format_size,
     is_protected,
+    job_key,
 )
 from ramcleaner.procscan import scan_processes
 from ramcleaner.watch import format_finding
@@ -77,6 +78,25 @@ class DetectTest(unittest.TestCase):
             command_key(replace(proc, cmdline=shared + ("d.py",))),
             ("python3", "ignore"),
         )
+
+    def test_blanked_cmdline_uses_comm(self) -> None:
+        procs = {
+            pid: replace(self.procs[pid], comm=comm, cmdline=("", ""))
+            for pid, comm in ((10, "worker-a"), (11, "worker-b"))
+        }
+        for proc in procs.values():
+            self.assertEqual(command_key(proc), (proc.comm, ""))
+            self.assertEqual(job_key("idle-clones", proc),
+                             f"idle-clones:{(proc.comm, ('',))}")
+        findings = self.findings(
+            first=procs, second=procs, config=Config(min_clones=1, min_group_mb=0),
+        )
+        self.assertEqual([finding.pids for finding in findings], [(10,), (11,)])
+        for finding, proc in zip(findings, procs.values()):
+            self.assertEqual(finding.key, f"idle-clones:{self.cgroup}:{(proc.comm, ('',))}")
+            self.assertEqual(finding.ignore_key, job_key("idle-clones", proc))
+            self.assertEqual(finding.reason,
+                             f"1 idle copies of {proc.comm}, running for at least 27 h")
 
     def test_idle_clones(self) -> None:
         finding, = self.findings()

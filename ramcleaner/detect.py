@@ -49,15 +49,19 @@ def is_protected(proc: Proc, config: Config) -> bool:
     )
 
 
+def _executable(proc: Proc) -> str:
+    return proc.cmdline[0] if proc.cmdline and proc.cmdline[0] else proc.comm
+
+
 def command_key(proc: Proc) -> tuple[str, str]:
-    executable = os.path.basename(proc.cmdline[0] if proc.cmdline else proc.comm)
+    executable = os.path.basename(_executable(proc))
     argument = next((arg for arg in proc.cmdline[1:] if not arg.startswith("-")), "")
     return executable, argument
 
 
 def job_key(rule: str, proc: Proc) -> str:
     # A restarted job gets a new pid and cgroup scope, but a hide must still cover it.
-    executable = proc.cmdline[0] if proc.cmdline else proc.comm
+    executable = _executable(proc)
     return f"{rule}:{(executable, tuple(proc.cmdline[1:]))}"
 
 
@@ -135,7 +139,7 @@ def detect(
             and not _is_browser_child(proc)
         ):
             _, owner_cgroup = resolve_owner(proc.cgroup)
-            executable = proc.cmdline[0] if proc.cmdline else proc.comm
+            executable = _executable(proc)
             # A flag value is not the program: -W ignore a.py and -W ignore b.py stay apart.
             clones.setdefault(
                 (owner_cgroup, executable, tuple(proc.cmdline[1:])),

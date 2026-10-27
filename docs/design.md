@@ -62,7 +62,8 @@ Every rule yields findings
 with an id, the processes involved, their RSS and swap, and a one-line reason.
 
 1. **Idle clones.** Group processes by owner cgroup, full executable path (`cmdline[0]`, or
-   `comm` when `cmdline` is empty), and the full argument list (`cmdline` after the executable).
+   `comm` when `cmdline` is empty or its first word is blank), and the full argument list
+   (`cmdline` after the executable).
    Copies that differ in executable path or any argument do not share a key.
    A group is a finding when it has at least `min_clones` members (default 4) that are idle
    (no CPU ticks between the two samples), older than `min_age_hours` (default 6 h), and whose
@@ -94,10 +95,11 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    only history entries from that boot; entries from another boot, or recorded without a boot id,
    are ignored. Hide decisions follow the job, not the process: idle-clones, zombie and growth
    suppression keys are `<rule>:(<executable>, (<arguments>...))`, built from the full executable
-   path (`cmdline[0]`, or `comm` when `cmdline` is empty) and the full argument list of the
-   reported process (the zombie's parent, the growing process, or the first idle copy). They name
-   no pid, start time, owner cgroup or boot, so a job that restarts under a new pid or app scope
-   stays hidden, while the same program with other arguments is asked about separately.
+   path (`cmdline[0]`, or `comm` when `cmdline` is empty or its first word is blank) and the full
+   argument list of the reported process (the zombie's parent, the growing process, or the first
+   idle copy). They name no pid, start time, owner cgroup or boot, so a job that restarts under a
+   new pid or app scope stays hidden, while the same program with other arguments is asked about
+   separately.
    An `ignored.json` entry in a previous form (pid-based zombie or growth keys, idle-clones keys
    that name the owner cgroup or only the first non-option argument) stops matching and expires,
    so the finding is asked once more.

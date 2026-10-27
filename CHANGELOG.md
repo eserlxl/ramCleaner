@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Processes with a blank first command-line word now fall back to `comm` for labels, hide keys and idle-clone grouping, keeping unrelated programs with fully blanked argv apart. Keys for non-blank command lines are unchanged.
+
 ## [0.3.1] - 2026-10-25
 
 ### Fixed
