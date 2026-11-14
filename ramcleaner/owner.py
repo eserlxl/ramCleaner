@@ -122,26 +122,17 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
         if part in ("app.slice", "session.slice", "background.slice"):
             slice_idx = idx
 
-    if slice_idx is not None:
-        svc_idx: int | None = None
-        svc_name: str | None = None
-        for idx in range(slice_idx + 1, len(parts)):
-            part = parts[idx]
-            if part.endswith(".service"):
-                svc_idx = idx
-                svc_name = _decode_escaped(part[: -len(".service")])
-        if svc_idx is not None and svc_name is not None:
-            owner_cg = "/" + "/".join(parts[: svc_idx + 1])
-            return Owner(app=None, unit=svc_name, tab=None), owner_cg
-    else:
-        # A service's delegated child cgroups are still that service's memory, but a
-        # nested unit (service, scope or slice) is its own owner.
-        for idx in range(len(parts) - 1, -1, -1):
-            if parts[idx].endswith(".service"):
-                owner_cg = "/" + "/".join(parts[: idx + 1])
-                return Owner(app=None, unit=parts[idx], tab=None), owner_cg
-            if parts[idx].endswith((".scope", ".slice")):
-                break
+    # A service's delegated child cgroups are still that service's memory, but a
+    # nested unit (service, scope or slice) is its own owner.
+    stop_before = slice_idx if slice_idx is not None else -1
+    for idx in range(len(parts) - 1, stop_before, -1):
+        part = parts[idx]
+        if part.endswith(".service"):
+            unit = _decode_escaped(part[: -len(".service")]) if slice_idx is not None else part
+            owner_cg = "/" + "/".join(parts[: idx + 1])
+            return Owner(app=None, unit=unit, tab=None), owner_cg
+        if part.endswith((".scope", ".slice")):
+            break
 
     owner_cg = "/" + "/".join(parts)
     return Owner(app=None, unit=parts[-1], tab=None), owner_cg

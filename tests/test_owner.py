@@ -427,6 +427,35 @@ class OwnerTest(unittest.TestCase):
                 self.assertEqual(len(usages), 1)
                 self.assertEqual(usages[0].held_by.pid, expected_pid)
 
+    def test_nested_scope_and_slice_under_user_slice_service_stop_walk(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        delegated = f"{base}/my\\x2dsvc.service/worker"
+        self.assertEqual(
+            resolve_owner(delegated),
+            (Owner(unit="my-svc"), f"{base}/my\\x2dsvc.service"),
+        )
+        nested_scope = f"{base}/outer.service/sub.scope"
+        self.assertEqual(
+            resolve_owner(nested_scope),
+            (Owner(unit="sub.scope"), nested_scope),
+        )
+        session_nested_slice = (
+            "/user.slice/user-1000.slice/user@1000.service/session.slice/"
+            "outer.service/sub.slice"
+        )
+        self.assertEqual(
+            resolve_owner(session_nested_slice),
+            (Owner(unit="sub.slice"), session_nested_slice),
+        )
+        inner_service = (
+            "/user.slice/user-1000.slice/user@1000.service/background.slice/"
+            "outer.service/sub.slice/inner.service"
+        )
+        self.assertEqual(
+            resolve_owner(inner_service),
+            (Owner(unit="inner"), inner_service),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
