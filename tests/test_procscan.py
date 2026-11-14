@@ -278,6 +278,45 @@ class ProcscanTest(unittest.TestCase):
             self.assertEqual(clock_ticks(), 250)
         sysconf.assert_called_once_with("SC_CLK_TCK")
 
+    def test_foreign_uid_skips_stat_cmdline_and_cgroup_when_not_all_users(self) -> None:
+        specs = [
+            {"pid": 10, "ppid": 1, "comm": "mine", "uid": 1000},
+            {"pid": 20, "ppid": 1, "comm": "rootproc", "uid": 0},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, specs)
+            reads: list[tuple[str, str]] = []
+            orig_read_text = Path.read_text
+            orig_read_bytes = Path.read_bytes
+
+            def spy_text(self_path: Path, *args: object, **kwargs: object) -> str:
+                reads.append((self_path.parent.name, self_path.name))
+                return orig_read_text(self_path, *args, **kwargs)  # type: ignore[arg-type]
+
+            def spy_bytes(self_path: Path) -> bytes:
+                reads.append((self_path.parent.name, self_path.name))
+                return orig_read_bytes(self_path)
+
+            with (
+                patch.object(Path, "read_text", spy_text),
+                patch.object(Path, "read_bytes", spy_bytes),
+            ):
+                own = scan_processes(proc_root=proc_root, uid=1000)
+
+            self.assertEqual(set(own), {10})
+            self.assertEqual(
+                [item for item in reads if item[0] == "20"],
+                [("20", "status")],
+            )
+            self.assertEqual(
+                sorted(item for item in reads if item[0] == "10"),
+                [("10", "cgroup"), ("10", "cmdline"), ("10", "stat"), ("10", "status")],
+            )
+
+            own_all, others = scan_processes(proc_root=proc_root, uid=1000, all_users=True)
+            self.assertEqual(set(own_all), {10})
+            self.assertEqual(set(others), {20})
+
 
 if __name__ == "__main__":
     unittest.main()

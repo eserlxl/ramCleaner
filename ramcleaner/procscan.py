@@ -95,8 +95,20 @@ def scan_processes(
         if not entry.name.isdigit():
             continue
         try:
-            stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
             status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
+        except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
+            continue
+
+        try:
+            real_uid, rss_kb, swap_kb, threads = _parse_status(status_text)
+        except (ValueError, IndexError):
+            continue
+
+        if real_uid is None or (real_uid != target_uid and not all_users):
+            continue
+
+        try:
+            stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
             cmdline_raw = (entry / "cmdline").read_bytes()
             cgroup_text = (entry / "cgroup").read_text(encoding="utf-8", errors="replace")
         except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
@@ -104,11 +116,7 @@ def scan_processes(
 
         try:
             pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat_text)
-            real_uid, rss_kb, swap_kb, threads = _parse_status(status_text)
         except (ValueError, IndexError):
-            continue
-
-        if real_uid is None or (real_uid != target_uid and not all_users):
             continue
 
         proc = Proc(
