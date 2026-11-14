@@ -182,6 +182,17 @@ def _print_growth_samples(finding: Finding) -> None:
         print(f"  now  {format_size(kb)}")
 
 
+def _format_proc_command(proc: Proc) -> str:
+    words = list(proc.cmdline)
+    while words and not words[-1]:
+        words.pop()
+    if not words:
+        return proc.comm
+    if not words[0].strip():
+        words[0] = proc.comm
+    return " ".join(words).rstrip() or proc.comm
+
+
 def _check_setup(run=subprocess.run, which=shutil.which) -> int:
     failed = False
     config_path = _default_config_path()
@@ -480,7 +491,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 if choice in ("d", "details"):
                     for proc in finding.procs:
                         mb = (proc.rss_kb + proc.swap_kb) // 1024
-                        cmd = " ".join(proc.cmdline) or proc.comm
+                        cmd = _format_proc_command(proc)
                         print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
                     if finding.rule == "growth":
                         _print_growth_samples(finding)

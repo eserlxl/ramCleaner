@@ -73,7 +73,7 @@ options:
 
 Refuses to run as root (real or effective uid 0): prints `clean stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning. Requires an interactive terminal (`sys.stdin.isatty()`). Takes two samples `--interval` seconds apart and prints `Findings: none` when nothing is detected.
 
-For each finding, `clean` prints the finding line and prompts `Stop it? [y/N/d] `. Answering `d` or `details` prints one line per process in the finding (`  <pid>  <rss+swap MB> MB  <' '.join(cmdline) or comm>`) and re-prompts. For a growth finding, those lines are followed by the same RSS + swap sample lines `report --growth-history` prints. Only `y` or `yes` (case-insensitive) approves stopping; any other input or `EOF` skips the finding. After stopping an approved finding, `clean` prints:
+For each finding, `clean` prints the finding line and prompts `Stop it? [y/N/d] `. Answering `d` or `details` prints one line per process in the finding (`  <pid>  <rss+swap MB> MB  <command>`, trimming trailing empty arguments and falling back to `comm` when `cmdline` is empty or its first word is blank) and re-prompts. For a growth finding, those lines are followed by the same RSS + swap sample lines `report --growth-history` prints. Only `y` or `yes` (case-insensitive) approves stopping; any other input or `EOF` skips the finding. After stopping an approved finding, `clean` prints:
 
 ```text
 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM.

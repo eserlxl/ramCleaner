@@ -460,6 +460,10 @@ class CleanTest(unittest.TestCase):
         for cmdline, expected in (
             (("bun", "ev\x1b[2J\x9bil"), r"bun ev\x1b[2J\x9bil"),
             ((), r"ev\x1b[2J\x9bil"),
+            (("", ""), r"ev\x1b[2J\x9bil"),
+            (("   ", ""), r"ev\x1b[2J\x9bil"),
+            (("", "--worker"), r"ev\x1b[2J\x9bil --worker"),
+            (("worker: idle", "", ""), "worker: idle"),
         ):
             with self.subTest(cmdline=cmdline):
                 proc_root, cgroup_root = build_tree(
@@ -481,7 +485,7 @@ class CleanTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 mock_stop.assert_not_called()
                 for pid in range(10, 15):
-                    self.assertIn(f"  {pid}  300 MB  {expected}", stdout.getvalue())
+                    self.assertIn(f"  {pid}  300 MB  {expected}\n", stdout.getvalue())
                 self.assertNotIn("\x1b", stdout.getvalue())
                 self.assertNotIn("\x9b", stdout.getvalue())
 
