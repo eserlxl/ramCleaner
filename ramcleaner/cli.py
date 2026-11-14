@@ -230,10 +230,11 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
                     ["systemctl", "--user", "show-environment"],
                     capture_output=True,
                     text=True,
+                    errors="replace",
                     timeout=5,
                     check=False,
                 )
-            except (OSError, subprocess.TimeoutExpired):
+            except (OSError, ValueError, subprocess.TimeoutExpired):
                 pass
             else:
                 if completed.returncode == 0 and not any(
@@ -253,10 +254,11 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
                 capture_output=True,
                 text=True,
+                errors="replace",
                 timeout=5,
                 check=False,
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
             print(f"timer: unknown (warning: systemctl failed: {exc})")
         else:
             state = completed.stdout.strip() or f"exit status {completed.returncode}"
@@ -282,10 +284,11 @@ def _print_service_state(run) -> None:
             ],
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=5,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         print(f"service: unknown (warning: systemctl failed: {exc})")
         return
     if completed.returncode != 0:

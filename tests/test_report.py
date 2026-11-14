@@ -1128,6 +1128,23 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(main(["check"]), 1)
         check.assert_called_once_with()
 
+    def test_systemctl_value_error_and_replace_errors_handled(self) -> None:
+        seen_kwargs: list[dict[str, object]] = []
+
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            seen_kwargs.append(kwargs)
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid byte")
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = _check_setup(run=fake_run, which=lambda name: f"/usr/bin/{name}")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen_kwargs), 3)
+        self.assertTrue(all(kw.get("errors") == "replace" for kw in seen_kwargs))
+        out = stdout.getvalue()
+        self.assertIn("timer:", out)
+        self.assertIn("service:", out)
+
 
 if __name__ == "__main__":
     unittest.main()
