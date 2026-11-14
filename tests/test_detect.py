@@ -103,23 +103,56 @@ class DetectTest(unittest.TestCase):
                 )
 
     def test_blanked_cmdline_uses_comm(self) -> None:
-        procs = {
-            pid: replace(self.procs[pid], comm=comm, cmdline=("", ""))
-            for pid, comm in ((10, "worker-a"), (11, "worker-b"))
-        }
-        for proc in procs.values():
-            self.assertEqual(command_key(proc), (proc.comm, ""))
-            self.assertEqual(job_key("idle-clones", proc),
-                             f"idle-clones:{(proc.comm, ('',))}")
-        findings = self.findings(
-            first=procs, second=procs, config=Config(min_clones=1, min_group_mb=0),
+        for blanked in (("", ""), ("   ", ""), ("   ",)):
+            with self.subTest(blanked=blanked):
+                procs = {
+                    pid: replace(self.procs[pid], comm=comm, cmdline=blanked)
+                    for pid, comm in ((10, "worker-a"), (11, "worker-b"))
+                }
+                tail = tuple(blanked[1:])
+                for proc in procs.values():
+                    self.assertEqual(command_key(proc), (proc.comm, ""))
+                    self.assertEqual(
+                        job_key("idle-clones", proc),
+                        f"idle-clones:{(proc.comm, tail)}",
+                    )
+                findings = self.findings(
+                    first=procs,
+                    second=procs,
+                    config=Config(min_clones=1, min_group_mb=0),
+                )
+                self.assertEqual(
+                    [finding.pids for finding in findings], [(10,), (11,)]
+                )
+                for finding, proc in zip(findings, procs.values()):
+                    self.assertEqual(
+                        finding.key,
+                        f"idle-clones:{self.cgroup}:{(proc.comm, tail)}",
+                    )
+                    self.assertEqual(finding.ignore_key, job_key("idle-clones", proc))
+                    self.assertEqual(
+                        finding.reason,
+                        f"1 idle copies of {proc.comm}, running for at least 27 h",
+                    )
+
+                limited = self.findings(
+                    first=procs,
+                    second=procs,
+                    config=Config(
+                        min_clones=1,
+                        min_group_mb=0,
+                        idle_group_limits=((("worker-a",), 9999),),
+                    ),
+                )
+                self.assertEqual([finding.pids for finding in limited], [(11,)])
+
+        spaced_arg = replace(self.procs[10], comm="python3", cmdline=("   ", "worker.py"))
+        self.assertEqual(command_key(spaced_arg), ("python3", "worker.py"))
+        non_blank = replace(self.procs[10], comm="bun", cmdline=(" /usr/bin/bun ", "app.js"))
+        self.assertEqual(
+            job_key("idle-clones", non_blank),
+            f"idle-clones:{(' /usr/bin/bun ', ('app.js',))}",
         )
-        self.assertEqual([finding.pids for finding in findings], [(10,), (11,)])
-        for finding, proc in zip(findings, procs.values()):
-            self.assertEqual(finding.key, f"idle-clones:{self.cgroup}:{(proc.comm, ('',))}")
-            self.assertEqual(finding.ignore_key, job_key("idle-clones", proc))
-            self.assertEqual(finding.reason,
-                             f"1 idle copies of {proc.comm}, running for at least 27 h")
 
     def test_idle_clones(self) -> None:
         finding, = self.findings()

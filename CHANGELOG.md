@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Process labels in `ramcleaner report` and `idle-clones` reasons now fall back to `comm` when `cmdline` is rewritten into a space-joined string containing `/` (such as `sshd: user@pts/0` or Electron `app.asar` titles) and preserve `/` inside `comm` when `cmdline` is empty or blank, without changing hide keys.
 - Answering `d` in `ramcleaner clean` now falls back to `comm` when `cmdline` is blanked with NUL bytes or spaces, substitutes `comm` when the first word is blank, and trims trailing NUL-padding spaces.
 - Interrupting `ramcleaner watch` while notifications or a Hide/Details dialog are open now kills and reaps spawned `notify-send` and `zenity` subprocesses before exiting.
+- Idle-clone grouping, hide keys, and process labels now also treat a whitespace-only first command-line word (`argv` overwritten with spaces) as blank and fall back to `comm`, keeping unrelated space-blanked programs apart; keys for non-blank command lines are unchanged.
 
 ## [0.3.2] - 2026-10-27
 

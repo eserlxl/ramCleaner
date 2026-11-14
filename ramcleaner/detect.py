@@ -50,11 +50,11 @@ def is_protected(proc: Proc, config: Config) -> bool:
 
 
 def _executable(proc: Proc) -> str:
-    return proc.cmdline[0] if proc.cmdline and proc.cmdline[0] else proc.comm
+    return proc.cmdline[0] if proc.cmdline and proc.cmdline[0].strip() else proc.comm
 
 
 def command_key(proc: Proc) -> tuple[str, str]:
-    if not proc.cmdline or not proc.cmdline[0]:
+    if not proc.cmdline or not proc.cmdline[0].strip():
         executable = proc.comm
     elif not any(proc.cmdline[1:]) and any(char.isspace() for char in proc.cmdline[0]):
         # Chromium, sshd and others rewrite argv into one space-joined string.
