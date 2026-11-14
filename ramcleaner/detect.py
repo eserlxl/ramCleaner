@@ -192,7 +192,11 @@ def detect(
     usable = same_boot_history(history, boot_id)
     # A stamp ahead of now (the clock stepped back) must not hide the latest real scan.
     comparable = [entry for entry in usable if entry["time"] <= now]
-    previous_zombies = set(comparable[-1]["zombies"]) if comparable else set()
+    previous_zombies = (
+        set(max(reversed(comparable), key=lambda entry: entry["time"])["zombies"])
+        if comparable
+        else set()
+    )
     zombies: dict[int, list[int]] = {}
     for proc in eligible.values():
         parent = eligible.get(proc.ppid)

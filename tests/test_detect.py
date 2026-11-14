@@ -526,6 +526,24 @@ class DetectTest(unittest.TestCase):
         finding, = self.findings(second={10: zombie, 20: parent}, history=history)
         self.assertEqual(finding.rule, "zombie")
 
+    def test_zombie_uses_latest_sample_regardless_of_history_order(self) -> None:
+        parent = replace(self.procs[10], pid=20, comm="daemon")
+        zombie = replace(self.procs[10], state="Z")
+        out_of_order = [
+            {"time": 999900, "procs": {}, "zombies": ["10:100"]},
+            {"time": 999800, "procs": {}, "zombies": []},
+        ]
+        finding, = self.findings(second={10: zombie, 20: parent}, history=out_of_order)
+        self.assertEqual(finding.rule, "zombie")
+        cleared_newer = [
+            {"time": 999900, "procs": {}, "zombies": []},
+            {"time": 999800, "procs": {}, "zombies": ["10:100"]},
+        ]
+        self.assertEqual(
+            self.findings(second={10: zombie, 20: parent}, history=cleared_newer),
+            [],
+        )
+
     def test_growth(self) -> None:
         proc = replace(
             self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024,
