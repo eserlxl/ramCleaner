@@ -159,10 +159,10 @@ def _pick_held_by(members: list[Proc]) -> Proc:
     if not roots:
         roots = list(members)
 
-    def subtree_kb(root: Proc) -> int:
+    def subtree_kb(root: Proc, excluded: set[int] | frozenset[int] = frozenset()) -> int:
         total = 0
         stack = [root]
-        seen: set[int] = set()
+        seen = set(excluded)
         while stack:
             cur = stack.pop()
             if cur.pid in seen:
@@ -173,14 +173,17 @@ def _pick_held_by(members: list[Proc]) -> Proc:
         return total
 
     held = max(roots, key=lambda r: (subtree_kb(r), r.rss_kb + r.swap_kb, -r.pid))
+    visited: set[int] = set()
     # A tab's shell or a daemon's supervisor is the root but holds little itself:
     # follow the child that holds most of the subtree down to the real holder.
     while True:
-        kids = children.get(held.pid, ())
+        held_kb = subtree_kb(held, visited)
+        visited.add(held.pid)
+        kids = [c for c in children.get(held.pid, ()) if c.pid not in visited]
         if not kids:
             return held
-        heaviest = max(kids, key=lambda c: (subtree_kb(c), -c.pid))
-        if subtree_kb(heaviest) * 2 <= subtree_kb(held):
+        heaviest = max(kids, key=lambda c: (subtree_kb(c, visited), -c.pid))
+        if subtree_kb(heaviest, visited) * 2 <= held_kb:
             return held
         held = heaviest
 

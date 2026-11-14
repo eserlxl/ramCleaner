@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `ramcleaner report` no longer hangs when a `/proc` snapshot observes a cyclic `ppid` chain among processes in one owner cgroup.
+
 ## [0.3.2] - 2026-10-27
 
 ### Fixed

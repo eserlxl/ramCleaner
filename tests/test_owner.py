@@ -381,6 +381,52 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual([u.total_bytes for u in usages], [750 * mib, 450 * mib, 300 * mib])
         self.assertIsNone(by_cg[child].cgroup_bytes)
 
+    def test_cyclic_ppid_chain_terminates_and_picks_heaviest_holder(self) -> None:
+        cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foo-1.scope"
+        cases = (
+            (
+                "two-node-cycle",
+                [
+                    {"pid": 100, "ppid": 200, "comm": "shim", "uid": 1000,
+                     "rss_kb": 10, "swap_kb": 0, "cgroup": cg},
+                    {"pid": 200, "ppid": 100, "comm": "worker", "uid": 1000,
+                     "rss_kb": 500, "swap_kb": 0, "cgroup": cg},
+                ],
+                200,
+            ),
+            (
+                "equal-weight-cycle",
+                [
+                    {"pid": 100, "ppid": 200, "comm": "alpha", "uid": 1000,
+                     "rss_kb": 100, "swap_kb": 0, "cgroup": cg},
+                    {"pid": 200, "ppid": 100, "comm": "bravo", "uid": 1000,
+                     "rss_kb": 100, "swap_kb": 0, "cgroup": cg},
+                ],
+                100,
+            ),
+            (
+                "cycle-with-heavier-leaf",
+                [
+                    {"pid": 100, "ppid": 200, "comm": "shim", "uid": 1000,
+                     "rss_kb": 10, "swap_kb": 0, "cgroup": cg},
+                    {"pid": 200, "ppid": 100, "comm": "supervisor", "uid": 1000,
+                     "rss_kb": 200, "swap_kb": 0, "cgroup": cg},
+                    {"pid": 300, "ppid": 200, "comm": "real-holder", "uid": 1000,
+                     "rss_kb": 900, "swap_kb": 0, "cgroup": cg},
+                ],
+                300,
+            ),
+        )
+        for name, specs, expected_pid in cases:
+            with self.subTest(case=name), tempfile.TemporaryDirectory() as tmp:
+                proc_root, cgroup_root = build_tree(tmp, specs)
+                usages = group_by_owner(
+                    scan_processes(proc_root=proc_root, uid=1000),
+                    cgroup_root=cgroup_root,
+                )
+                self.assertEqual(len(usages), 1)
+                self.assertEqual(usages[0].held_by.pid, expected_pid)
+
 
 if __name__ == "__main__":
     unittest.main()
