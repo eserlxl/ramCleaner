@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import call, patch
 
+import ramcleaner.detect as detect_module
 from ramcleaner.actions import StopResult
 from ramcleaner.cli import main
 from ramcleaner.detect import Finding, format_size
@@ -32,6 +33,13 @@ class CleanTest(unittest.TestCase):
         )
         environment.start()
         self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
 
         self.proc_root, self.cgroup_root = build_tree(
             self.root,
@@ -588,6 +596,49 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(stdout.getvalue().strip(), "Findings: none")
         self.assertEqual(stderr.getvalue(), "")
+
+    def test_setup_isolates_low_fixture_pids_and_protects_patched_self_pids(self) -> None:
+        self.assertEqual(detect_module.os.getpid(), 9000)
+        self.assertEqual(detect_module.os.getppid(), 9001)
+
+        for pid in (9000, 9001):
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 100 * 1024,
+                    "start_ticks": 100,
+                },
+            )
+
+        result = StopResult("idle-clones", "SIGTERM", (10, 11, 12, 13, 14), (), ())
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="y"),
+            patch("ramcleaner.cli.stop_finding", return_value=result) as mock_stop,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        mock_stop.assert_called_once()
+        finding = mock_stop.call_args.args[0]
+        self.assertEqual(finding.pids, (10, 11, 12, 13, 14))
 
 
 if __name__ == "__main__":

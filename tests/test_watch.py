@@ -20,6 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import ramcleaner.cli as cli_module
+import ramcleaner.detect as detect_module
 import ramcleaner.notify as notify_module
 import ramcleaner.watch as watch_module
 from ramcleaner.actions import StopResult, stop_finding
@@ -205,6 +206,13 @@ class WatchTest(unittest.TestCase):
         )
         environment.start()
         self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
 
         self.cgroup = "/app.slice/app-org.kde.yakuake-1.scope/tab(850422).scope"
         self.proc_root, self.cgroup_root = build_tree(
@@ -1902,6 +1910,54 @@ class WatchTest(unittest.TestCase):
         with lock_path.open("a", encoding="utf-8") as held:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertFalse(held.closed)
+
+    def test_setup_isolates_low_fixture_pids_and_protects_patched_self_pids(self) -> None:
+        self.assertEqual(detect_module.os.getpid(), 9000)
+        self.assertEqual(detect_module.os.getppid(), 9001)
+
+        second_cgroup = "/app.slice/app-org.kde.kate-1.scope/tab(7).scope"
+        third_cgroup = "/app.slice/app-org.kde.dolphin-1.scope/tab(9).scope"
+        for cgroup, pids in (
+            (second_cgroup, range(40, 44)),
+            (third_cgroup, range(9000, 9006)),
+        ):
+            for pid in pids:
+                write_proc(
+                    self.proc_root,
+                    {
+                        "pid": pid,
+                        "ppid": 20,
+                        "comm": "bun",
+                        "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                        "rss_kb": 256 * 1024,
+                        "swap_kb": 64 * 1024,
+                        "start_ticks": 100,
+                        "cpu_ticks": 10,
+                        "cgroup": cgroup,
+                    },
+                )
+
+        notifier = _FakeNotifier("ignore")
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(
+                self._args(),
+                Config(),
+                notifier=notifier,
+                stopper=_FakeStopper(),
+                now=lambda: 5000.0,
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        by_pids = sorted(finding.pids for finding in notifier.asked[0])
+        self.assertEqual(
+            by_pids,
+            [
+                (10, 11, 12, 13, 14),
+                (40, 41, 42, 43),
+                (9002, 9003, 9004, 9005),
+            ],
+        )
 
 
 class FormatTest(unittest.TestCase):

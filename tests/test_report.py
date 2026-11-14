@@ -20,6 +20,7 @@ from unittest.mock import patch
 import ramcleaner
 import ramcleaner.actions as actions_module
 import ramcleaner.cli as cli_module
+import ramcleaner.detect as detect_module
 from ramcleaner.cli import _check_setup, main
 from ramcleaner.detect import format_size
 from ramcleaner.procscan import scan_processes
@@ -46,6 +47,13 @@ class ReportTest(unittest.TestCase):
         })
         environment.start()
         self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
 
     def test_report_reference_incident(self) -> None:
         yakuake_cg = (
@@ -826,6 +834,42 @@ class ReportTest(unittest.TestCase):
         )
         self.assertNotIn("\x1b", text)
         self.assertNotIn("\x07", text)
+
+    def test_setup_isolates_low_fixture_pids_and_protects_patched_self_pids(self) -> None:
+        self.assertEqual(detect_module.os.getpid(), 9000)
+        self.assertEqual(detect_module.os.getppid(), 9001)
+
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [
+                {
+                    "pid": pid,
+                    "comm": "bun",
+                    "cmdline": ("bun", "worker.js"),
+                    "rss_kb": 300 * 1024,
+                    "start_ticks": 100,
+                }
+                for pid in (*range(10, 14), 9000, 9001)
+            ],
+        )
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = main(
+                [
+                    "report",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--interval",
+                    "0",
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        text = stdout.getvalue()
+        self.assertIn("4 idle copies of bun worker.js", text)
+        self.assertNotIn("6 idle copies", text)
 
 
 def _service_show(
