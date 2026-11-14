@@ -2695,6 +2695,54 @@ class NotifySendTest(unittest.TestCase):
         self.assertTrue(created[0].killed)
         self.assertTrue(created[0].reaped)
 
+    def test_details_twice_in_same_poll_does_not_recollect_reaped_popup(self) -> None:
+        alpha = self._finding("k-alpha", (10,))
+        bravo = self._finding("k-bravo", (11,))
+        charlie = self._finding("k-charlie", (12,))
+        real_popen = subprocess.Popen
+        spawned: list[subprocess.Popen[str]] = []
+
+        def spawn_real_popen(argv, *, stdout=None, text=None):
+            code = "print('details')" if len(spawned) < 2 else "import time; time.sleep(5)"
+            proc = real_popen(
+                [sys.executable, "-c", code],
+                stdout=stdout,
+                text=text,
+            )
+            spawned.append(proc)
+
+            def cleanup(p: subprocess.Popen[str] = proc) -> None:
+                if p.poll() is None:
+                    p.kill()
+                if p.stdout is not None and not p.stdout.closed:
+                    p.communicate()
+                else:
+                    p.wait()
+
+            self.addCleanup(cleanup)
+            if len(spawned) <= 2:
+                proc.wait()
+            return proc
+
+        def runner(argv, timeout_s):
+            return subprocess.CompletedProcess(argv, 0, "3\n", "")
+
+        def fail_if_waiting(seconds: float) -> None:
+            raise AssertionError("still waiting")
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=spawn_real_popen),
+            patch("ramcleaner.notify.time.sleep", side_effect=fail_if_waiting),
+        ):
+            answers = NotifySend(dialog_runner=runner).ask([alpha, bravo, charlie], 30)
+
+        self.assertEqual(
+            answers,
+            {"k-alpha": "later", "k-bravo": "later", "k-charlie": "stop"},
+        )
+        self.assertEqual(len(spawned), 3)
+        self.assertIsNotNone(spawned[2].poll())
+
     def test_details_cancel_answers_later_and_stops_nothing(self) -> None:
         created: list[_FakePopen] = []
 

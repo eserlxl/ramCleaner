@@ -301,7 +301,7 @@ class NotifySend:
                             if key not in chosen:
                                 answers[key] = "later"
                             for other, other_proc in (*still, *pending[index + 1 :]):
-                                if other.key not in chosen:
+                                if other.key not in chosen or other.key in skip:
                                     continue
                                 # Reap the popup so its button cannot replace this stop.
                                 if other_proc.poll() is None:
