@@ -2905,6 +2905,92 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(len(stderr.getvalue().splitlines()), 1)
         self.assertIn("Warning:", stderr.getvalue())
 
+    def test_interrupted_ask_kills_and_reaps_uncollected_popups(self) -> None:
+        first = self._finding("k1", (10, 11))
+        second = self._finding("k2", (12, 13))
+        third = self._finding("k3", (14, 15))
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            if not created:
+                proc = _FakePopen(argv, stdout_text="hide\n")
+            elif len(created) == 1:
+                proc = _FakePopen(argv, stdout_text="stop\n", finish_at=10**9)
+            else:
+                proc = _FakePopen(argv, stdout_text="later\n")
+            created.append(proc)
+            return proc
+
+        def interrupted_dialog(argv, timeout_s):
+            raise KeyboardInterrupt
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            patch("ramcleaner.notify.time.monotonic", return_value=100.0),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            NotifySend(dialog_runner=interrupted_dialog).ask([first, second, third], 30)
+
+        self.assertEqual(len(created), 3)
+        # First popup was already collected before the dialog interrupted.
+        self.assertEqual(created[0].communicate_timeouts, [None])
+        self.assertFalse(created[0].killed)
+        # Second popup was still open; it is killed and reaped.
+        self.assertTrue(created[1].killed)
+        self.assertTrue(created[1].reaped)
+        # Third popup had exited but was uncollected; its output is drained without SIGKILL.
+        self.assertFalse(created[2].killed)
+        self.assertTrue(created[2].communicated)
+
+    def test_interrupted_sleep_in_ask_kills_running_popups(self) -> None:
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            proc = _FakePopen(argv, stdout_text="stop\n", finish_at=10**9)
+            created.append(proc)
+            return proc
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            patch("ramcleaner.notify.time.monotonic", return_value=100.0),
+            patch("ramcleaner.notify.time.sleep", side_effect=KeyboardInterrupt),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            NotifySend().ask([self._finding("k1"), self._finding("k2")], 30)
+
+        self.assertEqual(len(created), 2)
+        for proc in created:
+            self.assertTrue(proc.killed)
+            self.assertTrue(proc.reaped)
+
+    def test_interrupted_dialog_and_inform_kill_and_reap_child(self) -> None:
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, stderr=None, text=None):
+            proc = _FakePopen(argv)
+            proc.communicate = unittest.mock.Mock(  # type: ignore[method-assign]
+                side_effect=[KeyboardInterrupt(), ("", "")]
+            )
+            created.append(proc)
+            return proc
+
+        with (
+            patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True),
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            notify_module._spawn_dialog(["zenity", "--forms"], 10.0)
+        self.assertTrue(created[0].killed)
+        self.assertEqual(created[0].communicate.call_count, 2)
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            NotifySend().inform("Stopped yakuake", "body")
+        self.assertTrue(created[1].killed)
+        self.assertEqual(created[1].communicate.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

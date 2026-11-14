@@ -17,6 +17,26 @@ _HIDE_HOURS = {"1 hour": 1, "6 hours": 6, "24 hours": 24}
 _HIDE_CHOICES = (*_HIDE_HOURS, _UNTIL_REBOOT)
 
 
+def _reap_process(
+    proc: subprocess.Popen[str],
+    *,
+    force_kill: bool = False,
+) -> subprocess.TimeoutExpired | OSError | None:
+    if force_kill or proc.poll() is None:
+        proc.kill()
+    try:
+        proc.communicate(timeout=_INFORM_TIMEOUT_S)
+        return None
+    except (subprocess.TimeoutExpired, OSError):
+        if proc.stdout is not None and not proc.stdout.closed:
+            proc.stdout.close()
+        try:
+            proc.wait(timeout=_INFORM_TIMEOUT_S)
+            return None
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return exc
+
+
 def _spawn_dialog(argv: Sequence[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
     # Without a display zenity exits 1, which would read as a cancel and hide nothing.
     if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
@@ -27,9 +47,8 @@ def _spawn_dialog(argv: Sequence[str], timeout_s: float) -> subprocess.Completed
     )
     try:
         stdout, _ = proc.communicate(timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-        proc.communicate()
+    except BaseException:
+        _reap_process(proc, force_kill=True)
         raise
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, "")
 
@@ -189,6 +208,7 @@ class NotifySend:
         self, findings: Sequence[Finding], timeout_s: int
     ) -> dict[str, str]:
         running: list[tuple[Finding, subprocess.Popen[str]]] = []
+        reaped: set[int] = set()
         answers: dict[str, str] = {}
         warning: str | None = None
         dialog_warning: str | None = None
@@ -196,124 +216,135 @@ class NotifySend:
         # print nothing, which reads as a dismissal and would suppress the finding.
         expire_ms = int((timeout_s + 60) * 1000)
 
-        for finding in findings:
-            summary, body = _format_notification(finding)
-            # Other-user warnings are information only: Hide... only. Closing
-            # the popup already suppresses them for ignore_for_hours.
-            if finding.rule == "other-user":
-                actions = ["--action=hide=Hide..."]
-            else:
-                actions = [
-                    "--action=stop=Stop",
-                    "--action=later=Later",
-                    "--action=hide=Hide...",
-                    "--action=details=Details...",
-                ]
-            argv = [
-                *_BASE_ARGV,
-                f"--expire-time={expire_ms}",
-                *actions,
-                # Labels can come from another user's cgroup names; never parse them as options.
-                "--",
-                summary,
-                body,
-            ]
-            try:
-                proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
-            except OSError as exc:
-                answers[finding.key] = "unavailable"
-                if warning is None:
-                    warning = f"Warning: notify-send unavailable: {exc}"
-            else:
-                running.append((finding, proc))
+        def collect(proc: subprocess.Popen[str]) -> str:
+            stdout, _ = proc.communicate()
+            reaped.add(id(proc))
+            return stdout or ""
 
-        deadline = time.monotonic() + timeout_s
-        # A later notify-send can exit while an earlier one is still open;
-        # reading in spawn order would delay that finding's Hide dialog.
-        pending = running
-        # A finding stopped from Details must not apply its own popup answer later.
-        skip: set[str] = set()
-        while pending:
-            still: list[tuple[Finding, subprocess.Popen[str]]] = []
-            for index, (finding, proc) in enumerate(pending):
-                if finding.key in skip:
-                    continue
-                if proc.poll() is None:
-                    still.append((finding, proc))
-                    continue
+        try:
+            for finding in findings:
+                summary, body = _format_notification(finding)
+                # Other-user warnings are information only: Hide... only. Closing
+                # the popup already suppresses them for ignore_for_hours.
+                if finding.rule == "other-user":
+                    actions = ["--action=hide=Hide..."]
+                else:
+                    actions = [
+                        "--action=stop=Stop",
+                        "--action=later=Later",
+                        "--action=hide=Hide...",
+                        "--action=details=Details...",
+                    ]
+                argv = [
+                    *_BASE_ARGV,
+                    f"--expire-time={expire_ms}",
+                    *actions,
+                    # Labels can come from another user's cgroup names; never parse them as options.
+                    "--",
+                    summary,
+                    body,
+                ]
+                try:
+                    proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
+                except OSError as exc:
+                    answers[finding.key] = "unavailable"
+                    if warning is None:
+                        warning = f"Warning: notify-send unavailable: {exc}"
+                else:
+                    running.append((finding, proc))
+
+            deadline = time.monotonic() + timeout_s
+            # A later notify-send can exit while an earlier one is still open;
+            # reading in spawn order would delay that finding's Hide dialog.
+            pending = running
+            # A finding stopped from Details must not apply its own popup answer later.
+            skip: set[str] = set()
+            while pending:
+                still: list[tuple[Finding, subprocess.Popen[str]]] = []
+                for index, (finding, proc) in enumerate(pending):
+                    if finding.key in skip:
+                        continue
+                    if proc.poll() is None:
+                        still.append((finding, proc))
+                        continue
+                    key = finding.key
+                    # notify-send does not fork, so an exited popup's output is already
+                    # ready. communicate(timeout=0) raises TimeoutExpired anyway and would
+                    # drop a click made while another dialog ran to the deadline.
+                    stdout = collect(proc)
+                    if proc.returncode != 0:
+                        answers[key] = "unavailable"
+                        if warning is None:
+                            warning = f"Warning: notify-send exited with status {proc.returncode}"
+                    else:
+                        answer = stdout.strip()
+                        if answer == "hide":
+                            token, hide_warning = run_hide_dialog(
+                                finding,
+                                max(0.0, deadline - time.monotonic()),
+                                self._dialog_runner,
+                            )
+                            answers[key] = token
+                            if hide_warning is not None and dialog_warning is None:
+                                dialog_warning = hide_warning
+                        elif answer == "details":
+                            selected, details_warning = run_details_dialog(
+                                findings,
+                                max(0.0, deadline - time.monotonic()),
+                                self._dialog_runner,
+                            )
+                            if details_warning is not None and dialog_warning is None:
+                                dialog_warning = details_warning
+                            chosen = selected if selected is not None else set()
+                            for chosen_key in chosen:
+                                answers[chosen_key] = "stop"
+                            if key not in chosen:
+                                answers[key] = "later"
+                            for other, other_proc in (*still, *pending[index + 1 :]):
+                                if other.key not in chosen:
+                                    continue
+                                # Reap the popup so its button cannot replace this stop.
+                                if other_proc.poll() is None:
+                                    other_proc.kill()
+                                collect(other_proc)
+                                skip.add(other.key)
+                            still = [item for item in still if item[0].key not in skip]
+                        else:
+                            answers[key] = answer
+                pending = still
+                if not pending:
+                    break
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.2)
+            # A popup already copied to `still` is not polled again after the deadline
+            # break, so an answer that arrived during a dialog would be discarded.
+            for finding, proc in pending:
                 key = finding.key
-                # notify-send does not fork, so an exited popup's output is already
-                # ready. communicate(timeout=0) raises TimeoutExpired anyway and would
-                # drop a click made while another dialog ran to the deadline.
-                stdout, _ = proc.communicate()
+                if proc.poll() is None:
+                    proc.kill()
+                    collect(proc)
+                    answers[key] = "timeout"
+                    continue
+                stdout = collect(proc)
                 if proc.returncode != 0:
                     answers[key] = "unavailable"
                     if warning is None:
                         warning = f"Warning: notify-send exited with status {proc.returncode}"
                 else:
-                    answer = (stdout or "").strip()
+                    answer = stdout.strip()
+                    # No ask time remains for another Hide or Details dialog.
                     if answer == "hide":
-                        token, hide_warning = run_hide_dialog(
-                            finding,
-                            max(0.0, deadline - time.monotonic()),
-                            self._dialog_runner,
-                        )
-                        answers[key] = token
-                        if hide_warning is not None and dialog_warning is None:
-                            dialog_warning = hide_warning
+                        answers[key] = "timeout"
                     elif answer == "details":
-                        selected, details_warning = run_details_dialog(
-                            findings,
-                            max(0.0, deadline - time.monotonic()),
-                            self._dialog_runner,
-                        )
-                        if details_warning is not None and dialog_warning is None:
-                            dialog_warning = details_warning
-                        chosen = selected if selected is not None else set()
-                        for chosen_key in chosen:
-                            answers[chosen_key] = "stop"
-                        if key not in chosen:
-                            answers[key] = "later"
-                        for other, other_proc in (*still, *pending[index + 1 :]):
-                            if other.key not in chosen:
-                                continue
-                            # Reap the popup so its button cannot replace this stop.
-                            if other_proc.poll() is None:
-                                other_proc.kill()
-                            other_proc.communicate()
-                            skip.add(other.key)
-                        still = [item for item in still if item[0].key not in skip]
+                        answers[key] = "later"
                     else:
                         answers[key] = answer
-            pending = still
-            if not pending:
-                break
-            if time.monotonic() >= deadline:
-                break
-            time.sleep(0.2)
-        # A popup already copied to `still` is not polled again after the deadline
-        # break, so an answer that arrived during a dialog would be discarded.
-        for finding, proc in pending:
-            key = finding.key
-            if proc.poll() is None:
-                proc.kill()
-                proc.communicate()
-                answers[key] = "timeout"
-                continue
-            stdout, _ = proc.communicate()
-            if proc.returncode != 0:
-                answers[key] = "unavailable"
-                if warning is None:
-                    warning = f"Warning: notify-send exited with status {proc.returncode}"
-            else:
-                answer = (stdout or "").strip()
-                # No ask time remains for another Hide or Details dialog.
-                if answer == "hide":
-                    answers[key] = "timeout"
-                elif answer == "details":
-                    answers[key] = "later"
-                else:
-                    answers[key] = answer
+        except BaseException:
+            for _, proc in running:
+                if id(proc) not in reaped:
+                    _reap_process(proc)
+            raise
 
         if warning is not None:
             print(warning, file=sys.stderr)
@@ -325,26 +356,30 @@ class NotifySend:
         argv = [*_BASE_ARGV, "--", summary, html.escape(body, quote=False)]
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
-            try:
-                proc.communicate(timeout=_INFORM_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                try:
-                    proc.communicate(timeout=_INFORM_TIMEOUT_S)
-                except (subprocess.TimeoutExpired, OSError):
-                    if proc.stdout is not None and not proc.stdout.closed:
-                        proc.stdout.close()
-                    try:
-                        proc.wait(timeout=_INFORM_TIMEOUT_S)
-                    except (subprocess.TimeoutExpired, OSError) as exc:
-                        print(
-                            f"Warning: failed to reap notify-send: {exc}",
-                            file=sys.stderr,
-                        )
-                        return
         except OSError as exc:
             print(f"Warning: notify-send unavailable: {exc}", file=sys.stderr)
             return
+        try:
+            proc.communicate(timeout=_INFORM_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            try:
+                exc = _reap_process(proc, force_kill=True)
+            except BaseException:
+                _reap_process(proc, force_kill=True)
+                raise
+            if exc is not None:
+                print(
+                    f"Warning: failed to reap notify-send: {exc}",
+                    file=sys.stderr,
+                )
+                return
+        except OSError as exc:
+            _reap_process(proc, force_kill=True)
+            print(f"Warning: notify-send unavailable: {exc}", file=sys.stderr)
+            return
+        except BaseException:
+            _reap_process(proc, force_kill=True)
+            raise
         if proc.returncode != 0:
             print(
                 f"Warning: notify-send exited with status {proc.returncode}",
