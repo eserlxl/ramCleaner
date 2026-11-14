@@ -161,11 +161,7 @@ def _format_row(usage: OwnerUsage) -> str:
     ram_mb = usage.ram_bytes / (1024 * 1024)
     swap_mb = usage.swap_bytes / (1024 * 1024)
     executable, argument = command_key(usage.held_by)
-    # Chromium and others rewrite argv into one space-joined string; their comm reads better.
-    if any(char.isspace() for char in executable):
-        name = usage.held_by.comm
-    else:
-        name = command_label(executable, argument)
+    name = command_label(executable, argument)
     held = f"{_escape_unprintable(name)} (pid {usage.held_by.pid})"
     row = f"{usage.owner.label:<32}  {held:<28}  {ram_mb:7.1f} MB RAM  {swap_mb:7.1f} MB swap"
     if usage.zswap_bytes > 0:

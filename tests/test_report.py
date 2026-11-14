@@ -181,6 +181,10 @@ class ReportTest(unittest.TestCase):
             ((), r"helper\x1b[2J\x9b"),
             (("/usr/lib/chromium/chromium --type=zygote --enable-crash-reporter",),
              r"helper\x1b[2J\x9b"),
+            (("/usr/lib/chromium/chromium --type=zygote --user-data-dir=/tmp/profile", ""),
+             r"helper\x1b[2J\x9b"),
+            (("sshd: alice@pts/0",), r"helper\x1b[2J\x9b"),
+            (("/usr/lib/electron/electron /opt/app/app.asar",), r"helper\x1b[2J\x9b"),
         ):
             with self.subTest(cmdline=cmdline), tempfile.TemporaryDirectory() as tmp:
                 proc_root, cgroup_root = build_tree(

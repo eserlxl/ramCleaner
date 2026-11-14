@@ -54,8 +54,21 @@ def _executable(proc: Proc) -> str:
 
 
 def command_key(proc: Proc) -> tuple[str, str]:
-    executable = os.path.basename(_executable(proc))
-    argument = next((arg for arg in proc.cmdline[1:] if not arg.startswith("-")), "")
+    if not proc.cmdline or not proc.cmdline[0]:
+        executable = proc.comm
+    elif not any(proc.cmdline[1:]) and any(char.isspace() for char in proc.cmdline[0]):
+        # Chromium, sshd and others rewrite argv into one space-joined string.
+        return proc.comm, ""
+    else:
+        executable = os.path.basename(proc.cmdline[0])
+        if not executable or any(char.isspace() for char in executable):
+            return proc.comm, ""
+    if any(char.isspace() for char in executable):
+        return proc.comm, ""
+    argument = next(
+        (arg for arg in proc.cmdline[1:] if arg and not arg.startswith("-")),
+        "",
+    )
     return executable, argument
 
 

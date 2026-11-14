@@ -78,6 +78,29 @@ class DetectTest(unittest.TestCase):
             command_key(replace(proc, cmdline=shared + ("d.py",))),
             ("python3", "ignore"),
         )
+        self.assertEqual(
+            command_key(replace(proc, cmdline=("/usr/bin/python3", "", "server.py"))),
+            ("python3", "server.py"),
+        )
+        self.assertEqual(
+            command_key(replace(proc, comm="tokio/worker-1", cmdline=())),
+            ("tokio/worker-1", ""),
+        )
+        self.assertEqual(
+            command_key(replace(proc, comm="pool/", cmdline=("", ""))),
+            ("pool/", ""),
+        )
+        for rewritten, comm in (
+            (("sshd: alice@pts/0",), "sshd"),
+            (("postgres: 16/main", "", ""), "postgres"),
+            (("/usr/lib/electron/electron /opt/app/app.asar",), "electron"),
+            (("worker/", "job.py"), "worker"),
+        ):
+            with self.subTest(rewritten=rewritten):
+                self.assertEqual(
+                    command_key(replace(proc, comm=comm, cmdline=rewritten)),
+                    (comm, ""),
+                )
 
     def test_blanked_cmdline_uses_comm(self) -> None:
         procs = {
@@ -300,6 +323,16 @@ class DetectTest(unittest.TestCase):
                     history=self.growth_history((100, 800, 1500, 2100)),
                 )
                 self.assertEqual([finding.rule for finding in findings], expected)
+                if expected:
+                    clones = findings[0]
+                    self.assertEqual(
+                        clones.reason,
+                        "5 idle copies of bun, running for at least 27 h",
+                    )
+                    self.assertEqual(
+                        clones.ignore_key,
+                        f"idle-clones:{(cmdline[0], ())}",
+                    )
 
     def test_non_browser_type_option_does_not_exclude_growth(self) -> None:
         proc = replace(
