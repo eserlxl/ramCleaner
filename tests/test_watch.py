@@ -2826,6 +2826,39 @@ class NotifySendTest(unittest.TestCase):
             "Warning: zenity unavailable, Details stopped nothing: no zenity",
         )
 
+    def test_missing_or_failing_zenity_on_details_warns_once_and_answers_later(self) -> None:
+        def missing(argv, timeout_s):
+            raise FileNotFoundError("no zenity")
+
+        def status_error(argv, timeout_s):
+            return subprocess.CompletedProcess(argv, 255, "1\n", "")
+
+        cases = (
+            ("missing", missing, "Warning: zenity unavailable, Details stopped nothing: no zenity"),
+            ("status-255", status_error, "Warning: zenity exited with status 255, Details stopped nothing"),
+        )
+        for label, runner, expected_warning in cases:
+            with self.subTest(case=label):
+                findings = [
+                    self._finding("k1", (10,)),
+                    self._finding("k2", (11,)),
+                    self._finding("k3", (12,)),
+                ]
+                responses = iter(["details\n", "details\n", "stop\n"])
+
+                def fake_popen(argv, *, stdout=None, text=None, responses=responses):
+                    return _FakePopen(argv, stdout_text=next(responses))
+
+                stderr = io.StringIO()
+                with (
+                    patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+                    redirect_stderr(stderr),
+                ):
+                    answers = NotifySend(dialog_runner=runner).ask(findings, 30)
+
+                self.assertEqual(answers, {"k1": "later", "k2": "later", "k3": "stop"})
+                self.assertEqual(stderr.getvalue().splitlines(), [expected_warning])
+
     def test_missing_or_failing_notify_send_returns_unavailable_with_one_warning(self) -> None:
         findings = [self._finding("k1"), self._finding("k2")]
 
@@ -2982,6 +3015,43 @@ class NotifySendTest(unittest.TestCase):
                 self.assertIsNone(result)
                 self.assertEqual(len(stderr.getvalue().splitlines()), 1)
                 self.assertIn("Warning:", stderr.getvalue())
+
+    def test_inform_communicate_oserror_kills_reaps_and_warns_once(self) -> None:
+        created: list[_FakePopen] = []
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            proc = _FakePopen(argv)
+            orig_communicate = proc.communicate
+
+            def communicate_with_error(timeout: float | None = None) -> tuple[str, str]:
+                if not proc.killed:
+                    raise OSError("broken pipe")
+                return orig_communicate(timeout)
+
+            proc.communicate = unittest.mock.Mock(  # type: ignore[method-assign]
+                side_effect=communicate_with_error,
+            )
+            created.append(proc)
+            return proc
+
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
+            redirect_stderr(stderr),
+        ):
+            result = NotifySend().inform("Stopped yakuake", "method=SIGTERM")
+
+        self.assertIsNone(result)
+        self.assertEqual(len(created), 1)
+        proc = created[0]
+        self.assertTrue(proc.killed)
+        self.assertTrue(proc.reaped)
+        self.assertEqual(proc.communicate.call_count, 2)
+        _assert_positive_timeouts(self, proc.communicate_timeouts)
+        self.assertEqual(
+            stderr.getvalue().splitlines(),
+            ["Warning: notify-send unavailable: broken pipe"],
+        )
 
     def test_inform_nonzero_exit_warns_once_and_returns(self) -> None:
         created: list[_FakePopen] = []
