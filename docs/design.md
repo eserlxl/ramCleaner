@@ -135,12 +135,15 @@ Stopping is per finding and only after approval.
   protected, then poll up to 2 s more. `PermissionError` on SIGTERM or SIGKILL skips that pid as not
   permitted and continues with the remaining pids; that pid is neither stopped nor still alive.
 - Before sending any signal, a pidfd is opened for each pid and its `/proc/PID` entry is
-  re-checked: same start time (`start_ticks`) and same cmdline as in the scan, and not protected.
-  Signals (`SIGTERM` and `--force` `SIGKILL`) are sent through that pidfd. After the grace period
-  the same identity and protection are read again before SIGKILL; a `start_ticks` or cmdline
-  mismatch is skipped as pid reuse, and a protected comm is skipped as protected. A residual exec
-  window remains between that re-read and SIGKILL in which the same task can exec. A pid that
-  vanished, was reused, or is protected before the first signal has its pidfd closed and is skipped.
+  re-checked: same start time (`start_ticks`) and same cmdline as in the scan, caller UID match
+  from `/proc/PID/status`, and not protected. Signals (`SIGTERM` and `--force` `SIGKILL`) are sent
+  through that pidfd. After the grace period the same identity, caller UID, and protection are read
+  again before SIGKILL; a `start_ticks` or cmdline mismatch is skipped as pid reuse, a UID mismatch
+  or unreadable/missing `Uid:` line in `/proc/PID/status` is skipped as not permitted, and a
+  protected comm is skipped as protected. A residual exec window remains between that re-read and
+  SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
+  (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
+  skipped.
 
 ## Interfaces
 

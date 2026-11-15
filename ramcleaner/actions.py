@@ -14,7 +14,7 @@ from typing import Any
 
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, is_protected
-from ramcleaner.procscan import Proc, _parse_cmdline, _parse_stat
+from ramcleaner.procscan import Proc, _parse_cmdline, _parse_stat, _parse_status
 
 
 @dataclass(frozen=True)
@@ -31,18 +31,25 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
     try:
         stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
         cmdline_raw = (entry / "cmdline").read_bytes()
+        status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
         pid_num, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat_text)
     except (OSError, ValueError, IndexError):
         return None
+    try:
+        parsed_uid, rss_kb, swap_kb, _ = _parse_status(status_text)
+    except (ValueError, IndexError):
+        parsed_uid, rss_kb, swap_kb = None, 0, 0
+    # Existing status lacking or corrupting Uid: must remain non-exited and fail closed.
+    uid = -1 if parsed_uid is None or parsed_uid < 0 else parsed_uid
     return Proc(
         pid=pid_num,
         ppid=ppid,
         state=state,
         comm=comm,
         cmdline=_parse_cmdline(cmdline_raw),
-        uid=0,
-        rss_kb=0,
-        swap_kb=0,
+        uid=uid,
+        rss_kb=rss_kb,
+        swap_kb=swap_kb,
         cpu_ticks=cpu_ticks,
         start_ticks=start_ticks,
         cgroup="",
@@ -94,6 +101,7 @@ def stop_finding(
     monotonic: Callable[[], float] = time.monotonic,
 ) -> StopResult:
     root = Path(proc_root)
+    caller_uid = os.getuid()
     scanned_by_pid = {proc.pid: proc for proc in finding.procs}
     skipped: list[tuple[int, str]] = []
     targets: list[Proc] = []
@@ -136,6 +144,10 @@ def stop_finding(
             ):
                 close(pidfds.pop(pid))
                 skipped.append((pid, "pid reused"))
+                continue
+            if scanned.uid != caller_uid or current.uid != caller_uid:
+                close(pidfds.pop(pid))
+                skipped.append((pid, "not permitted"))
                 continue
             if is_protected(current, config) or is_protected(scanned, config):
                 close(pidfds.pop(pid))
@@ -197,6 +209,10 @@ def stop_finding(
                         or current.cmdline != scanned.cmdline
                     ):
                         skipped.append((pid, "pid reused"))
+                        dropped.add(pid)
+                        continue
+                    if current.uid != caller_uid:
+                        skipped.append((pid, "not permitted"))
                         dropped.add(pid)
                         continue
                     if is_protected(current, config) or is_protected(scanned, config):

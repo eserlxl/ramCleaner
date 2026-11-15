@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ramcleaner.actions import StopResult, stop_finding
+from ramcleaner.actions import StopResult, _has_exited, stop_finding
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding
 from ramcleaner.procscan import scan_processes
@@ -1053,6 +1053,177 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (10, 11))
         self.assertEqual(result.still_alive, ())
         self.assertEqual(result.skipped, ())
+        self._assert_stop_partition(result)
+
+    def test_foreign_scanned_uid_skips_as_not_permitted(self) -> None:
+        foreign_uid = os.getuid() + 1000
+        write_proc(self.proc_root, {**self.specs[0], "uid": foreign_uid})
+        write_proc(self.proc_root, {**self.specs[1], "uid": foreign_uid})
+        foreign_procs = (
+            replace(self.procs[10], uid=foreign_uid),
+            replace(self.procs[11], uid=foreign_uid),
+        )
+        finding = replace(self.finding, procs=foreign_procs)
+
+        result = self.stop(
+            finding,
+            Config(term_timeout=1, stop_rules=((".*", "never-run"),)),
+        )
+
+        self.assertEqual(result.stopped, ())
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(
+            result.skipped,
+            ((10, "not permitted"), (11, "not permitted")),
+        )
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [])
+        self._assert_stop_partition(result)
+
+    def test_uid_change_before_sigterm_skips_and_excludes_stop_rule(self) -> None:
+        foreign_uid = os.getuid() + 1000
+        write_proc(self.proc_root, {**self.specs[0], "uid": foreign_uid})
+        write_proc(self.proc_root, {**self.specs[1], "uid": foreign_uid})
+
+        result = self.stop(
+            config=Config(term_timeout=1, stop_rules=((".*", "never-run"),)),
+        )
+
+        self.assertEqual(result.stopped, ())
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(
+            result.skipped,
+            ((10, "not permitted"), (11, "not permitted")),
+        )
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [])
+        self._assert_stop_partition(result)
+
+    def test_force_skips_uid_change_as_not_permitted_without_sigkill(self) -> None:
+        self.ignore_sigterm.update({10, 11})
+        foreign_uid = os.getuid() + 1000
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if sig == signal.SIGTERM and self.token_to_pid[token] == 10:
+                write_proc(self.proc_root, {**self.specs[0], "uid": foreign_uid})
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+
+        self.assertEqual(result.method, "SIGTERM+SIGKILL")
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((10, "not permitted"),))
+        self.assertNotIn((10, signal.SIGKILL), self.signals)
+        self.assertIn((10, signal.SIGTERM), self.signals)
+        self.assertIn((11, signal.SIGKILL), self.signals)
+        self._assert_stop_partition(result)
+
+    def test_mixed_uid_finding_stops_own_pid_and_excludes_foreign_from_stop_rule(self) -> None:
+        foreign_uid = os.getuid() + 1000
+        write_proc(
+            self.proc_root,
+            {**self.specs[1], "uid": foreign_uid, "cmdline": ("/bin/foreign-only",)},
+        )
+        procs = (
+            self.procs[10],
+            replace(self.procs[11], uid=foreign_uid, cmdline=("/bin/foreign-only",)),
+        )
+        finding = replace(self.finding, procs=procs)
+
+        result = self.stop(
+            finding,
+            Config(term_timeout=1, stop_rules=(("foreign-only", "never-run"),)),
+        )
+
+        self.assertEqual(result.method, "SIGTERM")
+        self.assertEqual(result.stopped, (10,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((11, "not permitted"),))
+        self.assertEqual(self.signals, [(10, signal.SIGTERM)])
+        self.assertEqual(self.runs, [])
+        self._assert_stop_partition(result)
+
+    def test_status_without_uid_or_malformed_uid_fails_closed_initial_and_force(self) -> None:
+        (self.proc_root / "10/status").write_text("Name:\tbun\nState:\tS\nPid:\t10\n", encoding="utf-8")
+        (self.proc_root / "11/status").write_text("Name:\tbun\nUid:\tabc\n", encoding="utf-8")
+        self.assertFalse(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
+        self.assertFalse(_has_exited(self.proc_root, 11, self.procs[11].start_ticks))
+
+        initial = self.stop(config=Config(term_timeout=1))
+        self.assertEqual(initial.stopped, ())
+        self.assertEqual(initial.still_alive, ())
+        self.assertEqual(
+            initial.skipped,
+            ((10, "not permitted"), (11, "not permitted")),
+        )
+        self.assertEqual(self.signals, [])
+        self._assert_stop_partition(initial)
+
+        self.opened_tokens.clear()
+        self.closed_tokens.clear()
+        self.token_to_pid.clear()
+        self.signals.clear()
+
+        # Re-establish valid own-UID initially, then corrupt/strip Uid: before --force SIGKILL.
+        write_proc(self.proc_root, self.specs[0])
+        write_proc(self.proc_root, self.specs[1])
+        self.ignore_sigterm.update({10, 11})
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if sig == signal.SIGTERM:
+                pid = self.token_to_pid[token]
+                if pid == 10:
+                    (self.proc_root / "10/status").write_text("Name:\tbun\n", encoding="utf-8")
+                elif pid == 11:
+                    (self.proc_root / "11/status").write_text("Uid:\tbad\n", encoding="utf-8")
+
+        forced = stop_finding(
+            self.finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+
+        self.assertEqual(forced.method, "SIGTERM+SIGKILL")
+        self.assertEqual(forced.stopped, ())
+        self.assertEqual(forced.still_alive, ())
+        self.assertEqual(
+            forced.skipped,
+            ((10, "not permitted"), (11, "not permitted")),
+        )
+        self.assertFalse(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
+        self.assertFalse(_has_exited(self.proc_root, 11, self.procs[11].start_ticks))
+        self.assertNotIn((10, signal.SIGKILL), self.signals)
+        self.assertNotIn((11, signal.SIGKILL), self.signals)
+        self._assert_stop_partition(forced)
+
+    def test_missing_status_file_counts_as_exited(self) -> None:
+        (self.proc_root / "10/status").unlink()
+        self.assertTrue(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
+
+        result = self.stop()
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(result.skipped, ((10, "gone"),))
         self._assert_stop_partition(result)
 
 
