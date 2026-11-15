@@ -152,11 +152,11 @@ Stopping is per finding and only after approval.
   the RSS + swap samples used by each growth finding. While fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on stderr says growth checks need 4 and
   zombie checks need 1.
-- `ramcleaner clean [--force]` — the findings, one `Stop it? [y/N/d] ` question each (`d` lists the
-  finding's processes, and a growth finding's samples, and asks again), then stops the approved
-  ones. Refuses with exit 2 if stdin is not a tty; exits 0 when nothing is approved or every
-  approved stop leaves no survivors, and 1 if any survivor remains. Prints the same short-history
-  note as `report`.
+- `ramcleaner clean [--force]` — the findings, asking `Stop it? [y/N/d] ` for each one in turn
+  (`d` lists the finding's processes, and a growth finding's samples, and asks again) and stopping
+  each approved finding before moving to the next. Refuses with exit 2 if stdin is not a tty;
+  exits 0 when nothing is approved or every approved stop leaves no survivors, and 1 if any
+  survivor remains. Prints the same short-history note as `report`.
 - `ramcleaner ignored [--clear | --clear-key KEY]` — lists the findings `watch` has suppressed in
   `ignored.json` (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with
   `--clear` empties the file under `watch.lock` so the next run asks again. `--clear-key KEY`
@@ -164,10 +164,10 @@ Stopping is per finding and only after approval.
 - `ramcleaner check` — first-run setup, one line each: the config path, or the config error when
   it does not load; `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is
   active; and, when `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. When `zenity`
-  is found but the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY`, it prints a
-  `display:` warning. Exits 1 when `config.toml` is invalid or `notify-send` is
-  missing, else 0, including when only warnings were printed. Never scans processes, sends
-  notifications, or reads or creates state files.
+  is found and the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY` set to a
+  non-empty value, it prints a `display:` warning. Exits 1 when `config.toml` is invalid or
+  unreadable, or `notify-send` is missing, else 0, including when only warnings were printed.
+  Never scans processes, sends notifications, or reads or creates state files.
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
   `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`); guarded by
   `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",
