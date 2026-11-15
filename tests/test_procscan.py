@@ -128,6 +128,24 @@ class ProcscanTest(unittest.TestCase):
             procs = scan_processes(proc_root=proc_root, uid=1000)
             self.assertEqual(procs[10].cgroup, "/app.slice/app-foo-1.scope")
 
+    def test_missing_unified_cgroup_line_returns_empty_string(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(
+                tmp,
+                [
+                    {"pid": 10, "comm": "legacy", "uid": 1000},
+                    {"pid": 11, "comm": "blank", "uid": 1000},
+                ],
+            )
+            (proc_root / "10/cgroup").write_text(
+                "1:name=systemd:/user.slice/x.scope\n2:cpu:/foo\n",
+                encoding="utf-8",
+            )
+            (proc_root / "11/cgroup").write_text("", encoding="utf-8")
+            procs = scan_processes(proc_root=proc_root, uid=1000)
+            self.assertEqual(procs[10].cgroup, "")
+            self.assertEqual(procs[11].cgroup, "")
+
     def test_garbled_stat_skips_only_that_pid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(
@@ -215,6 +233,10 @@ class ProcscanTest(unittest.TestCase):
                 (2097152, 1048576, 262144),
             )
             self.assertIsNone(read_cgroup_memory(cgroup_root, "/missing.scope"))
+            (cgroup_root / "memory.stat").write_text("anon 9999999\n", encoding="utf-8")
+            (cgroup_root / "memory.swap.current").write_text("8888888\n", encoding="utf-8")
+            self.assertIsNone(read_cgroup_memory(cgroup_root, "/"))
+            self.assertIsNone(read_cgroup_memory(cgroup_root, ""))
             cg_dir = cgroup_root / cg_path.lstrip("/")
             (cg_dir / "memory.current").write_text("9999999999\n", encoding="utf-8")
             (cg_dir / "memory.stat").write_text("file 9999999999\nanon 1048576\n", encoding="utf-8")

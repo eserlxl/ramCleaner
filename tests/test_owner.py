@@ -78,6 +78,11 @@ class OwnerTest(unittest.TestCase):
             resolve_owner("/system.slice/foo.service"),
             (Owner(app=None, unit="foo.service", tab=None), "/system.slice/foo.service"),
         )
+        for root_cg in ("", "/"):
+            self.assertEqual(
+                resolve_owner(root_cg),
+                (Owner(app=None, unit="/", tab=None), "/"),
+            )
 
     def test_children_of_one_system_service_share_its_owner(self) -> None:
         worker = "/system.slice/worker.service"
@@ -380,6 +385,39 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual([u.cgroup for u in usages], [child, grandchild, parent])
         self.assertEqual([u.total_bytes for u in usages], [750 * mib, 450 * mib, 300 * mib])
         self.assertIsNone(by_cg[child].cgroup_bytes)
+
+    def test_missing_unified_cgroup_falls_back_to_process_rss_without_root_cgroup_stats(self) -> None:
+        mib = 1024 * 1024
+        app_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foo-1.scope"
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, cgroup_root = build_tree(
+                tmp,
+                [
+                    {"pid": 10, "ppid": 1, "comm": "legacy", "uid": 1000,
+                     "rss_kb": 100 * 1024, "swap_kb": 20 * 1024},
+                    {"pid": 20, "ppid": 1, "comm": "foo", "uid": 1000,
+                     "rss_kb": 1, "swap_kb": 0, "cgroup": app_cg},
+                ],
+                cgroups={app_cg: (300 * mib, 50 * mib)},
+            )
+            (proc_root / "10/cgroup").write_text(
+                "1:name=systemd:/user.slice/x.scope\n",
+                encoding="utf-8",
+            )
+            (cgroup_root / "memory.stat").write_text("anon 9999999999\n", encoding="utf-8")
+            (cgroup_root / "memory.swap.current").write_text("8888888888\n", encoding="utf-8")
+            usages = group_by_owner(
+                scan_processes(proc_root=proc_root, uid=1000),
+                cgroup_root=cgroup_root,
+            )
+
+        by_cg = {u.cgroup: u for u in usages}
+        self.assertEqual([u.cgroup for u in usages], [app_cg, "/"])
+        self.assertIsNone(by_cg["/"].cgroup_bytes)
+        self.assertEqual(by_cg["/"].ram_bytes, 100 * mib)
+        self.assertEqual(by_cg["/"].swap_bytes, 20 * mib)
+        self.assertEqual(by_cg[app_cg].ram_bytes, 300 * mib)
+        self.assertEqual(by_cg[app_cg].swap_bytes, 50 * mib)
 
     def test_cyclic_ppid_chain_terminates_and_picks_heaviest_holder(self) -> None:
         cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foo-1.scope"
