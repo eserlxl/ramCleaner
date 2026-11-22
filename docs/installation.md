@@ -31,7 +31,7 @@ sudo make install PREFIX=/usr/local
 | `PREFIX` | `/usr/local` | Base installation prefix. Must be an absolute path. |
 | `BINDIR` | `$(PREFIX)/bin` | Directory for the `ramcleaner` executable. Must be an absolute path. |
 | `LIBDIR` | `$(PREFIX)/lib/ramcleaner` | Directory for the Python package (`ramcleaner/*.py`). Must resolve to `$(BINDIR)/../lib/ramcleaner` so the launcher finds the package relative to its own path. |
-| `USERUNITDIR` | `$XDG_DATA_HOME/systemd/user` when `PREFIX` is `~/.local` and `XDG_DATA_HOME` is set, otherwise `~/.local/share/systemd/user`; else `$(PREFIX)/lib/systemd/user` | Directory for `ramcleaner-watch.service` and `ramcleaner-watch.timer`. systemd's user unit search path covers the default only when `PREFIX` is `/usr`, `/usr/local` or `~/.local`; for any other `PREFIX`, set `USERUNITDIR=/usr/local/lib/systemd/user` (system-wide) or `USERUNITDIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"` (per-user). |
+| `USERUNITDIR` | `$XDG_DATA_HOME/systemd/user` when `PREFIX` is `~/.local` and `XDG_DATA_HOME` is set, otherwise `~/.local/share/systemd/user`; else `$(PREFIX)/lib/systemd/user` | Directory for `ramcleaner-watch.service` and `ramcleaner-watch.timer`. systemd's user unit search path covers the default only when `PREFIX` is `/usr`, `/usr/local` or `~/.local`; for any other `PREFIX`, set `USERUNITDIR=/usr/local/lib/systemd/user` (system-wide) or `USERUNITDIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"` (per-user). The per-user default follows the shell's `XDG_DATA_HOME`. |
 | `DESTDIR` | *(empty)* | Staging root prepended to every destination path during packaging. |
 
 ### Make targets
@@ -98,12 +98,18 @@ systemctl --user disable --now ramcleaner-watch.timer
 
 ## Uninstall
 
-If the user timer is enabled, disable it first, then run `make uninstall` with the same `PREFIX` used for installation:
+If the user timer is enabled, disable it first, then run `make uninstall` with the same `PREFIX` and any `BINDIR`, `LIBDIR`, `USERUNITDIR` or `XDG_DATA_HOME` value used for installation:
 
 ```sh
 systemctl --user disable --now ramcleaner-watch.timer
 make uninstall PREFIX="$HOME/.local"
 systemctl --user daemon-reload
+```
+
+or for a custom prefix:
+
+```sh
+sudo make uninstall PREFIX=/opt/ramcleaner USERUNITDIR=/usr/local/lib/systemd/user
 ```
 
 `make uninstall` does not delete user configuration (`$XDG_CONFIG_HOME/ramcleaner/config.toml`) or state files (`$XDG_STATE_HOME/ramcleaner/`). Remove those directories manually if you no longer want them.
