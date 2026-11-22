@@ -1289,6 +1289,68 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(len(notifier.informed), 1)
                 self.assertEqual(notifier.informed[0][0], expected_summary)
 
+        write_proc(
+            self.proc_root,
+            {
+                "pid": 20,
+                "ppid": 1,
+                "comm": "daemon",
+                "cmdline": ("/usr/bin/daemon",),
+                "rss_kb": 64 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 50,
+                "cgroup": self.cgroup,
+            },
+        )
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.history_file.write_text(
+            json.dumps([
+                {
+                    "time": 900.0,
+                    "procs": {},
+                    "zombies": ["30:200"],
+                    "boot_id": "boot-fixture",
+                }
+            ]),
+            encoding="utf-8",
+        )
+        zombie_key = "zombie:boot-fixture:20:50"
+        notifier = _FakeNotifier({zombie_key: "stop"})
+
+        def reap_stopper(finding, config, *, proc_root, cgroup_root=None):
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGCHLD (zombies reaped: 30)",
+                stopped=(),
+                still_alive=(),
+                skipped=(),
+            )
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                self._args(),
+                Config(),
+                notifier=notifier,
+                stopper=reap_stopper,
+                now=lambda: 1000.0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            notifier.informed,
+            [
+                (
+                    "org.kde.yakuake tab 850422: reaped 1 zombie",
+                    "0 processes stopped. Method: SIGCHLD (zombies reaped: 30).",
+                )
+            ],
+        )
+        self.assertIn(
+            "org.kde.yakuake tab 850422: 0 processes stopped. "
+            "Method: SIGCHLD (zombies reaped: 30).",
+            stdout.getvalue(),
+        )
+
     def test_timeout_outcome_neither_stops_nor_suppresses_and_passes_configured_timeout(
         self,
     ) -> None:

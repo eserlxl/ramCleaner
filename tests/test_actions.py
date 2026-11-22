@@ -14,9 +14,15 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ramcleaner.actions import StopResult, _has_exited, match_stop_rule, stop_finding
+from ramcleaner.actions import (
+    StopResult,
+    _has_exited,
+    _reaped,
+    match_stop_rule,
+    stop_finding,
+)
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding
+from ramcleaner.detect import Finding, detect
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree, write_proc
 
@@ -1348,6 +1354,207 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (11,))
         self.assertEqual(result.still_alive, ())
         self.assertEqual(result.skipped, ((10, "gone"),))
+        self._assert_stop_partition(result)
+
+    def _zombie_finding(self, child_pids: tuple[int, ...] = (30,)) -> Finding:
+        parent_spec = {
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("/usr/bin/daemon", "--serve"),
+            "rss_kb": 64 * 1024,
+            "swap_kb": 0,
+            "start_ticks": 50,
+            "cgroup": "/user.slice/user-1000.slice/app.slice/daemon.service",
+        }
+        write_proc(self.proc_root, parent_spec)
+        history_zombies: list[str] = []
+        for idx, cpid in enumerate(child_pids):
+            ticks = 200 + idx
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": cpid,
+                    "ppid": 20,
+                    "comm": "defunct",
+                    "state": "Z",
+                    "rss_kb": 0,
+                    "swap_kb": 0,
+                    "start_ticks": ticks,
+                    "cgroup": parent_spec["cgroup"],
+                },
+            )
+            history_zombies.append(f"{cpid}:{ticks}")
+        procs = scan_processes(self.proc_root)
+        findings = detect(
+            procs,
+            procs,
+            Config(),
+            100000.0,
+            100,
+            [{"time": 900.0, "procs": {}, "zombies": history_zombies}],
+            now=1000.0,
+            cgroup_root=self.cgroup_root,
+        )
+        zombie_findings = [f for f in findings if f.rule == "zombie"]
+        self.assertEqual(len(zombie_findings), 1)
+        return zombie_findings[0]
+
+    def test_zombie_reaped_on_sigchld_leaves_parent_alive(self) -> None:
+        finding = self._zombie_finding((30, 31))
+        self.assertEqual(finding.zombies, ((30, 200), (31, 201)))
+        self.assertFalse(_reaped(self.proc_root, 30, 200))
+        self.assertTrue(_reaped(self.proc_root, 30, 999))
+
+        def reap_on_sigchld(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if sig == signal.SIGCHLD:
+                shutil.rmtree(self.proc_root / "30")
+
+        def reap_31_on_sleep(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if (self.proc_root / "31").exists():
+                shutil.rmtree(self.proc_root / "31")
+
+        result = stop_finding(
+            finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=reap_on_sigchld,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=reap_31_on_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(
+            result,
+            StopResult(
+                finding_key=finding.key,
+                method="SIGCHLD (zombies reaped: 30, 31)",
+                stopped=(),
+                still_alive=(),
+                skipped=(),
+            ),
+        )
+        self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+        self.assertEqual(self.sleeps, [0.2])
+        self.assertTrue((self.proc_root / "20").exists())
+        self.assertTrue(_reaped(self.proc_root, 30, 200))
+        self._assert_stop_partition(result)
+
+    def test_zombie_staying_after_sigchld_falls_back_to_sigterm_and_force_sigkill(self) -> None:
+        finding = self._zombie_finding((30,))
+        result = self.stop(finding, Config(term_timeout=1))
+        self.assertEqual(
+            result,
+            StopResult(
+                finding_key=finding.key,
+                method="SIGCHLD+SIGTERM",
+                stopped=(20,),
+                still_alive=(),
+                skipped=(),
+            ),
+        )
+        self.assertEqual(
+            self.signals,
+            [(20, signal.SIGCHLD), (20, signal.SIGTERM)],
+        )
+        self.assertGreaterEqual(self.now, 2.0)
+        self._assert_stop_partition(result)
+
+        # Under --force when parent ignores SIGTERM: SIGCHLD, SIGTERM, then SIGKILL.
+        self.signals.clear()
+        self.sleeps.clear()
+        self.opened_tokens.clear()
+        self.closed_tokens.clear()
+        self.now = 0.0
+        finding = self._zombie_finding((30,))
+        self.ignore_sigterm.add(20)
+        forced = self.stop(finding, Config(term_timeout=1), force=True)
+        self.assertEqual(forced.method, "SIGCHLD+SIGTERM+SIGKILL")
+        self.assertEqual(forced.stopped, (20,))
+        self.assertEqual(forced.still_alive, ())
+        self.assertEqual(
+            self.signals,
+            [(20, signal.SIGCHLD), (20, signal.SIGTERM), (20, signal.SIGKILL)],
+        )
+        self._assert_stop_partition(forced)
+
+    def test_zombie_parent_failing_uid_pid_reuse_or_protected_check_gets_no_signal(self) -> None:
+        foreign_uid = os.getuid() + 1000
+        cases = (
+            ("uid", {"uid": foreign_uid}, Config(term_timeout=1), ((20, "not permitted"),)),
+            ("pid-reuse", {"start_ticks": 999}, Config(term_timeout=1), ((20, "pid reused"),)),
+            (
+                "protected",
+                {},
+                Config(term_timeout=1, protected=("daemon",)),
+                ((20, "protected"),),
+            ),
+        )
+        for label, override, config, expected_skipped in cases:
+            with self.subTest(check=label):
+                self.signals.clear()
+                self.sleeps.clear()
+                self.opened_tokens.clear()
+                self.closed_tokens.clear()
+                finding = self._zombie_finding((30,))
+                if override:
+                    write_proc(
+                        self.proc_root,
+                        {
+                            "pid": 20,
+                            "ppid": 1,
+                            "comm": "daemon",
+                            "cmdline": ("/usr/bin/daemon", "--serve"),
+                            "rss_kb": 64 * 1024,
+                            "swap_kb": 0,
+                            "start_ticks": 50,
+                            "cgroup": "/user.slice/user-1000.slice/app.slice/daemon.service",
+                            **override,
+                        },
+                    )
+                result = self.stop(finding, config)
+                self.assertEqual(result.stopped, ())
+                self.assertEqual(result.still_alive, ())
+                self.assertEqual(result.skipped, expected_skipped)
+                self.assertEqual(self.signals, [])
+                self._assert_stop_partition(result)
+
+    def test_idle_clones_and_growth_findings_never_get_sigchld(self) -> None:
+        for rule in ("idle-clones", "growth"):
+            with self.subTest(rule=rule):
+                for spec in self.specs:
+                    write_proc(self.proc_root, spec)
+                self.signals.clear()
+                self.sleeps.clear()
+                self.opened_tokens.clear()
+                self.closed_tokens.clear()
+                finding = replace(self.finding, rule=rule, zombies=((30, 200),))
+                result = self.stop(finding, Config(term_timeout=1))
+                self.assertEqual(result.method, "SIGTERM")
+                self.assertEqual(result.stopped, (10, 11))
+                self.assertEqual(
+                    self.signals,
+                    [(10, signal.SIGTERM), (11, signal.SIGTERM)],
+                )
+                self._assert_stop_partition(result)
+
+    def test_matching_stop_rule_on_zombie_finding_runs_instead_of_sigchld(self) -> None:
+        finding = self._zombie_finding((30,))
+        self.finding = finding
+        config = Config(
+            term_timeout=1,
+            stop_rules=(("daemon --serve", "daemonctl stop"),),
+        )
+        result = self.stop(finding, config)
+        self.assertEqual(result.method, "rule: daemonctl stop")
+        self.assertEqual(result.stopped, (20,))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [(["daemonctl", "stop"], False, 60)])
         self._assert_stop_partition(result)
 
 

@@ -446,9 +446,14 @@ def run_watch(
             failed = bool(result.still_alive) or result.method.startswith("rule failed")
             level = _LOG_ERR if failed else _LOG_INFO
             print(f"{_journal_prefix(level)}{finding.owner_label}: {format_stop_result(result)}")
-            count = len(result.stopped)
-            noun = "process" if count == 1 else "processes"
-            summary = f"{finding.owner_label}: stopped {count} {noun}"
+            if result.method.startswith("SIGCHLD ("):
+                reaped = len(finding.zombies)
+                noun = "zombie" if reaped == 1 else "zombies"
+                summary = f"{finding.owner_label}: reaped {reaped} {noun}"
+            else:
+                count = len(result.stopped)
+                noun = "process" if count == 1 else "processes"
+                summary = f"{finding.owner_label}: stopped {count} {noun}"
             notifier.inform(summary, format_stop_result(result))
             if result.still_alive:
                 exit_code = 1

@@ -76,6 +76,11 @@ def _has_exited(proc_root: Path, pid: int, start_ticks: int) -> bool:
     )
 
 
+def _reaped(proc_root: str | Path, pid: int, start_ticks: int) -> bool:
+    current = _read_proc(Path(proc_root), pid)
+    return current is None or current.start_ticks != start_ticks
+
+
 def _wait_for_exit(
     proc_root: Path,
     targets: list[tuple[int, int]],
@@ -195,7 +200,43 @@ def stop_finding(
             active = [(proc.pid, proc.start_ticks) for proc in targets]
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
         else:
-            method = "SIGTERM"
+            method_prefix = ""
+            if finding.rule == "zombie" and finding.zombies:
+                chld_denied: set[int] = set()
+                for proc in targets:
+                    try:
+                        send_signal(pidfds[proc.pid], signal.SIGCHLD)
+                    except ProcessLookupError:
+                        pass
+                    except PermissionError:
+                        chld_denied.add(proc.pid)
+                        skipped.append((proc.pid, "not permitted"))
+                targets = [proc for proc in targets if proc.pid not in chld_denied]
+                if targets:
+                    deadline = monotonic() + 2.0
+                    unreaped = [
+                        item
+                        for item in finding.zombies
+                        if not _reaped(root, item[0], item[1])
+                    ]
+                    while unreaped and monotonic() < deadline:
+                        sleep(0.2)
+                        unreaped = [
+                            item
+                            for item in unreaped
+                            if not _reaped(root, item[0], item[1])
+                        ]
+                    if not unreaped:
+                        reaped_pids = ", ".join(str(pid) for pid, _ in finding.zombies)
+                        return StopResult(
+                            finding_key=finding.key,
+                            method=f"SIGCHLD (zombies reaped: {reaped_pids})",
+                            stopped=(),
+                            still_alive=(),
+                            skipped=tuple(skipped),
+                        )
+                    method_prefix = "SIGCHLD+"
+            method = f"{method_prefix}SIGTERM"
             gone_on_kill: set[int] = set()
             denied: set[int] = set()
             for proc in targets:
@@ -214,7 +255,7 @@ def stop_finding(
             ]
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
             if force and survivors:
-                method = "SIGTERM+SIGKILL"
+                method = f"{method_prefix}SIGTERM+SIGKILL"
                 still_active: list[tuple[int, int]] = []
                 # Dropped here so a post-grace skip is neither stopped nor still alive.
                 # The pidfd stays in pidfds for the finally close.

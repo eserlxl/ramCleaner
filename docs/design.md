@@ -141,17 +141,25 @@ Stopping is per finding and only after approval.
   `" ".join(cmdline)`) to a graceful command, for example the Codex daemon's
   `codex app-server daemon stop`. Rules run first (split with `shlex.split`, never a shell,
   60 s timeout) without sending a signal.
-- Without a rule: SIGTERM to the listed pids, then poll `/proc/PID` every 0.2 s up to
+- Without a rule: for a `zombie` finding with recorded zombie children, `SIGCHLD` is sent to the
+  parent through its pidfd first and `/proc/PID` for each zombie child is polled every 0.2 s up to
+  2 s until it is reaped (`/proc/PID` is gone or `start_ticks` changed; state `Z` still counts as
+  unreaped). If every zombie is reaped, the parent is left running with method
+  `SIGCHLD (zombies reaped: <pids>)` (and `watch`'s follow-up notification summary says
+  `reaped N zombies`); otherwise stopping proceeds to `SIGTERM` with method `SIGCHLD+SIGTERM`
+  (`SIGCHLD+SIGTERM+SIGKILL` under `--force`). For other rules (or when zombies remain unreaped):
+  SIGTERM to the listed pids, then poll `/proc/PID` every 0.2 s up to
   `term_timeout` (default 10 s) until each pid has exited (its `/proc/PID` directory is gone, its
   `start_ticks` changed, or its state is `Z`) and report which pids are still alive. A `start_ticks`
   change during that wait is an exit. With an explicit `--force`, post-grace re-check each survivor
   and send SIGKILL only when `start_ticks` and cmdline still match the scan and the process is not
-  protected, then poll up to 2 s more. `PermissionError` on SIGTERM or SIGKILL skips that pid as not
-  permitted and continues with the remaining pids; that pid is neither stopped nor still alive.
+  protected, then poll up to 2 s more. `PermissionError` on SIGCHLD, SIGTERM or SIGKILL skips that
+  pid as not permitted and continues with the remaining pids; that pid is neither stopped nor still
+  alive.
 - Before sending any signal, a pidfd is opened for each pid and its `/proc/PID` entry is
   re-checked: same start time (`start_ticks`) and same cmdline as in the scan, caller UID match
-  from `/proc/PID/status`, and not protected. Signals (`SIGTERM` and `--force` `SIGKILL`) are sent
-  through that pidfd. After the grace period the same identity, caller UID, and protection are read
+  from `/proc/PID/status`, and not protected. Signals (`SIGCHLD`, `SIGTERM` and `--force` `SIGKILL`)
+  are sent through that pidfd. After the grace period the same identity, caller UID, and protection are read
   again before SIGKILL; a `start_ticks` or cmdline mismatch is skipped as pid reuse, a UID mismatch
   or unreadable/missing `Uid:` line in `/proc/PID/status` is skipped as not permitted, and a
   protected comm is skipped as protected. A residual exec window remains between that re-read and

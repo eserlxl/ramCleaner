@@ -28,6 +28,7 @@ class Finding:
     samples: tuple[tuple[float, int], ...] = ()
     # Hide decisions are stored under this key; empty means the finding key.
     job: str = ""
+    zombies: tuple[tuple[int, int], ...] = ()
 
     @property
     def ignore_key(self) -> str:
@@ -226,7 +227,7 @@ def detect(
         if comparable
         else set()
     )
-    zombies: dict[int, list[int]] = {}
+    zombies: dict[int, list[tuple[int, int]]] = {}
     for proc in eligible.values():
         parent = eligible.get(proc.ppid)
         if (
@@ -236,10 +237,11 @@ def detect(
             and parent is not None
             and parent.state not in ("Z", "X", "x")
         ):
-            zombies.setdefault(parent.pid, []).append(proc.pid)
+            zombies.setdefault(parent.pid, []).append((proc.pid, proc.start_ticks))
     for parent_pid, children in zombies.items():
         parent = eligible[parent_pid]
         owner, _ = resolve_owner(parent.cgroup)
+        ordered_children = tuple(sorted(children))
         # The key identifies the finding within one run.
         if boot_id is None:
             zombie_key = f"zombie:{parent.pid}:{parent.start_ticks}"
@@ -253,10 +255,11 @@ def detect(
             rss_kb=parent.rss_kb,
             swap_kb=parent.swap_kb,
             reason=f"Parent {parent.pid} ({_escape_unprintable(parent.comm)}) "
-                   f"does not reap {'zombie' if len(children) == 1 else 'zombies'} "
-                   + ", ".join(str(pid) for pid in sorted(children)),
+                   f"does not reap {'zombie' if len(ordered_children) == 1 else 'zombies'} "
+                   + ", ".join(str(pid) for pid, _ in ordered_children),
             procs=(parent,),
             job=job_key("zombie", parent),
+            zombies=ordered_children,
         ))
 
     recent = sorted(
