@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import errno
 import fcntl
 import inspect
@@ -1239,10 +1240,12 @@ class WatchTest(unittest.TestCase):
                 self.assertIn("org.kde.yakuake tab 850422", summary)
                 self.assertNotIn("still_alive", body)
                 stopped = "4 processes stopped: 10, 11, 12, 13. Method: SIGTERM."
+                # Only pids 10-13 (256 MB RAM + 64 MB swap each) count; survivor 14 does not.
+                released = "Released about 1.0 GB RAM, 256 MB swap."
                 if still_alive:
-                    body_text = f"{stopped} Still running: 14. Skipped: 16 (protected)."
+                    body_text = f"{stopped} Still running: 14. Skipped: 16 (protected). {released}"
                 else:
-                    body_text = stopped
+                    body_text = f"{stopped} {released}"
                 self.assertEqual(body, body_text)
                 self.assertIn(
                     f"org.kde.yakuake tab 850422: {body_text}",
@@ -1329,14 +1332,15 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("<5>idle-clones  "), lines)
         self.assertIn(
             f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
-            "Still running: 14.",
+            "Still running: 14. Released about 1.0 GB RAM, 256 MB swap.",
             lines,
         )
 
         rc, text = self._run_watch_to_file(_FakeStopper())
         self.assertEqual(rc, 0)
         self.assertIn(
-            f"<6>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM.",
+            f"<6>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
+            "Released about 1.0 GB RAM, 256 MB swap.",
             text.splitlines(),
         )
 
@@ -2933,6 +2937,55 @@ class FormatTest(unittest.TestCase):
             )),
             "0 processes stopped. Method: rule: app stop. "
             "Skipped: 14 (pid reused), 15 (not permitted).",
+        )
+
+    def _sized_finding(self) -> Finding:
+        def proc(pid: int, rss_kb: int, swap_kb: int) -> Proc:
+            return Proc(
+                pid=pid, ppid=1, state="S", comm="bun", cmdline=("bun",), uid=1000,
+                rss_kb=rss_kb, swap_kb=swap_kb, cpu_ticks=0, start_ticks=pid, cgroup="",
+            )
+
+        procs = (
+            proc(10, 1024 * 1024, 512 * 1024),
+            proc(11, 1536 * 1024, 640 * 1024),
+            proc(12, 4096 * 1024, 2048 * 1024),
+        )
+        return Finding(
+            key="k", rule="idle-clones", owner_label="x", pids=(10, 11, 12),
+            rss_kb=sum(p.rss_kb for p in procs), swap_kb=sum(p.swap_kb for p in procs),
+            reason="", procs=procs,
+        )
+
+    def test_format_stop_result_released_sums_only_stopped_pids(self) -> None:
+        result = StopResult("k", "SIGTERM", (10, 11), (12,), ())
+        self.assertEqual(
+            format_stop_result(result, self._sized_finding()),
+            "2 processes stopped: 10, 11. Method: SIGTERM. Still running: 12. "
+            "Released about 2.5 GB RAM, 1.1 GB swap.",
+        )
+
+    def test_format_stop_result_no_released_line_when_nothing_stopped(self) -> None:
+        result = StopResult("k", "SIGTERM", (), (10, 11), ((12, "pid reused"),))
+        text = format_stop_result(result, self._sized_finding())
+        self.assertNotIn("Released", text)
+        self.assertEqual(text, format_stop_result(result))
+
+    def test_format_stop_result_no_released_line_for_reaped_zombies(self) -> None:
+        finding = dataclasses.replace(
+            self._sized_finding(), rule="zombie", zombies=((20, 5), (21, 6)),
+        )
+        result = StopResult("k", "SIGCHLD (zombies reaped: 20, 21)", (), (), ())
+        self.assertEqual(
+            format_stop_result(result, finding),
+            "0 processes stopped. Method: SIGCHLD (zombies reaped: 20, 21).",
+        )
+
+    def test_format_stop_result_without_finding_is_unchanged(self) -> None:
+        result = StopResult("k", "SIGTERM", (10, 11), (12,), ())
+        self.assertEqual(
+            format_stop_result(result),
+            "2 processes stopped: 10, 11. Method: SIGTERM. Still running: 12.",
         )
 
 

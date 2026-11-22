@@ -171,6 +171,10 @@ Stopping is per finding and only after approval.
   SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
   skipped.
+- The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
+  ends with `Released about <RAM> RAM, <swap> swap.` when at least one pid was stopped: the sum of
+  the scan-time `rss_kb` and `swap_kb` of the stopped pids only (still-running and skipped pids are
+  not counted). A zombie stop reaped through `SIGCHLD` stops no pid and prints no such sentence.
 
 ## Interfaces
 

@@ -990,7 +990,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         cgroup_root=args.cgroup_root,
                         force=args.force,
                     )
-                    print(format_stop_result(result))
+                    print(format_stop_result(result, finding))
                     if result.method.startswith("rule") and result.still_alive:
                         # A stop rule never signals; offer SIGTERM so a rerun need not hit it again.
                         try:
@@ -1008,7 +1008,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                                 force=args.force,
                                 use_stop_rules=False,
                             )
-                            print(format_stop_result(result))
+                            print(format_stop_result(result, finding))
                     if result.still_alive:
                         exit_code = 1
                 break

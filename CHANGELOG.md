@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- After an approved stop, the `ramcleaner watch` journal line, its follow-up notification body and `ramcleaner clean`'s summary end with `Released about <RAM> RAM, <swap> swap.`, summing the scan-time RSS and swap of the pids that were actually stopped (still-running and skipped pids are not counted), so checking the freed memory no longer needs `free -m` before and after; nothing is added when no pid was stopped, such as a zombie finding reaped through `SIGCHLD`. Method, survivor and skip text, exit codes and the approval flow are unchanged.
+
 - A `defer_when_idle` configuration key (boolean, default `false`) defers `ramcleaner watch` notifications while logind reports the graphical session is idle (`IdleHint=yes`), recording history and printing findings and `session idle, will ask again` without sending notifications, stopping anything, or changing `ignored.json`, so an unlocked idle session does not hold `watch.lock` until the ask timeout; the next non-idle run asks.
 
 - When a `stop_rules` command in `ramcleaner clean` fails or leaves processes running, `clean` now asks `Send SIGTERM to the N still running? [y/N] `; only `y` or `yes` sends `SIGTERM` to exactly those surviving pids (skipping the rule, re-verified through pidfd, start time, cmdline, caller UID and protection, with `SIGKILL` only under `--force`), prints a second summary line, and exits 0 when nothing is left running and 1 otherwise. Any other answer or `EOF` sends nothing and exits 1 as before, so a stuck rule no longer forces editing `config.toml` or killing the pids by hand. `watch` is unchanged and never falls back from a rule.

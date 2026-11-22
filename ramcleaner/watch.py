@@ -45,7 +45,7 @@ def format_finding(finding: Finding) -> str:
     )
 
 
-def format_stop_result(result: StopResult) -> str:
+def format_stop_result(result: StopResult, finding: Finding | None = None) -> str:
     count = len(result.stopped)
     noun = "process" if count == 1 else "processes"
     stopped = ", ".join(str(pid) for pid in result.stopped)
@@ -57,6 +57,16 @@ def format_stop_result(result: StopResult) -> str:
     if result.skipped:
         skipped = ", ".join(f"{pid} ({reason})" for pid, reason in result.skipped)
         parts.append(f"Skipped: {skipped}.")
+    if finding is not None and result.stopped:
+        # Sizes are the scan-time figures of the processes that actually exited.
+        stopped_pids = set(result.stopped)
+        released = [proc for proc in finding.procs if proc.pid in stopped_pids]
+        if released:
+            rss_kb = sum(proc.rss_kb for proc in released)
+            swap_kb = sum(proc.swap_kb for proc in released)
+            parts.append(
+                f"Released about {format_size(rss_kb)} RAM, {format_size(swap_kb)} swap."
+            )
     return " ".join(parts)
 
 
@@ -459,7 +469,7 @@ def run_watch(
             # Journal captures stdout; the notification is transient.
             failed = bool(result.still_alive) or result.method.startswith("rule failed")
             level = _LOG_ERR if failed else _LOG_INFO
-            print(f"{_journal_prefix(level)}{finding.owner_label}: {format_stop_result(result)}")
+            print(f"{_journal_prefix(level)}{finding.owner_label}: {format_stop_result(result, finding)}")
             if result.method.startswith("SIGCHLD ("):
                 reaped = len(finding.zombies)
                 noun = "zombie" if reaped == 1 else "zombies"
@@ -468,7 +478,7 @@ def run_watch(
                 count = len(result.stopped)
                 noun = "process" if count == 1 else "processes"
                 summary = f"{finding.owner_label}: stopped {count} {noun}"
-            notifier.inform(summary, format_stop_result(result))
+            notifier.inform(summary, format_stop_result(result, finding))
             if result.still_alive:
                 exit_code = 1
 

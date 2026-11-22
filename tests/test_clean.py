@@ -1225,6 +1225,11 @@ class CleanRuleFilterTest(unittest.TestCase):
         self.assertIn("zombie ", output)
         self.assertNotIn("idle-clones", output)
         self.assertIn("1 process stopped: 20", output)
+        # clean passes the finding, so the summary names what the stopped parent held.
+        self.assertIn(
+            "1 process stopped: 20. Method: SIGTERM. Released about 0 MB RAM, 0 MB swap.",
+            output.splitlines(),
+        )
 
     def test_clean_rule_growth_with_no_growth_finding_prints_findings_none(self) -> None:
         stdout = io.StringIO()
