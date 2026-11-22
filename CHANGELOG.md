@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner report --details` and answering `d` in `ramcleaner clean` print `  stop: rule <command>` after the process rows when a configured `stop_rules` pattern matches the finding's processes, or `  stop: SIGTERM` (`  stop: SIGTERM, then SIGKILL` under `clean --force`) otherwise, so the stop method an approval would use is visible without stopping the finding.
+
 - A `growth_limits` configuration key sets a per-command `min_growth_mb` for the `growth` rule as a list of `{command = [...], min_growth_mb = N}` entries (first matching argv prefix wins), so programs that grow by design, such as databases, JVMs and language servers, can get a higher threshold while every other process is still flagged at `min_growth_mb`.
 
 - Answering `h` or `hide` at `ramcleaner clean`'s `Stop it? [y/N/d/h] ` prompt suppresses the finding's job in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>` (or `another watch is running; not hidden` if `watch.lock` is held) without stopping the finding.

@@ -464,7 +464,8 @@ class CleanTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("growth "))
         self.assertIn("648 MB RAM  64 MB swap", lines[0])
         self.assertTrue(lines[1].startswith("  10  712 MB  "))
-        self.assertEqual(lines[2:], sample_lines)
+        self.assertEqual(lines[2], "  stop: SIGTERM")
+        self.assertEqual(lines[3:], sample_lines)
 
     def test_details_escapes_command_line_and_process_name_fallback(self) -> None:
         for cmdline, expected in (

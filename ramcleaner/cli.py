@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ramcleaner import __version__
-from ramcleaner.actions import stop_finding
+from ramcleaner.actions import match_stop_rule, stop_finding
 from ramcleaner.config import Config, ConfigError, _default_config_path, load_config
 from ramcleaner.detect import (
     GROWTH_MIN_RECORDED_SCANS,
@@ -203,11 +203,24 @@ def _format_proc_command(proc: Proc) -> str:
     return " ".join(words).rstrip() or proc.comm
 
 
-def _print_finding_procs(finding: Finding) -> None:
+def _print_finding_procs(
+    finding: Finding,
+    config: Config,
+    force: bool = False,
+) -> None:
+    if finding.rule == "other-user":
+        return
     for proc in finding.procs:
         mb = (proc.rss_kb + proc.swap_kb) // 1024
         cmd = _format_proc_command(proc)
         print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
+    command = match_stop_rule(list(finding.procs), config)
+    if command is not None:
+        print(f"  stop: rule {_escape_unprintable(command)}")
+    elif force:
+        print("  stop: SIGTERM, then SIGKILL")
+    else:
+        print("  stop: SIGTERM")
 
 
 def _check_setup(run=subprocess.run, which=shutil.which) -> int:
@@ -670,7 +683,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 if hidden is not None and _active(hidden, now, boot_id):
                     print(f"  hidden by watch until {_format_until(hidden)}")
                 if args.details:
-                    _print_finding_procs(finding)
+                    _print_finding_procs(finding, config)
                 if args.growth_history and finding.rule == "growth":
                     _print_growth_samples(finding)
             if note:
@@ -692,7 +705,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     answer = ""
                 choice = answer.strip().lower()
                 if choice in ("d", "details"):
-                    _print_finding_procs(finding)
+                    _print_finding_procs(finding, config, force=args.force)
                     if finding.rule == "growth":
                         _print_growth_samples(finding)
                     continue

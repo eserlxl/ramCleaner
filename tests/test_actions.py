@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from ramcleaner.actions import StopResult, _has_exited, stop_finding
+from ramcleaner.actions import StopResult, _has_exited, match_stop_rule, stop_finding
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding
 from ramcleaner.procscan import scan_processes
@@ -633,6 +633,16 @@ class ActionsTest(unittest.TestCase):
             stop_rules=(
                 ("context-mode/start\\.mjs", "codex app-server daemon stop"),
                 ("start\\.mjs", "other-stopper stop"),
+            )
+        )
+        self.assertEqual(
+            match_stop_rule(list(self.finding.procs), config),
+            "codex app-server daemon stop",
+        )
+        self.assertIsNone(
+            match_stop_rule(
+                list(self.finding.procs),
+                Config(stop_rules=(("nonmatching", "ignore this"),)),
             )
         )
         result = self.stop(config=config)

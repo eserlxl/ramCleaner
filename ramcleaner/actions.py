@@ -80,7 +80,7 @@ def _wait_for_exit(
     return survivors
 
 
-def _match_stop_rule(targets: list[Proc], config: Config) -> str | None:
+def match_stop_rule(targets: list[Proc], config: Config) -> str | None:
     for pattern, command in config.stop_rules:
         if any(re.search(pattern, " ".join(proc.cmdline)) for proc in targets):
             return command
@@ -164,7 +164,7 @@ def stop_finding(
                 skipped=tuple(skipped),
             )
 
-        matched_command = _match_stop_rule(targets, config)
+        matched_command = match_stop_rule(targets, config)
         if matched_command is not None:
             method = f"rule: {matched_command}"
             try:

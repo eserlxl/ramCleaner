@@ -405,9 +405,15 @@ class ReportTest(unittest.TestCase):
             next(line for line in plain_lines if line.startswith("zombie ")),
         )
         self.assertNotIn(detail, plain_lines)
+        self.assertNotIn("  stop: SIGTERM", plain_lines)
         self.assertEqual(
             flagged_lines,
-            [*plain_lines[: zombie_at + 1], detail, *plain_lines[zombie_at + 1 :]],
+            [
+                *plain_lines[: zombie_at + 1],
+                detail,
+                "  stop: SIGTERM",
+                *plain_lines[zombie_at + 1 :],
+            ],
         )
         self.assertNotIn("\x1b", flagged.getvalue())
         self.assertNotIn("\x9b", flagged.getvalue())
@@ -1597,6 +1603,226 @@ class CheckTest(unittest.TestCase):
             self.assertNotIn("session: codex", out)
             self.assertNotIn("not found on the systemd user session PATH", out)
             self.assertNotIn(("codex", "/opt/session"), self.which_calls)
+
+
+class DetailsStopMethodTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        environment = patch.dict(
+            os.environ,
+            {
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        self.proc_root, self.cgroup_root = build_tree(
+            self.root,
+            [
+                {
+                    "pid": pid,
+                    "ppid": 1,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                }
+                for pid in range(10, 15)
+            ],
+        )
+
+    def _write_config(self, text: str) -> None:
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text(text, encoding="utf-8")
+
+    def _run_report(self, *extra: str) -> str:
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            patch("ramcleaner.actions.subprocess.run") as mock_run,
+            patch("ramcleaner.actions.signal.pidfd_send_signal") as mock_signal,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "report",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--interval",
+                    "0",
+                    *extra,
+                ]
+            )
+        self.assertEqual(rc, 0)
+        mock_stop.assert_not_called()
+        mock_run.assert_not_called()
+        mock_signal.assert_not_called()
+        return stdout.getvalue()
+
+    def _run_clean_details(self, *extra: str) -> str:
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["d", "n"]),
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            patch("ramcleaner.actions.subprocess.run") as mock_run,
+            patch("ramcleaner.actions.signal.pidfd_send_signal") as mock_signal,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--interval",
+                    "0",
+                    *extra,
+                ]
+            )
+        self.assertEqual(rc, 0)
+        mock_stop.assert_not_called()
+        mock_run.assert_not_called()
+        mock_signal.assert_not_called()
+        return stdout.getvalue()
+
+    def test_matching_stop_rule_prints_rule_command(self) -> None:
+        self._write_config(
+            "stop_rules = [\n"
+            '  ["nonmatching", "systemctl --user stop wrong.service"],\n'
+            '  ["/usr/bin/bun /opt/context-mode/start\\\\.mjs", "systemctl --user stop codex.service"],\n'
+            "]\n"
+        )
+        report_out = self._run_report("--details")
+        self.assertIn("  stop: rule systemctl --user stop codex.service\n", report_out)
+        self.assertNotIn("  stop: SIGTERM", report_out)
+        report_lines = report_out.splitlines()
+        last_proc = report_lines.index("  14  300 MB  /usr/bin/bun /opt/context-mode/start.mjs")
+        self.assertEqual(
+            report_lines[last_proc + 1],
+            "  stop: rule systemctl --user stop codex.service",
+        )
+
+        clean_out = self._run_clean_details()
+        self.assertIn("  stop: rule systemctl --user stop codex.service\n", clean_out)
+        self.assertNotIn("  stop: SIGTERM", clean_out)
+
+        clean_force_out = self._run_clean_details("--force")
+        self.assertIn("  stop: rule systemctl --user stop codex.service\n", clean_force_out)
+        self.assertNotIn("SIGKILL", clean_force_out)
+
+    def test_nonmatching_stop_rule_prints_sigterm(self) -> None:
+        self._write_config(
+            'stop_rules = [["nonmatching", "systemctl --user stop other.service"]]\n'
+        )
+        report_out = self._run_report("--details")
+        self.assertIn("  stop: SIGTERM\n", report_out)
+        self.assertNotIn("  stop: rule", report_out)
+
+        clean_out = self._run_clean_details()
+        self.assertIn("  stop: SIGTERM\n", clean_out)
+        self.assertNotIn("SIGKILL", clean_out)
+
+        clean_force_out = self._run_clean_details("--force")
+        self.assertIn("  stop: SIGTERM, then SIGKILL\n", clean_force_out)
+
+    def test_stop_rule_command_with_control_characters_is_escaped(self) -> None:
+        self._write_config(
+            'stop_rules = [["start\\\\.mjs", "stopper --tag=\\u001b[2J\\u009b"]]\n'
+        )
+        for output in (self._run_report("--details"), self._run_clean_details()):
+            self.assertIn(r"  stop: rule stopper --tag=\x1b[2J\x9b" + "\n", output)
+            self.assertNotIn("\x1b", output)
+            self.assertNotIn("\x9b", output)
+
+    def test_without_details_no_stop_line_appears(self) -> None:
+        self.assertNotIn("stop:", self._run_report())
+        self._write_config(
+            'stop_rules = [["start\\\\.mjs", "systemctl --user stop codex.service"]]\n'
+        )
+        self.assertNotIn("stop:", self._run_report())
+
+    def test_other_user_rows_print_no_stop_line(self) -> None:
+        other_uid = 0 if os.getuid() != 0 else 65534
+        proc_root, cgroup_root = build_tree(
+            self.root / "other",
+            [
+                {
+                    "pid": 50,
+                    "ppid": 1,
+                    "comm": "postgres",
+                    "cmdline": ("/usr/bin/postgres", "-D", "/var/lib/postgres/data"),
+                    "uid": other_uid,
+                    "rss_kb": 600 * 1024,
+                    "cgroup": "/system.slice/postgres.service",
+                },
+            ],
+        )
+        self._write_config(
+            'stop_rules = [["postgres", "systemctl stop postgres.service"]]\n'
+        )
+        stdout = io.StringIO()
+        with (
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+            patch(
+                "ramcleaner.watch.pwd.getpwuid",
+                return_value=SimpleNamespace(pw_name="postgres"),
+            ),
+        ):
+            rc = main(
+                [
+                    "report",
+                    "--details",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--interval",
+                    "0",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("Other users (information only):\n", stdout.getvalue())
+        self.assertNotIn("stop:", stdout.getvalue())
+
+        other_finding = detect_module.Finding(
+            key="other-user:/system.slice/postgres.service",
+            rule="other-user",
+            owner_label="postgres.service",
+            pids=(50,),
+            rss_kb=600 * 1024,
+            swap_kb=0,
+            reason="held by postgres; information only, not stopped",
+            procs=tuple(scan_processes(proc_root, all_users=True)[1].values()),
+        )
+        direct_out = io.StringIO()
+        with redirect_stdout(direct_out):
+            cli_module._print_finding_procs(
+                other_finding,
+                cli_module.Config(
+                    stop_rules=(("postgres", "systemctl stop postgres.service"),)
+                ),
+            )
+        self.assertEqual(direct_out.getvalue(), "")
 
 
 if __name__ == "__main__":
