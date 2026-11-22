@@ -170,6 +170,20 @@ class ProcscanTest(unittest.TestCase):
             procs = scan_processes(proc_root=proc_root, uid=1000)
             self.assertEqual(set(procs.keys()), {10})
 
+    def test_pid_vanishing_after_status_read_is_skipped(self) -> None:
+        for missing in ("stat", "cmdline", "cgroup"):
+            with self.subTest(missing=missing), tempfile.TemporaryDirectory() as tmp:
+                proc_root, _ = build_tree(
+                    tmp,
+                    [
+                        {"pid": 10, "comm": "alive", "uid": 1000},
+                        {"pid": 11, "comm": "vanished", "uid": 1000},
+                    ],
+                )
+                (proc_root / f"11/{missing}").unlink()
+                procs = scan_processes(proc_root=proc_root, uid=1000)
+                self.assertEqual(set(procs.keys()), {10})
+
     def test_uid_filter_and_kernel_thread_without_vmrss(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(
