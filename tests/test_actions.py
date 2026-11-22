@@ -510,6 +510,27 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(11, signal.SIGTERM)])
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_scanned_protected_comm_is_skipped(self) -> None:
+        finding = replace(
+            self.finding,
+            procs=(replace(self.procs[10], comm="kwin_wayland"), self.procs[11]),
+        )
+        for force in (False, True):
+            with self.subTest(force=force):
+                self._reset_stop_tracking()
+                for spec in self.specs:
+                    write_proc(self.proc_root, spec)
+                if force:
+                    self.ignore_sigterm.add(10)
+
+                result = self.stop(finding, force=force)
+                self.assertEqual(result.stopped, (11,))
+                self.assertEqual(result.still_alive, ())
+                self.assertEqual(result.skipped, ((10, "protected"),))
+                self.assertNotIn(10, [pid for pid, _ in self.signals])
+                self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+                self._assert_stop_partition(result)
+
     def test_cgroup_marked_oomd_spared_between_scan_and_stop_is_skipped(self) -> None:
         spared_dir = self.cgroup_root / self.specs[0]["cgroup"].lstrip("/")
 
@@ -1211,8 +1232,6 @@ class ActionsTest(unittest.TestCase):
 
     def test_foreign_scanned_uid_skips_as_not_permitted(self) -> None:
         foreign_uid = os.getuid() + 1000
-        write_proc(self.proc_root, {**self.specs[0], "uid": foreign_uid})
-        write_proc(self.proc_root, {**self.specs[1], "uid": foreign_uid})
         foreign_procs = (
             replace(self.procs[10], uid=foreign_uid),
             replace(self.procs[11], uid=foreign_uid),
