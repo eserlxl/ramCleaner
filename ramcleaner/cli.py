@@ -519,6 +519,9 @@ def _hide_from_clean(
     config: Config,
     proc_root: str | Path,
 ) -> None:
+    if config.ignore_for_hours == 0:
+        print("not hidden (ignore_for_hours = 0)")
+        return
     history_path = Path(history_file)
     state_dir = history_path.parent
     ignored_path = state_dir / "ignored.json"

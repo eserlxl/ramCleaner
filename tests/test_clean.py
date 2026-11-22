@@ -722,6 +722,38 @@ class CleanHideTest(unittest.TestCase):
                 self.assertEqual(load_ignored(self.ignored_file), {expected_key: expected_until})
                 self.assertIn(f"hidden from watch until {expected_iso}\n", stdout.getvalue())
 
+    def test_hide_when_ignore_for_hours_zero_writes_nothing_and_does_not_stop(self) -> None:
+        config_path = self.root / "config" / "ramcleaner" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("ignore_for_hours = 0\n", encoding="utf-8")
+        expected_key = "idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))"
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="h") as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+        mock_stop.assert_not_called()
+        self.assertIn("not hidden (ignore_for_hours = 0)\n", stdout.getvalue())
+        self.assertNotIn("hidden from watch until", stdout.getvalue())
+        self.assertNotIn(expected_key, load_ignored(self.ignored_file))
+
     def test_hide_prompts_next_finding_and_writes_job_key_not_finding_key(self) -> None:
         first = Finding(
             key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
