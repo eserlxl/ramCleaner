@@ -166,8 +166,11 @@ Stopping is per finding and only after approval.
   and command of each finding's processes. While fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on stderr says growth checks need 4 and
   zombie checks need 1.
-- `ramcleaner clean [--force]` — the findings, asking `Stop it? [y/N/d] ` for each one in turn
-  (`d` lists the finding's processes, and a growth finding's samples, and asks again) and stopping
+- `ramcleaner clean [--force]` — the findings, asking `Stop it? [y/N/d/h] ` for each one in turn
+  (`d` lists the finding's processes, and a growth finding's samples, and asks again; `h` hides
+  the finding's job from `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and
+  prints `hidden from watch until <local time>`, or `another watch is running; not hidden` if the
+  lock is held, without stopping the finding) and stopping
   each approved finding before moving to the next. Refuses with exit 2 if stdin is not a tty;
   exits 0 when nothing is approved or every approved stop leaves no survivors, and 1 if any
   survivor remains. Prints the same short-history note as `report`.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import fcntl
 import io
 import json
 import os
@@ -16,6 +17,7 @@ import ramcleaner.detect as detect_module
 from ramcleaner.actions import StopResult
 from ramcleaner.cli import main
 from ramcleaner.detect import Finding, format_size
+from ramcleaner.watch import load_ignored
 from tests.fakeproc import build_tree, write_proc
 
 
@@ -214,7 +216,7 @@ class CleanTest(unittest.TestCase):
                 ):
                     rc = main(argv)
                 self.assertEqual(rc, 0)
-                mock_input.assert_called_once_with("Stop it? [y/N/d] ")
+                mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
                 self.assertEqual(mock_stop.call_count, 1)
                 self.assertEqual(mock_stop.call_args.args[1].term_timeout, 7)
                 self.assertEqual(mock_stop.call_args.kwargs["force"], force)
@@ -256,7 +258,7 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d] ")] * 3)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 3)
         self.assertEqual(mock_stop.call_count, 1)
         self.assertIs(mock_stop.call_args.args[0], second)
 
@@ -288,7 +290,7 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        mock_input.assert_called_once_with("Stop it? [y/N/d] ")
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
         self.assertNotIn("Note:", stderr_at_prompts[0])
         mock_stop.assert_not_called()
         self.assertIn("idle-clones", stdout.getvalue())
@@ -405,8 +407,8 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(mock_input.call_count, 2)
         mock_input.assert_has_calls(
             [
-                call("Stop it? [y/N/d] "),
-                call("Stop it? [y/N/d] "),
+                call("Stop it? [y/N/d/h] "),
+                call("Stop it? [y/N/d/h] "),
             ]
         )
         mock_stop.assert_not_called()
@@ -639,6 +641,187 @@ class CleanTest(unittest.TestCase):
         mock_stop.assert_called_once()
         finding = mock_stop.call_args.args[0]
         self.assertEqual(finding.pids, (10, 11, 12, 13, 14))
+
+
+class CleanHideTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state_dir = self.root / "state" / "ramcleaner"
+        self.ignored_file = self.state_dir / "ignored.json"
+        environment = patch.dict(
+            os.environ,
+            {
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        self.proc_root, self.cgroup_root = build_tree(
+            self.root,
+            [
+                {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 100 * 1024,
+                    "start_ticks": 100,
+                }
+                for pid in range(10, 15)
+            ],
+        )
+
+    def test_hide_writes_ignore_key_with_configured_expiry_without_stopping(self) -> None:
+        config_path = self.root / "config" / "ramcleaner" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("ignore_for_hours = 6\n", encoding="utf-8")
+        now = 1_700_000_000.0
+        expected_until = now + 6 * 3600
+        expected_iso = datetime.fromtimestamp(expected_until).isoformat(timespec="seconds")
+        expected_key = "idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))"
+
+        for answer in ("h", "HIDE"):
+            with self.subTest(answer=answer):
+                self.ignored_file.unlink(missing_ok=True)
+                stdout = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.time.time", return_value=now),
+                    patch("builtins.input", return_value=answer) as mock_input,
+                    patch("ramcleaner.cli.stop_finding") as mock_stop,
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(
+                        [
+                            "clean",
+                            "--interval",
+                            "0",
+                            "--proc-root",
+                            str(self.proc_root),
+                            "--cgroup-root",
+                            str(self.cgroup_root),
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+                mock_stop.assert_not_called()
+                self.assertEqual(load_ignored(self.ignored_file), {expected_key: expected_until})
+                self.assertIn(f"hidden from watch until {expected_iso}\n", stdout.getvalue())
+
+    def test_hide_prompts_next_finding_and_writes_job_key_not_finding_key(self) -> None:
+        first = Finding(
+            key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
+            rule="idle-clones",
+            owner_label="first owner",
+            pids=(10,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
+        )
+        second = Finding(
+            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('b.mjs',))",
+            rule="idle-clones",
+            owner_label="second owner",
+            pids=(11,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('b.mjs',))",
+        )
+        now = 1_700_000_000.0
+        expected_until = now + 24 * 3600
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[first, second]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", side_effect=["h", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 2)
+        mock_stop.assert_not_called()
+        stored = load_ignored(self.ignored_file)
+        self.assertEqual(stored, {first.ignore_key: expected_until})
+        self.assertNotIn(first.key, stored)
+
+    def test_hide_when_lock_held_writes_nothing_and_prompts_next_finding(self) -> None:
+        first = Finding(
+            key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
+            rule="idle-clones",
+            owner_label="first owner",
+            pids=(10,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
+        )
+        second = Finding(
+            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('b.mjs',))",
+            rule="idle-clones",
+            owner_label="second owner",
+            pids=(11,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('b.mjs',))",
+        )
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.state_dir / "watch.lock"
+        stdout = io.StringIO()
+        with lock_path.open("w", encoding="utf-8") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with (
+                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                patch("ramcleaner.cli.detect", return_value=[first, second]),
+                patch("builtins.input", side_effect=["h", "n"]) as mock_input,
+                patch("ramcleaner.cli.stop_finding") as mock_stop,
+                redirect_stdout(stdout),
+                redirect_stderr(io.StringIO()),
+            ):
+                rc = main(
+                    [
+                        "clean",
+                        "--interval",
+                        "0",
+                        "--proc-root",
+                        str(self.proc_root),
+                        "--cgroup-root",
+                        str(self.cgroup_root),
+                    ]
+                )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertFalse(self.ignored_file.exists())
+        self.assertIn("another watch is running; not hidden\n", stdout.getvalue())
 
 
 if __name__ == "__main__":

@@ -480,6 +480,36 @@ def _format_until(value: float | dict[str, str]) -> str:
         return str(value)
 
 
+def _hide_from_clean(
+    history_file: str | Path,
+    finding: Finding,
+    config: Config,
+    proc_root: str | Path,
+) -> None:
+    history_path = Path(history_file)
+    state_dir = history_path.parent
+    ignored_path = state_dir / "ignored.json"
+    state_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = state_dir / "watch.lock"
+    with lock_path.open("a", encoding="utf-8") as lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("another watch is running; not hidden")
+            return
+        ignored = load_ignored(ignored_path)
+        now = time.time()
+        until = now + config.ignore_for_hours * 3600
+        ignored[finding.ignore_key] = until
+        save_ignored(
+            ignored_path,
+            ignored,
+            now,
+            read_boot_id(proc_root),
+        )
+    print(f"hidden from watch until {_format_until(until)}")
+
+
 def _scan_and_detect(
     args: argparse.Namespace,
     config: Config,
@@ -657,7 +687,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             print(format_finding(finding))
             while True:
                 try:
-                    answer = input("Stop it? [y/N/d] ")
+                    answer = input("Stop it? [y/N/d/h] ")
                 except EOFError:
                     answer = ""
                 choice = answer.strip().lower()
@@ -666,6 +696,14 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     if finding.rule == "growth":
                         _print_growth_samples(finding)
                     continue
+                if choice in ("h", "hide"):
+                    _hide_from_clean(
+                        args.history_file,
+                        finding,
+                        config,
+                        args.proc_root,
+                    )
+                    break
                 if choice in ("y", "yes"):
                     result = stop_finding(
                         finding,

@@ -21,7 +21,7 @@ Run the commands in this same shell so `$T` stays set and they keep that `XDG_CO
 
 ## 1. Report and clean
 
-From the repository root. At each `Stop it? [y/N/d] ` prompt, answer `n` so `clean` skips the finding and stops nothing:
+From the repository root. At each `Stop it? [y/N/d/h] ` prompt, answer `n` so `clean` skips the finding and stops nothing:
 
 ```sh
 ./bin/ramcleaner report --history-file "$T"/history.json
