@@ -1749,6 +1749,54 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
         self.assertFalse(self.history_file.exists())
 
+    def test_ignored_clear_key_accepts_escaped_key(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        later = 9_999_999_999.0
+        stored = {
+            "idle-clones:cmd\targ": later,
+            "idle-clones:keep": later + 10.0,
+        }
+        self.ignored_file.write_text(json.dumps(stored), encoding="utf-8")
+
+        rc = main(
+            [
+                "ignored",
+                "--history-file",
+                str(self.history_file),
+                "--clear-key",
+                "idle-clones:cmd\\x09arg",
+            ]
+        )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            load_ignored(self.ignored_file),
+            {"idle-clones:keep": later + 10.0},
+        )
+
+        ambiguous = {
+            "ambiguous:\t\t": later,
+            "ambiguous:\t\\x09": later,
+        }
+        self.ignored_file.write_text(json.dumps(ambiguous), encoding="utf-8")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            rc = main(
+                [
+                    "ignored",
+                    "--history-file",
+                    str(self.history_file),
+                    "--clear-key",
+                    "ambiguous:\\x09\\x09",
+                ]
+            )
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            stderr.getvalue().strip(),
+            "no such suppression: ambiguous:\\x09\\x09",
+        )
+        self.assertEqual(load_ignored(self.ignored_file), ambiguous)
+
     def test_ignored_uses_default_history_file(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_text(

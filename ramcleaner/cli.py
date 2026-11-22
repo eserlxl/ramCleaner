@@ -377,16 +377,18 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     save_ignored(ignored_path, {}, 0.0)
                     return 0
                 ignored = load_ignored(ignored_path)
-                # shortcut: keys are matched as stored, so a key containing control
-                # characters (shown escaped by the listing) cannot be typed back,
-                # upgrade when the listing prints a copyable key.
+                # Accept the escaped key printed by the listing when it uniquely matches.
                 key = args.clear_key
                 if key not in ignored:
-                    print(
-                        f"no such suppression: {_escape_unprintable(key)}",
-                        file=sys.stderr,
-                    )
-                    return 1
+                    matches = [k for k in ignored if _escape_unprintable(k) == key]
+                    if len(matches) == 1:
+                        key = matches[0]
+                    else:
+                        print(
+                            f"no such suppression: {_escape_unprintable(key)}",
+                            file=sys.stderr,
+                        )
+                        return 1
                 ignored.pop(key)
                 save_ignored(
                     ignored_path,

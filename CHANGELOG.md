@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ramcleaner ignored --clear-key` now accepts the escaped key printed by the listing when it unambiguously matches one stored suppression.
 - `make install` now writes the exact `BINDIR` into the systemd user units when the install prefix contains `&`, `|` or `\`, instead of leaving `@BINDIR@` in `ExecStart` or failing.
 - Foreign account names in other-user report rows and warning reasons now escape terminal control characters.
 - `ramcleaner report` no longer hangs when a `/proc` snapshot observes a cyclic `ppid` chain among processes in one owner cgroup.
