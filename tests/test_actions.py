@@ -114,12 +114,13 @@ class ActionsTest(unittest.TestCase):
         *,
         check: bool = False,
         timeout: int = 60,
-    ) -> None:
+    ) -> subprocess.CompletedProcess:
         self.runs.append((argv, check, timeout))
         for pid in self.finding.pids:
             pid_dir = self.proc_root / str(pid)
             if pid_dir.exists():
                 shutil.rmtree(pid_dir)
+        return subprocess.CompletedProcess(argv, 0)
 
     def stop(
         self,
@@ -587,8 +588,9 @@ class ActionsTest(unittest.TestCase):
             *,
             check: bool = False,
             timeout: int = 60,
-        ) -> None:
+        ) -> subprocess.CompletedProcess:
             self.runs.append((argv, check, timeout))
+            return subprocess.CompletedProcess(argv, 0)
 
         def sleep(seconds: float) -> None:
             self.fake_sleep(seconds)
@@ -685,8 +687,9 @@ class ActionsTest(unittest.TestCase):
             *,
             check: bool = False,
             timeout: int = 60,
-        ) -> None:
+        ) -> subprocess.CompletedProcess:
             self.runs.append((argv, check, timeout))
+            return subprocess.CompletedProcess(argv, 0)
 
         result = stop_finding(
             self.finding,
@@ -705,6 +708,32 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, ())
         self.assertEqual(self.signals, [])
         self.assertEqual(self.runs, [(["codex", "stop"], False, 60)])
+        self._assert_stop_partition(result)
+
+    def test_stop_rule_nonzero_exit_is_reported_as_failed(self) -> None:
+        def run(
+            argv: list[str],
+            *,
+            check: bool = False,
+            timeout: int = 60,
+        ) -> subprocess.CompletedProcess:
+            self.runs.append((argv, check, timeout))
+            return subprocess.CompletedProcess(argv, 3)
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1, stop_rules=(("start\\.mjs", "codex stop"),)),
+            proc_root=self.proc_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "rule failed: codex stop (exit status 3)")
+        self.assertEqual(result.still_alive, (10, 11))
+        self.assertEqual(self.signals, [])
         self._assert_stop_partition(result)
 
     def test_pid_missing_from_scan_is_never_signaled(self) -> None:

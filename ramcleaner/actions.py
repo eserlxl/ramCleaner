@@ -168,7 +168,9 @@ def stop_finding(
         if matched_command is not None:
             method = f"rule: {matched_command}"
             try:
-                run(shlex.split(matched_command), check=False, timeout=60)
+                completed = run(shlex.split(matched_command), check=False, timeout=60)
+                if completed.returncode != 0:
+                    method = f"rule failed: {matched_command} (exit status {completed.returncode})"
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 # A missing or hung stop command must not abort the remaining findings.
                 method = f"rule failed: {matched_command} ({exc})"
