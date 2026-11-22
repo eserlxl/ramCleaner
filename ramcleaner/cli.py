@@ -305,10 +305,26 @@ def _print_history_state(config: Config, proc_root: str | Path = "/proc") -> Non
     print(f"history: {n} watch scans in the last {config.history_hours} h, last at {last}{more}")
 
 
+def _example_config_candidates(package_file: str | Path = __file__) -> list[Path]:
+    resolved = Path(package_file).resolve()
+    share_path = (
+        resolved.parents[3] / "share" / "ramcleaner" / "config.example.toml"
+        if len(resolved.parents) > 3
+        else resolved.parent / "share" / "ramcleaner" / "config.example.toml"
+    )
+    source_path = (
+        resolved.parents[1] / "config.example.toml"
+        if len(resolved.parents) > 1
+        else resolved.parent / "config.example.toml"
+    )
+    return [share_path, source_path]
+
+
 def _check_setup(
     run=subprocess.run,
     which=shutil.which,
     proc_root: str | Path = "/proc",
+    example_paths: Sequence[Path | str] | None = None,
 ) -> int:
     failed = False
     config_path = _default_config_path()
@@ -321,6 +337,21 @@ def _check_setup(
     else:
         state = "found" if config_path.exists() else "not found, using defaults"
         print(f"config: {_escape_unprintable(str(config_path))} ({state})")
+        if not config_path.exists():
+            candidates = (
+                _example_config_candidates()
+                if example_paths is None
+                else example_paths
+            )
+            for candidate in candidates:
+                candidate_path = Path(candidate)
+                if candidate_path.exists():
+                    example_str = _escape_unprintable(str(candidate_path))
+                    config_str = _escape_unprintable(str(config_path))
+                    print(
+                        f"config:   start from {example_str} (copy it to {config_str})"
+                    )
+                    break
         defaults = Config()
         for field in dataclasses.fields(Config):
             value = getattr(config, field.name)

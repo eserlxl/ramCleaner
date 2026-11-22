@@ -21,7 +21,7 @@ import ramcleaner
 import ramcleaner.actions as actions_module
 import ramcleaner.cli as cli_module
 import ramcleaner.detect as detect_module
-from ramcleaner.cli import _check_setup, main
+from ramcleaner.cli import _check_setup, _example_config_candidates, main
 from ramcleaner.detect import format_size
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
@@ -1257,9 +1257,11 @@ class CheckTest(unittest.TestCase):
     def test_everything_present_exits_zero(self) -> None:
         rc, out = self._check()
         self.assertEqual(rc, 0)
+        example = Path(cli_module.__file__).resolve().parents[1] / "config.example.toml"
         self.assertEqual(
             out,
             f"config: {self.config_file} (not found, using defaults)\n"
+            f"config:   start from {example} (copy it to {self.config_file})\n"
             f"history: {self.root / 'state' / 'ramcleaner' / 'history.json'} (no watch scans recorded yet)\n"
             "notify-send: /usr/bin/notify-send\n"
             "zenity: /usr/bin/zenity\n"
@@ -1764,7 +1766,11 @@ class CheckConfigValuesTest(unittest.TestCase):
         with redirect_stdout(stdout):
             rc = _check_setup(run=run, which=which)
         out = stdout.getvalue()
-        values = [line for line in out.splitlines() if line.startswith("config:   ")]
+        values = [
+            line
+            for line in out.splitlines()
+            if line.startswith("config:   ") and " = " in line
+        ]
         return rc, values, out
 
     def test_overridden_values_printed_in_field_order(self) -> None:
@@ -1792,8 +1798,10 @@ class CheckConfigValuesTest(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertEqual(values, [])
+        example = Path(cli_module.__file__).resolve().parents[1] / "config.example.toml"
+        hint = f"config:   start from {example} (copy it to {self.config_file})\n"
         self.assertEqual(
-            default_out.replace("(found)", "(not found, using defaults)"),
+            default_out.replace("(found)\n", f"(not found, using defaults)\n{hint}"),
             missing_out,
         )
 
@@ -2426,6 +2434,94 @@ class DetailsStopMethodTest(unittest.TestCase):
         self.assertEqual(rc_other, 0)
         self.assertIn("Other users (information only):", stdout_other.getvalue())
         self.assertIn("Findings: none", stdout_other.getvalue())
+
+
+class CheckExampleConfigTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_dir = self.root / "config" / "ramcleaner"
+        self.config_file = self.config_dir / "config.toml"
+        self.example_file = self.root / "share" / "ramcleaner" / "config.example.toml"
+        self.example_file.parent.mkdir(parents=True, exist_ok=True)
+        self.example_file.write_text("# example config\n", encoding="utf-8")
+        environment = patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _check(
+        self,
+        example_paths: list[Path] | None = None,
+    ) -> tuple[int, str]:
+        def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            # notify-send --help must advertise --action or check fails.
+            stdout = "  -A, --action=[NAME=]Text\n" if "--help" in argv else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout, stderr="")
+
+        def which(name: str, path: str | None = None) -> str | None:
+            return f"/usr/bin/{name}"
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = _check_setup(
+                run=run,
+                which=which,
+                example_paths=example_paths,
+            )
+        return rc, stdout.getvalue()
+
+    def test_missing_config_with_existing_example(self) -> None:
+        self.assertFalse(self.config_file.exists())
+        self.assertTrue(self.example_file.exists())
+        rc, out = self._check(example_paths=[self.example_file])
+        self.assertEqual(rc, 0)
+        hint = (
+            f"config:   start from {self.example_file} "
+            f"(copy it to {self.config_file})\n"
+        )
+        self.assertIn(
+            f"config: {self.config_file} (not found, using defaults)\n{hint}",
+            out,
+        )
+
+    def test_missing_config_with_no_example(self) -> None:
+        missing_example = self.root / "missing" / "config.example.toml"
+        self.assertFalse(self.config_file.exists())
+        self.assertFalse(missing_example.exists())
+        rc, out = self._check(example_paths=[missing_example])
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"config: {self.config_file} (not found, using defaults)\n",
+            out,
+        )
+        self.assertNotIn("start from", out)
+
+    def test_existing_config(self) -> None:
+        self.config_dir.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text("# user config\n", encoding="utf-8")
+        self.assertTrue(self.config_file.exists())
+        rc, out = self._check(example_paths=[self.example_file])
+        self.assertEqual(rc, 0)
+        self.assertIn(f"config: {self.config_file} (found)\n", out)
+        self.assertNotIn("start from", out)
+
+    def test_example_config_candidates_installed_prefix(self) -> None:
+        fake_cli = Path("/opt/PREFIX/lib/ramcleaner/ramcleaner/cli.py")
+        candidates = _example_config_candidates(fake_cli)
+        expected = Path("/opt/PREFIX/share/ramcleaner/config.example.toml")
+        self.assertEqual(candidates[0], expected)
+        self.assertIn(expected, candidates)
+        self.assertEqual(
+            candidates,
+            [
+                expected,
+                Path("/opt/PREFIX/lib/ramcleaner/config.example.toml"),
+            ],
+        )
 
 
 if __name__ == "__main__":
