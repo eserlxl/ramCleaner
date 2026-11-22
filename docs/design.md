@@ -182,7 +182,10 @@ Stopping is per finding and only after approval.
   non-empty value, it prints a `display:` warning. When the systemd user session's `XDG_CONFIG_HOME`
   or `XDG_STATE_HOME` gives the timer a different config or state directory than the shell, it
   prints a `session:` warning naming both paths (why `report` and `ignored` can show no watch
-  history); this warning never changes the exit status. Exits 1 when `config.toml` is invalid or
+  history); this warning never changes the exit status. It also prints a `session:` warning when
+  a `stop_rules` executable, `notify-send` or `zenity` is not found on the systemd user session
+  `PATH`, and a `timer:` warning when the timer is active but `is-enabled` is not `enabled`, so it
+  is not started at next login; neither warning changes the exit status. Exits 1 when `config.toml` is invalid or
   unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when
   only warnings were printed.
   Never scans processes, sends notifications, or reads or creates state files.
