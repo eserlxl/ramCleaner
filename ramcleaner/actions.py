@@ -110,6 +110,7 @@ def stop_finding(
     proc_root: str | Path = "/proc",
     cgroup_root: str | Path = "/sys/fs/cgroup",
     force: bool = False,
+    use_stop_rules: bool = True,
     pidfd_open: Callable[[int], int] = os.pidfd_open,
     send_signal: Callable[[int, int], Any] = signal.pidfd_send_signal,
     close: Callable[[int], Any] = os.close,
@@ -187,7 +188,8 @@ def stop_finding(
                 skipped=tuple(skipped),
             )
 
-        matched_command = match_stop_rule(targets, config)
+        # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
+        matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
             method = f"rule: {matched_command}"
             try:

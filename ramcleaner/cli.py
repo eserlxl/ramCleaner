@@ -991,6 +991,24 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         force=args.force,
                     )
                     print(format_stop_result(result))
+                    if result.method.startswith("rule") and result.still_alive:
+                        # A stop rule never signals; offer SIGTERM so a rerun need not hit it again.
+                        try:
+                            follow_up = input(
+                                f"Send SIGTERM to the {len(result.still_alive)} still running? [y/N] "
+                            )
+                        except EOFError:
+                            follow_up = ""
+                        if follow_up.strip().lower() in ("y", "yes"):
+                            result = stop_finding(
+                                dataclasses.replace(finding, pids=result.still_alive),
+                                config,
+                                proc_root=args.proc_root,
+                                cgroup_root=args.cgroup_root,
+                                force=args.force,
+                                use_stop_rules=False,
+                            )
+                            print(format_stop_result(result))
                     if result.still_alive:
                         exit_code = 1
                 break

@@ -769,6 +769,32 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.runs, [(["codex", "stop"], False, 60)])
         self._assert_stop_partition(result)
 
+    def test_use_stop_rules_false_skips_matching_rule_and_sends_sigterm(self) -> None:
+        def run(argv, **kwargs):
+            self.fail(f"stop rule ran despite use_stop_rules=False: {argv}")
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1, stop_rules=(("start\\.mjs", "codex stop"),)),
+            proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
+            use_stop_rules=False,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "SIGTERM")
+        self.assertEqual(result.stopped, (10, 11))
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.signals, [(10, signal.SIGTERM), (11, signal.SIGTERM)])
+        # Each SIGTERM went through a pidfd opened for that pid.
+        self.assertEqual(sorted(self.token_to_pid.values()), [10, 11])
+        self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+        self._assert_stop_partition(result)
+
     def test_stop_rule_nonzero_exit_is_reported_as_failed(self) -> None:
         def run(
             argv: list[str],

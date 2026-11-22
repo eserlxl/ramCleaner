@@ -17,6 +17,7 @@ import ramcleaner.detect as detect_module
 from ramcleaner.actions import StopResult
 from ramcleaner.cli import main
 from ramcleaner.detect import Finding, format_size
+from ramcleaner.procscan import scan_processes
 from ramcleaner.watch import load_ignored
 from tests.fakeproc import build_tree, write_proc
 
@@ -383,6 +384,117 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         mock_stop.assert_called_once()
         self.assertIn("14", stdout.getvalue())
+
+    def _clean_argv(self) -> list[str]:
+        return [
+            "clean",
+            "--interval",
+            "0",
+            "--proc-root",
+            str(self.proc_root),
+            "--cgroup-root",
+            str(self.cgroup_root),
+        ]
+
+    def test_rule_survivors_and_yes_send_sigterm_follow_up_to_survivors_only(self) -> None:
+        procs = scan_processes(self.proc_root)
+        finding = Finding(
+            "codex", "idle-clones", "codex owner", (10, 11, 12), 3 * 1024, 0, "idle",
+            procs=(procs[10], procs[11], procs[12]),
+        )
+        rule_result = StopResult(
+            finding_key=finding.key,
+            method="rule failed: codex stop (exit status 1)",
+            stopped=(10,),
+            still_alive=(11, 12),
+            skipped=(),
+        )
+        for answer, force in (("y", False), ("YES", True)):
+            for follow_up, expected_rc in (
+                (
+                    StopResult(finding.key, "SIGTERM", (11, 12), (), ()),
+                    0,
+                ),
+                (
+                    StopResult(finding.key, "SIGTERM", (11,), (12,), ()),
+                    1,
+                ),
+            ):
+                with self.subTest(answer=answer, force=force, expected_rc=expected_rc):
+                    stdout = io.StringIO()
+                    argv = self._clean_argv() + (["--force"] if force else [])
+                    with (
+                        patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                        patch("ramcleaner.cli.detect", return_value=[finding]),
+                        patch("builtins.input", side_effect=["y", answer]) as mock_input,
+                        patch(
+                            "ramcleaner.cli.stop_finding",
+                            side_effect=[rule_result, follow_up],
+                        ) as mock_stop,
+                        redirect_stdout(stdout),
+                        redirect_stderr(io.StringIO()),
+                    ):
+                        rc = main(argv)
+                    self.assertEqual(rc, expected_rc)
+                    self.assertEqual(
+                        mock_input.call_args_list,
+                        [
+                            call("Stop it? [y/N/d/h/?] "),
+                            call("Send SIGTERM to the 2 still running? [y/N] "),
+                        ],
+                    )
+                    self.assertEqual(mock_stop.call_count, 2)
+                    first, second = mock_stop.call_args_list
+                    self.assertIs(first.args[0], finding)
+                    self.assertNotIn("use_stop_rules", first.kwargs)
+                    retried = second.args[0]
+                    self.assertEqual(retried.pids, (11, 12))
+                    self.assertEqual(retried.procs, finding.procs)
+                    self.assertEqual(retried.key, finding.key)
+                    self.assertIs(second.kwargs["use_stop_rules"], False)
+                    self.assertEqual(second.kwargs["force"], force)
+                    self.assertEqual(second.kwargs["proc_root"], str(self.proc_root))
+                    self.assertIn(rule_result.method, stdout.getvalue())
+                    self.assertIn("SIGTERM", stdout.getvalue())
+
+    def test_rule_survivors_declined_follow_up_does_not_signal_and_exits_1(self) -> None:
+        finding = Finding("codex", "idle-clones", "codex owner", (10, 11), 2 * 1024, 0, "idle")
+        rule_result = StopResult(finding.key, "rule: codex stop", (), (10, 11), ())
+        for side_effect in (["y", "n"], ["y", ""], ["y", "yy"], ["y", EOFError]):
+            with self.subTest(side_effect=side_effect):
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("builtins.input", side_effect=side_effect) as mock_input,
+                    patch("ramcleaner.cli.stop_finding", return_value=rule_result) as mock_stop,
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(self._clean_argv())
+                self.assertEqual(rc, 1)
+                self.assertEqual(mock_input.call_count, 2)
+                mock_stop.assert_called_once()
+
+    def test_no_follow_up_prompt_without_rule_survivors(self) -> None:
+        finding = Finding("codex", "idle-clones", "codex owner", (10, 11), 2 * 1024, 0, "idle")
+        for result, expected_rc in (
+            (StopResult(finding.key, "rule: codex stop", (10, 11), (), ()), 0),
+            (StopResult(finding.key, "SIGTERM", (10,), (11,), ()), 1),
+            (StopResult(finding.key, "SIGCHLD+SIGTERM", (10,), (11,), ()), 1),
+        ):
+            with self.subTest(method=result.method):
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("builtins.input", side_effect=["y"]) as mock_input,
+                    patch("ramcleaner.cli.stop_finding", return_value=result) as mock_stop,
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(self._clean_argv())
+                self.assertEqual(rc, expected_rc)
+                mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
+                mock_stop.assert_called_once()
 
     def test_details_then_decline_lists_procs_and_does_not_stop(self) -> None:
         stdout = io.StringIO()

@@ -140,7 +140,12 @@ Stopping is per finding and only after approval.
 - A **stop rule** in the config maps a regex pattern (matched with `re.search` against
   `" ".join(cmdline)`) to a graceful command, for example the Codex daemon's
   `codex app-server daemon stop`. Rules run first (split with `shlex.split`, never a shell,
-  60 s timeout) without sending a signal.
+  60 s timeout) without sending a signal. Rule survivors never get `SIGKILL`, even under
+  `--force`. In `clean` only, when a rule (succeeded or failed) leaves pids running, one extra
+  prompt `Send SIGTERM to the N still running? [y/N] ` offers the SIGTERM path below for exactly
+  those survivors (`stop_finding(..., use_stop_rules=False)` on the finding with `pids` replaced),
+  with the same pidfd re-verification and `SIGKILL` only under `--force`; anything but `y`/`yes`
+  sends nothing. `watch` never falls back from a rule.
 - Without a rule: for a `zombie` finding with recorded zombie children, `SIGCHLD` is sent to the
   parent through its pidfd first and `/proc/PID` for each zombie child is polled every 0.2 s up to
   2 s until it is reaped (`/proc/PID` is gone or `start_ticks` changed; state `Z` still counts as
