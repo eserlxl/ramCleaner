@@ -215,7 +215,9 @@ Stopping is per finding and only after approval.
   is not started at next login; neither warning changes the exit status. Exits 1 when `config.toml` is invalid or
   unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when
   only warnings were printed.
-  Never scans processes, sends notifications, or reads or creates state files.
+  Never scans processes, sends notifications, or creates state files; when the configuration
+  loaded it reads `history.json` for one `history:` line (scans recorded in the window, the last
+  scan time, and how many more growth checks need).
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
   `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`); guarded by
   `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",
