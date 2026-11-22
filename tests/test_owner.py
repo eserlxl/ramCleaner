@@ -113,6 +113,16 @@ class OwnerTest(unittest.TestCase):
         self.assertNotIn("\x1b", owner.label)
         self.assertNotIn("\x07", owner.label)
 
+    def test_label_escapes_bmp_and_astral_non_printable_characters(self) -> None:
+        # U+061C and U+202E (bidi marks) take the zero-padded \u branch, U+E0001 (tag) the \U branch.
+        raw = "a\u202eb\u061cc\U000e0001.scope"
+        cgroup = f"/user.slice/user-1000.slice/{raw}"
+        owner, _ = resolve_owner(cgroup)
+        self.assertEqual(owner.unit, raw)
+        self.assertEqual(owner.label, r"a\u202eb\u061cc\U000e0001.scope")
+        self.assertNotIn("\u202e", owner.label)
+        self.assertNotIn("\U000e0001", owner.label)
+
     def test_held_by_picks_heavy_subtree_root_and_sorts_by_cgroup_memory(self) -> None:
         yakuake_cg = (
             "/user.slice/user-1000.slice/user@1000.service/app.slice/"
