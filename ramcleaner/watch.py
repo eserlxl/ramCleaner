@@ -6,10 +6,12 @@ import json
 import math
 import os
 import pwd
+import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -81,6 +83,18 @@ def _journal_prefix(
         # io.StringIO raises io.UnsupportedOperation, an OSError and ValueError subclass.
         return ""
     return f"<{level}>" if expected == f"{info.st_dev}:{info.st_ino}" else ""
+
+
+@contextmanager
+def _raise_on_sigterm() -> Iterator[None]:
+    def _handle_sigterm(_signum: int, _frame: Any) -> None:
+        raise SystemExit(143)
+
+    previous = signal.signal(signal.SIGTERM, _handle_sigterm)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _expiry(val: object) -> float | None:
@@ -349,7 +363,11 @@ def run_watch(
                 )
                 return exit_code
 
-        answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
+        try:
+            answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
+        except SystemExit:
+            print(f"{_journal_prefix(_LOG_NOTICE)}interrupted while asking, will ask again")
+            raise
         answered_at = float(now())
         suppressed_any = False
         # Findings of one job share ignore_key; a dismissal must not override Later, a
@@ -404,12 +422,16 @@ def run_watch(
             # Information warnings are never stopped.
             if answers.get(finding.key, "") != "stop" or finding.rule == "other-user":
                 continue
-            result = stopper(
-                finding,
-                config,
-                proc_root=args_like.proc_root,
-                cgroup_root=args_like.cgroup_root,
-            )
+            try:
+                result = stopper(
+                    finding,
+                    config,
+                    proc_root=args_like.proc_root,
+                    cgroup_root=args_like.cgroup_root,
+                )
+            except SystemExit:
+                print(f"{_journal_prefix(_LOG_ERR)}{finding.owner_label}: stop interrupted")
+                raise
             # Journal captures stdout; the notification is transient.
             failed = bool(result.still_alive) or result.method.startswith("rule failed")
             level = _LOG_ERR if failed else _LOG_INFO

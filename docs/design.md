@@ -242,11 +242,15 @@ Stopping is per finding and only after approval.
   about and never moved. `report`, `clean`, `check` and `ignored` never move a state file.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
   journal), each line watch prints to stdout starts with a syslog priority prefix that journald
-  strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings and other-user
-  warnings, `<3>` (err) for a stop that left processes running, whose stop rule failed, or a state
-  file write that failed (`cannot record history:` / `cannot save hides:`), and
+  strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings, other-user
+  warnings, and `interrupted while asking, will ask again` when SIGTERM ends the ask phase, `<3>`
+  (err) for a stop that left processes running, whose stop rule failed, that was cut short by
+  SIGTERM (`<owner>: stop interrupted`), or a state file write that failed (`cannot record
+  history:` / `cannot save hides:`), and
   `<6>` (info) for clean stops and "will ask again" lines. A terminal run, or one whose
-  `JOURNAL_STREAM` does not match stdout, prints the same lines without a prefix.
+  `JOURNAL_STREAM` does not match stdout, prints the same lines without a prefix. Watch installs
+  a SIGTERM handler that raises `SystemExit(143)`, so `notify-send` and `zenity` children are
+  reaped and the interrupted ask or stop is logged before watch exits 143.
 
 `bin/ramcleaner` locates the package in `../lib/ramcleaner` when installed via `Makefile` or in the
 repository root when run from a checkout.

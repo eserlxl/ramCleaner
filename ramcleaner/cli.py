@@ -40,6 +40,7 @@ from ramcleaner.procscan import (
 )
 from ramcleaner.watch import (
     _active,
+    _raise_on_sigterm,
     format_finding,
     format_stop_result,
     load_ignored,
@@ -854,7 +855,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             parser.error(str(exc))
 
         if args.command == "watch":
-            return run_watch(args, config, notifier=NotifySend())
+            with _raise_on_sigterm():
+                return run_watch(args, config, notifier=NotifySend())
 
         procs, others, findings, history = _scan_and_detect(args, config)
         if getattr(args, "rules", None):

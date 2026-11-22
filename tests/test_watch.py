@@ -39,6 +39,7 @@ from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import Proc, read_boot_id
 from ramcleaner.watch import (
     _journal_prefix,
+    _raise_on_sigterm,
     _session_locked,
     format_finding,
     format_stop_result,
@@ -2278,6 +2279,108 @@ class WatchTest(unittest.TestCase):
         with lock_path.open("a", encoding="utf-8") as held:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertFalse(held.closed)
+
+    def test_sigterm_during_ask_and_stop_is_journaled(self) -> None:
+        second_cgroup = "/app.slice/app-org.kde.kate-1.scope/tab(7).scope"
+        for pid in range(40, 44):
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/other.mjs"),
+                    "rss_kb": 256 * 1024,
+                    "swap_kb": 64 * 1024,
+                    "start_ticks": 100,
+                    "cpu_ticks": 10,
+                    "cgroup": second_cgroup,
+                },
+            )
+        first_command = ("/usr/bin/bun", ("/opt/context-mode/start.mjs",))
+        second_command = ("/usr/bin/bun", ("/opt/context-mode/other.mjs",))
+        first_owner, first_owner_cg = resolve_owner(self.cgroup)
+        _, second_owner_cg = resolve_owner(second_cgroup)
+        first_key = f"idle-clones:{first_owner_cg}:{first_command}"
+        second_key = f"idle-clones:{second_owner_cg}:{second_command}"
+        previous_handler = signal.getsignal(signal.SIGTERM)
+
+        class _SigtermNotifier(_FakeNotifier):
+            def ask(self, findings: list[Finding], timeout_s: int = 600) -> dict[str, str]:
+                self.asked.append(list(findings))
+                self.timeouts.append(timeout_s)
+                signal.raise_signal(signal.SIGTERM)
+                return {finding.key: "stop" for finding in findings}
+
+        ask_notifier = _SigtermNotifier()
+        ask_stopper = _FakeStopper()
+        out_path = self.root / "sigterm-ask-stdout.txt"
+        with out_path.open("w", encoding="utf-8") as out:
+            info = os.fstat(out.fileno())
+            with (
+                patch.dict(os.environ, {"JOURNAL_STREAM": f"{info.st_dev}:{info.st_ino}"}),
+                redirect_stdout(out),
+                self.assertRaises(SystemExit) as ask_cm,
+                _raise_on_sigterm(),
+            ):
+                run_watch(
+                    self._args(),
+                    Config(),
+                    notifier=ask_notifier,
+                    stopper=ask_stopper,
+                    now=lambda: 5000.0,
+                )
+        self.assertEqual(ask_cm.exception.code, 143)
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous_handler)
+        self.assertEqual(ask_stopper.calls, [])
+        self.assertFalse(self.ignored_file.exists())
+        ask_lines = out_path.read_text(encoding="utf-8").splitlines()
+        self.assertIn("<5>interrupted while asking, will ask again", ask_lines)
+
+        self.history_file.unlink(missing_ok=True)
+        stop_notifier = _FakeNotifier({first_key: "stop", second_key: "stop"})
+        stopped_keys: list[str] = []
+
+        def sigterm_stopper(
+            finding: Finding,
+            config: Config,
+            *,
+            proc_root: object,
+            cgroup_root: object = None,
+        ) -> StopResult:
+            stopped_keys.append(finding.key)
+            signal.raise_signal(signal.SIGTERM)
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGTERM",
+                stopped=finding.pids,
+                still_alive=(),
+                skipped=(),
+            )
+
+        out_path = self.root / "sigterm-stop-stdout.txt"
+        with out_path.open("w", encoding="utf-8") as out:
+            info = os.fstat(out.fileno())
+            with (
+                patch.dict(os.environ, {"JOURNAL_STREAM": f"{info.st_dev}:{info.st_ino}"}),
+                redirect_stdout(out),
+                self.assertRaises(SystemExit) as stop_cm,
+                _raise_on_sigterm(),
+            ):
+                run_watch(
+                    self._args(),
+                    Config(),
+                    notifier=stop_notifier,
+                    stopper=sigterm_stopper,
+                    now=lambda: 5000.0,
+                )
+        self.assertEqual(stop_cm.exception.code, 143)
+        self.assertIs(signal.getsignal(signal.SIGTERM), previous_handler)
+        self.assertEqual([finding.key for finding in stop_notifier.asked[0]], [first_key, second_key])
+        self.assertEqual(stopped_keys, [first_key])
+        self.assertEqual(stop_notifier.informed, [])
+        stop_lines = out_path.read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"<3>{first_owner.label}: stop interrupted", stop_lines)
 
     def test_state_write_failure_still_asks_and_stops(self) -> None:
         second_cgroup = "/app.slice/app-org.kde.kate-1.scope/tab(7).scope"
