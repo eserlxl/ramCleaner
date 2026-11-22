@@ -941,9 +941,16 @@ class CheckTest(unittest.TestCase):
         timer: str | Exception = "active",
         service: str | Exception = SERVICE_FINISHED,
         service_rc: int = 0,
-        environment: str | Exception = "DISPLAY=:0\n",
+        environment: str | Exception | None = None,
         environment_rc: int = 0,
     ) -> tuple[int, str]:
+        if environment is None:
+            environment = (
+                "DISPLAY=:0\n"
+                f"XDG_CONFIG_HOME={self.root / 'config'}\n"
+                f"XDG_STATE_HOME={self.root / 'state'}\n"
+            )
+
         def which(name: str) -> str | None:
             return None if name in missing else f"/usr/bin/{name}"
 
@@ -1080,6 +1087,107 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertNotIn("display:", out)
 
+    def _session_warning(self, name: str, shell: Path, timer: Path) -> str:
+        return (
+            f"session: {name} differs (shell {shell}, timer {timer}) (warning: the "
+            "timer uses the other path; set it in ~/.config/environment.d/ or run "
+            f"systemctl --user import-environment {name})\n"
+        )
+
+    def test_session_state_dir_mismatch_warns_once(self) -> None:
+        environment = f"DISPLAY=:0\nXDG_CONFIG_HOME={self.root / 'config'}\n"
+        rc, out = self._check(environment=environment)
+        self.assertEqual(rc, 0)
+        warning = self._session_warning(
+            "XDG_STATE_HOME",
+            self.root / "state" / "ramcleaner",
+            Path.home() / ".local" / "state" / "ramcleaner",
+        )
+        self.assertIn(warning, out)
+        self.assertEqual(out.count("session: "), 1)
+        self.assertLess(out.index(warning), out.index("timer: "))
+
+    def test_session_config_dir_mismatch_names_both_paths(self) -> None:
+        environment = (
+            "DISPLAY=:0\n"
+            "XDG_CONFIG_HOME=/elsewhere/config\n"
+            f"XDG_STATE_HOME={self.root / 'state'}\n"
+        )
+        rc, out = self._check(environment=environment)
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            self._session_warning(
+                "XDG_CONFIG_HOME",
+                self.root / "config" / "ramcleaner",
+                Path("/elsewhere/config/ramcleaner"),
+            ),
+            out,
+        )
+        self.assertEqual(out.count("session: "), 1)
+
+    def test_session_matching_paths_print_no_warning(self) -> None:
+        home = Path.home()
+        unset = {"XDG_CONFIG_HOME": "", "XDG_STATE_HOME": ""}
+        config_line = f"XDG_CONFIG_HOME={self.root / 'config'}\n"
+        cases = (
+            ({}, f"{config_line[:-1]}/\nXDG_STATE_HOME={self.root / 'state'}\n"),
+            (unset, "PATH=/usr/bin\n"),
+            (unset, "XDG_CONFIG_HOME=\nXDG_STATE_HOME=\n"),
+            (
+                unset,
+                (
+                    f"XDG_CONFIG_HOME={home / '.config'}\n"
+                    f"XDG_STATE_HOME={home / '.local' / 'state'}\n"
+                ),
+            ),
+            (
+                {"XDG_STATE_HOME": str(self.root / "my state")},
+                f"{config_line}XDG_STATE_HOME=$'{self.root / 'my state'}'\n",
+            ),
+            (
+                {"XDG_STATE_HOME": str(self.root / "tab\tstate")},
+                f"{config_line}XDG_STATE_HOME=$'{self.root}/tab\\tstate'\n",
+            ),
+        )
+        for shell, environment in cases:
+            with self.subTest(shell=shell, environment=environment):
+                with patch.dict(os.environ, shell):
+                    rc, out = self._check(environment="DISPLAY=:0\n" + environment)
+                self.assertEqual(rc, 0)
+                self.assertNotIn("session:", out)
+
+    def test_session_mismatch_escapes_paths(self) -> None:
+        environment = (
+            f"XDG_CONFIG_HOME={self.root / 'config'}\n"
+            "XDG_STATE_HOME=$'/bad\\x1bstate'\n"
+        )
+        rc, out = self._check(environment=environment)
+        self.assertEqual(rc, 0)
+        self.assertIn("timer /bad\\x1bstate/ramcleaner)", out)
+        self.assertNotIn("\x1b", out)
+        self.assertEqual(out.count("session: "), 1)
+
+    def test_session_mismatch_reported_without_zenity(self) -> None:
+        rc, out = self._check(missing=("zenity",), environment="PATH=/usr/bin\n")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("display:", out)
+        self.assertEqual(out.count("session: "), 2)
+        self.assertIn("session: XDG_CONFIG_HOME differs (", out)
+        self.assertIn("session: XDG_STATE_HOME differs (", out)
+
+    def test_failed_systemd_environment_prints_no_session_line(self) -> None:
+        for environment, environment_rc in (
+            ("PATH=/usr/bin\n", 1),
+            (OSError("unavailable"), 0),
+            (subprocess.TimeoutExpired("systemctl", 5), 0),
+        ):
+            with self.subTest(environment=environment, environment_rc=environment_rc):
+                rc, out = self._check(
+                    environment=environment, environment_rc=environment_rc
+                )
+                self.assertEqual(rc, 0)
+                self.assertNotIn("session:", out)
+
     def test_service_states_only_warn(self) -> None:
         for service, line in (
             (
@@ -1142,8 +1250,11 @@ class CheckTest(unittest.TestCase):
                 rc, out = self._check(missing=missing, timer=timer)
                 self.assertEqual(rc, 0)
                 self.assertIn(phrase, out)
-                if missing:
-                    self.assertNotIn(["systemctl", "--user", "show-environment"], self.calls)
+                probe = ["systemctl", "--user", "show-environment"]
+                if "systemctl" in missing:
+                    self.assertNotIn(probe, self.calls)
+                else:
+                    self.assertIn(probe, self.calls)
 
     def test_found_config_and_invalid_config(self) -> None:
         self.config_file.parent.mkdir(parents=True)

@@ -5,6 +5,7 @@ import argparse
 import fcntl
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -236,31 +237,16 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
     if not which("systemctl"):
         print("timer: systemctl missing (warning: watch does not run periodically)")
     else:
-        if zenity:
-            try:
-                completed = run(
-                    ["systemctl", "--user", "show-environment"],
-                    capture_output=True,
-                    text=True,
-                    errors="replace",
-                    timeout=5,
-                    check=False,
+        session = _systemd_environment(run)
+        if session is not None:
+            if zenity and not (session.get("DISPLAY") or session.get("WAYLAND_DISPLAY")):
+                print(
+                    "display: none in the systemd user session (warning: Hide... "
+                    "falls back to the dismissal duration and Details... is "
+                    "unavailable for timer runs; import DISPLAY or WAYLAND_DISPLAY "
+                    "with systemctl --user import-environment)"
                 )
-            except (OSError, ValueError, subprocess.TimeoutExpired):
-                pass
-            else:
-                if completed.returncode == 0 and not any(
-                    key in ("DISPLAY", "WAYLAND_DISPLAY") and value
-                    for key, _, value in (
-                        line.partition("=") for line in completed.stdout.splitlines()
-                    )
-                ):
-                    print(
-                        "display: none in the systemd user session (warning: Hide... "
-                        "falls back to the dismissal duration and Details... is "
-                        "unavailable for timer runs; import DISPLAY or WAYLAND_DISPLAY "
-                        "with systemctl --user import-environment)"
-                    )
+            _print_session_paths(session)
         try:
             completed = run(
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
@@ -283,6 +269,76 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
                 )
         _print_service_state(run)
     return 1 if failed else 0
+
+
+_SYSTEMD_ESCAPE = re.compile(rb"\\(x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)", re.DOTALL)
+_SYSTEMD_SIMPLE_ESCAPES = {
+    b"a": b"\a", b"b": b"\b", b"e": b"\x1b", b"f": b"\f", b"n": b"\n",
+    b"r": b"\r", b"t": b"\t", b"v": b"\v",
+}
+
+
+def _unquote_systemd_value(value: str) -> str:
+    # show-environment prints values with whitespace or shell metacharacters as $'...'.
+    if len(value) < 3 or not value.startswith("$'") or not value.endswith("'"):
+        return value
+
+    def replace(match: re.Match[bytes]) -> bytes:
+        escape = match.group(1)
+        if escape[:1] == b"x" and len(escape) > 1:
+            return bytes([int(escape[1:], 16)])
+        if escape[:1].isdigit() and escape[:1] not in (b"8", b"9"):
+            return bytes([int(escape, 8) & 0xFF])
+        return _SYSTEMD_SIMPLE_ESCAPES.get(escape, escape)
+
+    body = value[2:-1].encode("utf-8", "surrogateescape")
+    return _SYSTEMD_ESCAPE.sub(replace, body).decode("utf-8", "replace")
+
+
+def _systemd_environment(run) -> dict[str, str] | None:
+    try:
+        completed = run(
+            ["systemctl", "--user", "show-environment"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    environment: dict[str, str] = {}
+    for line in completed.stdout.splitlines():
+        key, _, value = line.partition("=")
+        environment[key] = _unquote_systemd_value(value)
+    return environment
+
+
+# Mirrors _default_config_path and default_history_path: an empty or unset
+# variable falls back to the default under HOME.
+_SESSION_PATH_VARIABLES = (
+    ("XDG_CONFIG_HOME", (".config",), _default_config_path),
+    ("XDG_STATE_HOME", (".local", "state"), default_history_path),
+)
+
+
+def _print_session_paths(session: dict[str, str]) -> None:
+    # The timer's watch runs with the user manager's environment, not the shell's.
+    for name, default, shell_path in _SESSION_PATH_VARIABLES:
+        shell_dir = shell_path().parent
+        value = session.get(name)
+        base = Path(value) if value else Path.home().joinpath(*default)
+        timer_dir = base / "ramcleaner"
+        if timer_dir != shell_dir:
+            print(
+                f"session: {name} differs (shell "
+                f"{_escape_unprintable(str(shell_dir))}, timer "
+                f"{_escape_unprintable(str(timer_dir))}) (warning: the timer uses "
+                "the other path; set it in ~/.config/environment.d/ or run "
+                f"systemctl --user import-environment {name})"
+            )
 
 
 def _print_service_state(run) -> None:
