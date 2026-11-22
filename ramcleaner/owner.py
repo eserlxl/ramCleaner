@@ -86,14 +86,17 @@ def _decode_escaped(name: str) -> str:
     return name.replace(r"\x2d", "-")
 
 
+def _app_id(raw: str) -> str:
+    """Drop an XDG launcher prefix (``gnome-``, ``flatpak-``) and decode ``\\x2d``."""
+    _, sep, rest = raw.partition("-")
+    return _decode_escaped(rest if sep else raw)
+
+
 def _match_app_component(part: str) -> str | None:
     m = _APP_SCOPE_RE.match(part) or _APP_SERVICE_RE.match(part)
     if m is None:
         return None
-    raw = m.group(1)
-    _, sep, rest = raw.partition("-")
-    raw = rest if sep else raw
-    return _decode_escaped(raw)
+    return _app_id(m.group(1))
 
 
 def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
@@ -128,7 +131,7 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
         if vm is not None and sm is not None:
             owner_cg = "/" + "/".join(parts)
             return (
-                Owner(app=_decode_escaped(sm.group(1)), unit=None, tab=vm.group(1)),
+                Owner(app=_app_id(sm.group(1)), unit=None, tab=vm.group(1)),
                 owner_cg,
             )
 

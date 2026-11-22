@@ -47,8 +47,9 @@ The owner of a process is derived from its cgroup path, not its parent:
   any `\x2d` escape decoded.
 - a `tab(<pid>).scope` (Konsole/Yakuake) below such a scope is its own owner, "`<appid>` tab
   `<pid>`": each tab runs unrelated work, and a daemon started from a tab stays in it.
-- a `vte-spawn-<uuid>.scope` (GNOME Terminal, Console, Ptyxis) directly below `app-<appid>.slice`
-  is its own owner, "`<appid>` tab `<uuid>`", with any `\x2d` escape decoded.
+- a `vte-spawn-<uuid>.scope` (GNOME Terminal, Console, Ptyxis) directly below `app[-<launcher>]-<appid>.slice`
+  is its own owner, "`<appid>` tab `<uuid>`", dropping any launcher prefix and with any `\x2d` escape
+  decoded.
 - `<name>.service` under `app.slice`, `session.slice` or `background.slice`, including a plain
   child cgroup below it (a delegated subtree) → the unit `<name>`, with any `\x2d` escape decoded.
 - elsewhere, `<name>.service` and any plain child cgroup below it → that unit, labelled

@@ -526,6 +526,25 @@ class OwnerTest(unittest.TestCase):
         )
         self.assertEqual(esc_owner.label, "com.example.my-term tab 0e9b3c1a")
 
+        launcher_cases = [
+            (
+                f"{base}/app-gnome-org.gnome.Ptyxis.slice/vte-spawn-0e9b3c1a.scope",
+                "org.gnome.Ptyxis",
+            ),
+            (
+                f"{base}/app-flatpak-org.gnome.Console.slice/vte-spawn-0e9b3c1a.scope",
+                "org.gnome.Console",
+            ),
+        ]
+        for cgroup, expected in launcher_cases:
+            with self.subTest(cgroup=cgroup):
+                tab_owner, tab_cg = resolve_owner(cgroup)
+                self.assertEqual(tab_cg, cgroup)
+                self.assertEqual(
+                    tab_owner, Owner(app=expected, unit=None, tab="0e9b3c1a")
+                )
+                self.assertEqual(tab_owner.label, f"{expected} tab 0e9b3c1a")
+
         server = f"{base}/app-org.gnome.Terminal.slice/gnome-terminal-server.service"
         server_owner, server_cg = resolve_owner(server)
         self.assertEqual(server_cg, server)
