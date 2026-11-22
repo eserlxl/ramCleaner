@@ -1583,6 +1583,76 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.runs, [(["daemonctl", "stop"], False, 60)])
         self._assert_stop_partition(result)
 
+    def test_parent_refusing_sigchld_nudge_is_never_signalled_further(self) -> None:
+        finding = self._zombie_finding((30,))
+        signals: list[tuple[int, int]] = []
+
+        def send_signal(token: int, sig: int) -> None:
+            pid = self.token_to_pid[token]
+            signals.append((pid, sig))
+            if sig == signal.SIGCHLD:
+                self.signals.append((pid, sig))
+                raise PermissionError(errno.EPERM, "Operation not permitted")
+            self.fake_send_signal(token, sig)
+
+        result = stop_finding(
+            finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send_signal,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(signals, [(20, signal.SIGCHLD)])
+        self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+        self.assertEqual(result.skipped, ((20, "not permitted"),))
+        self.assertEqual(result.stopped, ())
+        self.assertEqual(result.still_alive, ())
+        self.assertEqual(self.sleeps, [])
+        self._assert_stop_partition(result)
+
+        # Second case: SIGCHLD raises ProcessLookupError and proceeds to SIGTERM.
+        self.signals.clear()
+        self.sleeps.clear()
+        self.opened_tokens.clear()
+        self.closed_tokens.clear()
+        self.now = 0.0
+        finding = self._zombie_finding((30,))
+        lookup_signals: list[tuple[int, int]] = []
+
+        def send_signal_lookup(token: int, sig: int) -> None:
+            pid = self.token_to_pid[token]
+            lookup_signals.append((pid, sig))
+            if sig == signal.SIGCHLD:
+                self.signals.append((pid, sig))
+                raise ProcessLookupError(pid)
+            self.fake_send_signal(token, sig)
+
+        result2 = stop_finding(
+            finding,
+            Config(term_timeout=1),
+            proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=send_signal_lookup,
+            close=self.fake_close,
+            run=self.fake_run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result2.method, "SIGCHLD+SIGTERM")
+        self.assertEqual(result2.stopped, (20,))
+        self.assertEqual(result2.still_alive, ())
+        self.assertEqual(result2.skipped, ())
+        self.assertEqual(lookup_signals, [(20, signal.SIGCHLD), (20, signal.SIGTERM)])
+        self.assertEqual(self.signals, [(20, signal.SIGCHLD), (20, signal.SIGTERM)])
+        self._assert_stop_partition(result2)
+
 
 if __name__ == "__main__":
     unittest.main()
