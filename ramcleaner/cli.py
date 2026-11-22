@@ -172,6 +172,11 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="rules",
         help="Limit findings to this rule (repeatable).",
     )
+    clean_p.add_argument(
+        "--skip-hidden",
+        action="store_true",
+        help="Skip findings watch is currently hiding; ignored.json beside the history file is only read.",
+    )
 
     watch_p = subparsers.add_parser(
         "watch",
@@ -948,6 +953,24 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             if note:
                 print(note, file=sys.stderr)
             return 0
+
+        if getattr(args, "skip_hidden", False):
+            ignored = load_ignored(Path(args.history_file).parent / "ignored.json")
+            boot_id = read_boot_id(args.proc_root) if ignored else None
+            remaining = []
+            for finding in findings:
+                hidden = ignored.get(finding.ignore_key)
+                if hidden is not None and _active(hidden, now, boot_id):
+                    print(format_finding(finding))
+                    print(f"  hidden by watch until {_format_until(hidden)}; skipped")
+                else:
+                    remaining.append(finding)
+            findings = remaining
+            if not findings:
+                print("Findings: none")
+                if note:
+                    print(note, file=sys.stderr)
+                return 0
         exit_code = 0
         for finding in findings:
             print(format_finding(finding))

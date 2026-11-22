@@ -1499,5 +1499,218 @@ class HelpAnswerTest(unittest.TestCase):
         self.assertEqual(stdout.getvalue().count(legend), 1)
 
 
+class CleanSkipHiddenTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state_dir = self.root / "state" / "ramcleaner"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_file = self.state_dir / "ignored.json"
+        self.history_file = self.state_dir / "history.json"
+        environment = patch.dict(
+            os.environ,
+            {
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        self.proc_root, self.cgroup_root = build_tree(
+            self.root,
+            [
+                {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 100 * 1024,
+                    "start_ticks": 100,
+                }
+                for pid in range(10, 15)
+            ],
+        )
+        self.first = Finding(
+            key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
+            rule="idle-clones",
+            owner_label="first owner",
+            pids=(10,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
+        )
+        self.second = Finding(
+            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('b.mjs',))",
+            rule="idle-clones",
+            owner_label="second owner",
+            pids=(11,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('b.mjs',))",
+        )
+
+    def _clean_argv(self, *extra: str) -> list[str]:
+        return [
+            "clean",
+            "--interval",
+            "0",
+            "--proc-root",
+            str(self.proc_root),
+            "--cgroup-root",
+            str(self.cgroup_root),
+            "--history-file",
+            str(self.history_file),
+            *extra,
+        ]
+
+    def test_hidden_by_future_expiry_skipped_and_unhidden_prompted(self) -> None:
+        now = 1_700_000_000.0
+        until = now + 3600
+        self.ignored_file.write_text(
+            json.dumps({self.first.ignore_key: until}), encoding="utf-8"
+        )
+        stopped_findings: list[Finding] = []
+
+        def fake_stop(finding, *args, **kwargs):
+            stopped_findings.append(finding)
+            return StopResult(finding.key, "SIGTERM", finding.pids, (), ())
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[self.first, self.second]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", return_value="y") as mock_input,
+            patch("ramcleaner.cli.stop_finding", side_effect=fake_stop) as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv("--skip-hidden"))
+        self.assertEqual(rc, 0)
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
+        mock_stop.assert_called_once()
+        self.assertIs(mock_stop.call_args.args[0], self.second)
+        self.assertEqual(stopped_findings, [self.second])
+        expected_iso = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+        output = stdout.getvalue()
+        self.assertIn(f"  hidden by watch until {expected_iso}; skipped\n", output)
+        self.assertIn(self.first.owner_label, output)
+        self.assertIn(self.second.owner_label, output)
+
+    def test_expired_entry_and_other_boot_entry_prompted(self) -> None:
+        now = 1_700_000_000.0
+        self.ignored_file.write_text(
+            json.dumps({
+                self.first.ignore_key: now - 3600,
+                self.second.ignore_key: {"boot_id": "other-boot-uuid"},
+            }),
+            encoding="utf-8",
+        )
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[self.first, self.second]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", side_effect=["n", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv("--skip-hidden"))
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertNotIn("; skipped", stdout.getvalue())
+
+    def test_without_flag_every_finding_prompted(self) -> None:
+        now = 1_700_000_000.0
+        self.ignored_file.write_text(
+            json.dumps({
+                self.first.ignore_key: now + 3600,
+                self.second.ignore_key: {"boot_id": "boot-fixture"},
+            }),
+            encoding="utf-8",
+        )
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[self.first, self.second]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", side_effect=["n", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv())
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertNotIn("; skipped", stdout.getvalue())
+
+    def test_ignored_json_stays_byte_identical_afterwards(self) -> None:
+        now = 1_700_000_000.0
+        raw_bytes = (
+            b"{\n"
+            b"  \"idle-clones:('/usr/bin/bun', ('a.mjs',))\": 1700003600.0,\n"
+            b"  \"expired\": 1699999999.0,\n"
+            b"  \"boot\": {\"boot_id\": \"other-boot\"}\n"
+            b"}\n"
+        )
+        self.ignored_file.write_bytes(raw_bytes)
+        fake_result = StopResult(self.second.key, "SIGTERM", self.second.pids, (), ())
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[self.first, self.second]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", return_value="y"),
+            patch("ramcleaner.cli.stop_finding", return_value=fake_result) as mock_stop,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv("--skip-hidden"))
+        self.assertEqual(rc, 0)
+        mock_stop.assert_called_once()
+        self.assertEqual(self.ignored_file.read_bytes(), raw_bytes)
+
+    def test_all_findings_hidden_prints_findings_none_and_note(self) -> None:
+        now = 1_700_000_000.0
+        until = now + 3600
+        self.ignored_file.write_text(
+            json.dumps({self.first.ignore_key: until}), encoding="utf-8"
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[self.first]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input") as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            rc = main(self._clean_argv("--skip-hidden"))
+        self.assertEqual(rc, 0)
+        mock_input.assert_not_called()
+        mock_stop.assert_not_called()
+        expected_iso = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+        lines = stdout.getvalue().splitlines()
+        self.assertIn(f"  hidden by watch until {expected_iso}; skipped", lines)
+        self.assertEqual(lines[-1], "Findings: none")
+        self.assertIn("Note: 0 of 4 watch scans", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

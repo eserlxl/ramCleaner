@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner clean` accepts `--skip-hidden` to skip findings `watch` is currently hiding in `ignored.json` beside the history file (read-only, without modifying state), printing each skipped finding once followed by `  hidden by watch until <until>; skipped` and omitting it from the prompt loop; when no findings are left, it prints `Findings: none` and the existing note.
+
 - After an approved stop, the `ramcleaner watch` journal line, its follow-up notification body and `ramcleaner clean`'s summary end with `Released about <RAM> RAM, <swap> swap.`, summing the scan-time RSS and swap of the pids that were actually stopped (still-running and skipped pids are not counted), so checking the freed memory no longer needs `free -m` before and after; nothing is added when no pid was stopped, such as a zombie finding reaped through `SIGCHLD`. Method, survivor and skip text, exit codes and the approval flow are unchanged.
 
 - A `defer_when_idle` configuration key (boolean, default `false`) defers `ramcleaner watch` notifications while logind reports the graphical session is idle (`IdleHint=yes`), recording history and printing findings and `session idle, will ask again` without sending notifications, stopping anything, or changing `ignored.json`, so an unlocked idle session does not hold `watch.lock` until the ask timeout; the next non-idle run asks.

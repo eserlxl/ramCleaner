@@ -39,7 +39,7 @@ Inspect memory by owning application or unit and review any detected findings:
 ramcleaner report
 ```
 
-Interactively review and stop findings from a terminal:
+Interactively review and stop findings from a terminal (`--skip-hidden` skips findings watch is currently hiding):
 
 ```sh
 ramcleaner clean
