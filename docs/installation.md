@@ -81,7 +81,7 @@ ramcleaner check
 
 It prints the config path and whether it parses, whether `notify-send` and `zenity` are on `PATH`, whether `ramcleaner-watch.timer` is active, and how the last `ramcleaner-watch.service` run ended, and exits `1` when a required check fails. It also warns when the systemd user session has no `DISPLAY` or `WAYLAND_DISPLAY`, so timer runs cannot open `zenity`; fix it with `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`. When the session's `XDG_CONFIG_HOME` or `XDG_STATE_HOME` differs from the shell's, it prints a `session:` warning, because the timer then uses another config or state directory and `report`/`ignored` show no watch history; this warning never changes the exit status. See [cli-reference.md](cli-reference.md#ramcleaner-check).
 
-`ramcleaner-watch.timer` runs `ramcleaner-watch.service` 10 minutes after boot (`OnBootSec=10min`) and then every 15 minutes (`OnUnitActiveSec=15min`); while a run still waits for a notification answer, the timer starts no second run. `ramcleaner-watch.service` uses `Type=oneshot` and `TimeoutStartSec=infinity` while `ramcleaner watch` bounds its notification wait to `ask_timeout_minutes` (default `10` minutes). Keep `ask_timeout_minutes` below the 15-minute timer interval so unanswered notifications finish before the next scheduled scan and history recording continues on every tick.
+`ramcleaner-watch.timer` runs `ramcleaner-watch.service` 10 minutes after boot (`OnBootSec=10min`) and then every 15 minutes (`OnUnitActiveSec=15min`); while a run still waits for a notification answer, the timer starts no second run. `ramcleaner-watch.service` uses `Type=oneshot` and `TimeoutStartSec=infinity` while `ramcleaner watch` bounds its notification wait to `ask_timeout_minutes` (default `10` minutes). Keep `ask_timeout_minutes` below the [15-minute timer interval](#change-the-interval) so unanswered notifications finish before the next scheduled scan and history recording continues on every tick.
 
 For the timer schedule and last service run:
 
@@ -95,6 +95,22 @@ Disable and stop the timer:
 ```sh
 systemctl --user disable --now ramcleaner-watch.timer
 ```
+
+### Change the interval
+
+To change the timer interval, create a drop-in override:
+
+```sh
+systemctl --user edit ramcleaner-watch.timer
+```
+
+```ini
+[Timer]
+OnUnitActiveSec=
+OnUnitActiveSec=<value>
+```
+
+The empty `OnUnitActiveSec=` reset line is required because systemd adds timer entries together rather than replacing them, so omitting it keeps the shipped 15-minute trigger active alongside the new interval. Remember to keep `ask_timeout_minutes` below the new interval so unanswered notifications finish before the next scheduled scan.
 
 ## Uninstall
 
