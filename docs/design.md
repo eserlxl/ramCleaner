@@ -95,7 +95,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    `--type=` argument set to `renderer`, `gpu-process`, `utility`, `zygote`, `crashpad-handler`,
    `broker`, or `ppapi`) and Firefox content processes (`-contentproc`) are excluded. History lives in
    `$XDG_STATE_HOME/ramcleaner/history.json` (default `~/.local/state/ramcleaner/`), pruned to the
-   window. When `/proc/sys/kernel/random/boot_id` is readable, growth and zombie persistence use
+   window; entries stamped later than the current scan (the clock was set back) are ignored for
+   zombie and growth checks and dropped when `watch` saves `history.json`. When
+   `/proc/sys/kernel/random/boot_id` is readable, growth and zombie persistence use
    only history entries from that boot; entries from another boot, or recorded without a boot id,
    are ignored. Hide decisions follow the job, not the process: idle-clones, zombie and growth
    suppression keys are `<rule>:(<executable>, (<arguments>...))`, built from the full executable
