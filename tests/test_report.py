@@ -1614,8 +1614,9 @@ class CheckTest(unittest.TestCase):
         )
 
         def fake_monotonic() -> float:
-            # 1000s + 5 min (300s) = 1300.0s; ask budget is 10 min * 60 + 600s = 1200s
-            return 1300.0
+            # 1000s + 15 min (900s): past ask_timeout_minutes alone (600s) but inside
+            # the 10 min * 60 + 600s = 1200s budget, so the margin is pinned.
+            return 1900.0
 
         def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             self.calls.append(argv)
@@ -1639,7 +1640,7 @@ class CheckTest(unittest.TestCase):
         scan.assert_not_called()
         self.assertEqual(rc, 0)
         out = stdout.getvalue()
-        self.assertIn("service: ramcleaner-watch.service running for 5 min\n", out)
+        self.assertIn("service: ramcleaner-watch.service running for 15 min\n", out)
         self.assertNotIn("warning: longer than ask_timeout_minutes allows", out)
 
     def test_missing_notify_send_fails(self) -> None:
