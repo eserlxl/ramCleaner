@@ -37,6 +37,7 @@ from ramcleaner.notify import (
 from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import Proc, read_boot_id
 from ramcleaner.watch import (
+    _journal_prefix,
     _session_locked,
     format_finding,
     format_stop_result,
@@ -1027,6 +1028,108 @@ class WatchTest(unittest.TestCase):
                     stdout.getvalue(),
                 )
                 self.assertFalse(self.ignored_file.exists())
+
+    def _run_watch_to_file(
+        self,
+        stopper,
+        notifier_answer: str = "stop",
+        journal_stream: str | None = "match",
+    ) -> tuple[int, str]:
+        out_path = self.root / "journal-stdout.txt"
+        out_path.unlink(missing_ok=True)
+        with out_path.open("w", encoding="utf-8") as out:
+            info = os.fstat(out.fileno())
+            environ = {}
+            if journal_stream == "match":
+                environ["JOURNAL_STREAM"] = f"{info.st_dev}:{info.st_ino}"
+            elif journal_stream is not None:
+                environ["JOURNAL_STREAM"] = journal_stream
+            with patch.dict(os.environ, environ), redirect_stdout(out):
+                if journal_stream is None:
+                    os.environ.pop("JOURNAL_STREAM", None)
+                rc = run_watch(
+                    self._args(),
+                    Config(),
+                    notifier=_FakeNotifier(notifier_answer),
+                    stopper=stopper,
+                    now=lambda: 5000.0,
+                )
+        self.ignored_file.unlink(missing_ok=True)
+        self.history_file.unlink(missing_ok=True)
+        return rc, out_path.read_text(encoding="utf-8")
+
+    def test_journal_stream_prefixes_lines_with_syslog_priorities(self) -> None:
+        owner = "org.kde.yakuake tab 850422"
+        rc, text = self._run_watch_to_file(_FakeStopper(still_alive=(14,)))
+        self.assertEqual(rc, 1)
+        lines = text.splitlines()
+        self.assertTrue(lines[0].startswith("<5>idle-clones  "), lines)
+        self.assertIn(
+            f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
+            "Still running: 14.",
+            lines,
+        )
+
+        rc, text = self._run_watch_to_file(_FakeStopper())
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"<6>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM.",
+            text.splitlines(),
+        )
+
+        def failed_rule(finding, config, *, proc_root):
+            return StopResult(
+                finding_key=finding.key,
+                method="rule failed: stop-it (exit status 2)",
+                stopped=(),
+                still_alive=(),
+                skipped=(),
+            )
+
+        rc, text = self._run_watch_to_file(failed_rule)
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"<3>{owner}: 0 processes stopped. "
+            "Method: rule failed: stop-it (exit status 2).",
+            text.splitlines(),
+        )
+
+        rc, text = self._run_watch_to_file(_FakeStopper(), notifier_answer="later")
+        self.assertEqual(rc, 0)
+        self.assertIn(f"<6>{owner}: later, will ask again", text.splitlines())
+
+    def test_journal_prefix_absent_without_matching_journal_stream(self) -> None:
+        _, unset = self._run_watch_to_file(
+            _FakeStopper(still_alive=(14,)), journal_stream=None
+        )
+        _, mismatched = self._run_watch_to_file(
+            _FakeStopper(still_alive=(14,)), journal_stream="1:2"
+        )
+        self.assertEqual(mismatched, unset)
+        self.assertNotIn("<", unset)
+        self.assertTrue(unset.startswith("idle-clones  "), unset)
+        self.assertIn("Still running: 14.", unset)
+
+    def test_journal_prefix_requires_a_matching_file_descriptor(self) -> None:
+        self.assertEqual(
+            _journal_prefix(3, environ={"JOURNAL_STREAM": "1:2"}, stream=io.StringIO()),
+            "",
+        )
+        with (self.root / "fd.txt").open("w", encoding="utf-8") as out:
+            info = os.fstat(out.fileno())
+            stream_id = f"{info.st_dev}:{info.st_ino}"
+            self.assertEqual(
+                _journal_prefix(5, environ={"JOURNAL_STREAM": stream_id}, stream=out),
+                "<5>",
+            )
+            self.assertEqual(_journal_prefix(5, environ={}, stream=out), "")
+            self.assertEqual(
+                _journal_prefix(5, environ={"JOURNAL_STREAM": "0:0"}, stream=out), ""
+            )
+        # A closed stream raises ValueError from fileno().
+        self.assertEqual(
+            _journal_prefix(5, environ={"JOURNAL_STREAM": stream_id}, stream=out), ""
+        )
 
     def test_stop_second_finding_stops_only_that_finding(self) -> None:
         first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")

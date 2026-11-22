@@ -9,7 +9,7 @@ import pwd
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -51,6 +51,31 @@ def format_stop_result(result: StopResult) -> str:
         skipped = ", ".join(f"{pid} ({reason})" for pid, reason in result.skipped)
         parts.append(f"Skipped: {skipped}.")
     return " ".join(parts)
+
+
+# Syslog priorities systemd-journald reads from a "<N>" line prefix (SyslogLevelPrefix=yes).
+_LOG_ERR = 3
+_LOG_NOTICE = 5
+_LOG_INFO = 6
+
+
+def _journal_prefix(
+    level: int,
+    environ: Mapping[str, str] | None = None,
+    stream: Any = None,
+) -> str:
+    """Return "<level>" when stream is the journal stream systemd connected, else ""."""
+    environ = os.environ if environ is None else environ
+    stream = sys.stdout if stream is None else stream
+    expected = environ.get("JOURNAL_STREAM")
+    if not expected:
+        return ""
+    try:
+        info = os.fstat(stream.fileno())
+    except (OSError, ValueError, AttributeError):
+        # io.StringIO raises io.UnsupportedOperation, an OSError and ValueError subclass.
+        return ""
+    return f"<{level}>" if expected == f"{info.st_dev}:{info.st_ino}" else ""
 
 
 def _expiry(val: object) -> float | None:
@@ -284,21 +309,21 @@ def run_watch(
             return 0
 
         for finding in pending:
-            print(format_finding(finding))
+            print(f"{_journal_prefix(_LOG_NOTICE)}{format_finding(finding)}")
 
         if session_locked():
-            print("session locked, will ask again")
+            print(f"{_journal_prefix(_LOG_INFO)}session locked, will ask again")
             return 0
 
         if _in_quiet_hours(stamp, config.quiet_hours):
-            print("quiet hours, will ask again")
+            print(f"{_journal_prefix(_LOG_INFO)}quiet hours, will ask again")
             return 0
 
         if config.min_memory_pressure > 0:
             pressure = read_memory_pressure(args_like.proc_root)
             if pressure is not None and pressure < config.min_memory_pressure:
                 print(
-                    f"memory pressure {pressure}% below "
+                    f"{_journal_prefix(_LOG_INFO)}memory pressure {pressure}% below "
                     f"{config.min_memory_pressure}%, will ask again"
                 )
                 return 0
@@ -320,21 +345,22 @@ def run_watch(
             }
         }
 
+        info = _journal_prefix(_LOG_INFO)
         for finding in pending:
             answer = answers.get(finding.key, "")
             if answer == "stop":
                 continue
             elif answer == "later":
-                print(f"{finding.owner_label}: later, will ask again")
+                print(f"{info}{finding.owner_label}: later, will ask again")
             elif answer == "timeout":
-                print(f"{finding.owner_label}: no answer, will ask again")
+                print(f"{info}{finding.owner_label}: no answer, will ask again")
             elif answer == "unavailable":
-                print(f"{finding.owner_label}: notification unavailable, will ask again")
+                print(f"{info}{finding.owner_label}: notification unavailable, will ask again")
             elif answer == "cancel":
-                print(f"{finding.owner_label}: hide cancelled, will ask again")
+                print(f"{info}{finding.owner_label}: hide cancelled, will ask again")
             elif answer == _UNTIL_REBOOT:
                 if boot_id is None:
-                    print(f"{finding.owner_label}: no boot id, will ask again")
+                    print(f"{info}{finding.owner_label}: no boot id, will ask again")
                 else:
                     ignored[finding.ignore_key] = {"boot_id": boot_id}
                     suppressed_any = True
@@ -356,7 +382,9 @@ def run_watch(
                 continue
             result = stopper(finding, config, proc_root=args_like.proc_root)
             # Journal captures stdout; the notification is transient.
-            print(f"{finding.owner_label}: {format_stop_result(result)}")
+            failed = bool(result.still_alive) or result.method.startswith("rule failed")
+            level = _LOG_ERR if failed else _LOG_INFO
+            print(f"{_journal_prefix(level)}{finding.owner_label}: {format_stop_result(result)}")
             count = len(result.stopped)
             noun = "process" if count == 1 else "processes"
             summary = f"{finding.owner_label}: stopped {count} {noun}"

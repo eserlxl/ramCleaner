@@ -226,6 +226,12 @@ Stopping is per finding and only after approval.
   Watch writes every Hide and dismissal choice of the run to `ignored.json` before it runs any
   approved stop, since each stop can wait up to `term_timeout`; a shutdown that ends the service
   mid-stop keeps those suppressions. Stop approvals are never saved.
+  When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
+  journal), each line watch prints to stdout starts with a syslog priority prefix that journald
+  strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings and other-user
+  warnings, `<3>` (err) for a stop that left processes running or whose stop rule failed, and
+  `<6>` (info) for clean stops and "will ask again" lines. A terminal run, or one whose
+  `JOURNAL_STREAM` does not match stdout, prints the same lines without a prefix.
 
 `bin/ramcleaner` locates the package in `../lib/ramcleaner` when installed via `Makefile` or in the
 repository root when run from a checkout.
