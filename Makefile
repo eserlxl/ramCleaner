@@ -16,9 +16,9 @@ install:
 	install -m 644 $(PY_FILES) "$(DESTDIR)$(LIBDIR)/ramcleaner/"
 	install -m 644 config.example.toml "$(DESTDIR)$(PREFIX)/share/ramcleaner/config.example.toml"
 	install -m 755 bin/ramcleaner "$(DESTDIR)$(BINDIR)/ramcleaner"
-	sed "s|@BINDIR@|$(BINDIR)|g" systemd/ramcleaner-watch.service > "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.service"
+	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.service" "$(BINDIR)"
 	chmod 644 "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.service"
-	sed "s|@BINDIR@|$(BINDIR)|g" systemd/ramcleaner-watch.timer > "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.timer"
+	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.timer "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.timer" "$(BINDIR)"
 	chmod 644 "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.timer"
 
 uninstall:

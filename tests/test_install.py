@@ -120,6 +120,28 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_install_substitutes_bindir_with_sed_metacharacters(self) -> None:
+        prefix = "/opt/a&b|c\\d"
+        with tempfile.TemporaryDirectory() as tmp:
+            destdir = Path(tmp) / "stage"
+            install_res = subprocess.run(
+                ["make", "install", f"DESTDIR={destdir}", f"PREFIX={prefix}"],
+                cwd=REPO_ROOT,
+                env=self._clean_env(),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(install_res.returncode, 0, install_res.stderr)
+
+            unit_dir = Path(f"{destdir}{prefix}") / "lib" / "systemd" / "user"
+            service_text = (unit_dir / "ramcleaner-watch.service").read_text(encoding="utf-8")
+            service_lines = [line.strip() for line in service_text.splitlines()]
+            self.assertIn(f"ExecStart={prefix}/bin/ramcleaner watch", service_lines)
+            self.assertNotIn("@BINDIR@", service_text)
+            timer_text = (unit_dir / "ramcleaner-watch.timer").read_text(encoding="utf-8")
+            self.assertNotIn("@BINDIR@", timer_text)
+
     def test_per_user_prefix_installs_units_where_systemd_looks(self) -> None:
         home = "/home/someone"
         for prefix, unit_dir in ((f"{home}/.local", f"{home}/.local/share/systemd/user"),

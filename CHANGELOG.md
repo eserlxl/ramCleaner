@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `make install` now writes the exact `BINDIR` into the systemd user units when the install prefix contains `&`, `|` or `\`, instead of leaving `@BINDIR@` in `ExecStart` or failing.
 - Foreign account names in other-user report rows and warning reasons now escape terminal control characters.
 - `ramcleaner report` no longer hangs when a `/proc` snapshot observes a cyclic `ppid` chain among processes in one owner cgroup.
 - Process labels in `ramcleaner report` and `idle-clones` reasons now fall back to `comm` when `cmdline` is rewritten into a space-joined string containing `/` (such as `sshd: user@pts/0` or Electron `app.asar` titles) and preserve `/` inside `comm` when `cmdline` is empty or blank, without changing hide keys.
