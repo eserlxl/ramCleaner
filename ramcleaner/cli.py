@@ -268,6 +268,7 @@ def _print_finding_procs(
         print("  stop: SIGTERM, then SIGKILL")
     else:
         print("  stop: SIGTERM")
+    print(f"  key: {_escape_unprintable(finding.ignore_key)}")
 
 
 def _check_setup(run=subprocess.run, which=shutil.which) -> int:

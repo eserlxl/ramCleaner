@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner report --details` and answering `d` in `ramcleaner clean` print `  key: <key>` after the stop method with the finding's hide key (control characters escaped, matching `ignored` listings and accepted by `ignored --clear-key`), so live findings can be addressed or suppressed from scripts and tools without first hiding them.
+
 - `ramcleaner ignored --hide-key KEY` records a suppression from scripts (dotfile setup, login scripts, recovery after `ignored --clear`) without waiting for a popup or `clean`'s `h` answer: `--hours N` hides for N hours (default `ignore_for_hours`) and `--until-reboot` hides until the next boot (exit 1 with `no boot id; not hidden` when the boot id is unreadable). It writes under `watch.lock` (exit 1 with `another watch is running` if held), prints `hidden from watch until <time|reboot>`, rejects empty keys or keys with control characters with exit 2, and cannot be combined with `--clear` or `--clear-key`. Like every hide, it only stops notifications and never stops a process.
 
 - Processes in a cgroup subtree where any directory up to `cgroup_root` has the `user.oomd_omit` or `user.oomd_avoid` extended attribute set to `1` (`ManagedOOMPreference=omit` or `avoid` for `systemd-oomd`) are treated as protected: they are never reported as findings and are skipped as `protected` if marked before a stop. Missing attributes or filesystems without xattr support behave as before.

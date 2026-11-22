@@ -417,6 +417,10 @@ class CleanTest(unittest.TestCase):
             self.assertIn(str(pid), output)
             self.assertIn(f"  {pid}  400 MB  bun /opt/context-mode/start.mjs", output)
         self.assertIn("bun /opt/context-mode/start.mjs", output)
+        self.assertIn(
+            "  key: idle-clones:('bun', ('/opt/context-mode/start.mjs',))\n",
+            output,
+        )
 
     def test_details_on_growth_finding_prints_samples(self) -> None:
         proc_root, cgroup_root = build_tree(
@@ -465,7 +469,8 @@ class CleanTest(unittest.TestCase):
         self.assertIn("648 MB RAM  64 MB swap", lines[0])
         self.assertTrue(lines[1].startswith("  10  712 MB  "))
         self.assertEqual(lines[2], "  stop: SIGTERM")
-        self.assertEqual(lines[3:], sample_lines)
+        self.assertEqual(lines[3], "  key: growth:('grower', ())")
+        self.assertEqual(lines[4:], sample_lines)
 
     def test_details_escapes_command_line_and_process_name_fallback(self) -> None:
         for cmdline, expected in (

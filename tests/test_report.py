@@ -399,6 +399,7 @@ class ReportTest(unittest.TestCase):
         with redirect_stdout(flagged), redirect_stderr(io.StringIO()):
             self.assertEqual(main([*argv, "--details"]), 0)
         detail = r"  20  4 MB  /usr/bin/daemon --name=ev\x1b[2J\x9bil"
+        key_line = r"  key: zombie:('/usr/bin/daemon', ('--name=ev\x1b[2J\x9bil', ''))"
         plain_lines = plain.getvalue().splitlines()
         flagged_lines = flagged.getvalue().splitlines()
         zombie_at = plain_lines.index(
@@ -406,17 +407,146 @@ class ReportTest(unittest.TestCase):
         )
         self.assertNotIn(detail, plain_lines)
         self.assertNotIn("  stop: SIGTERM", plain_lines)
+        self.assertNotIn(key_line, plain_lines)
         self.assertEqual(
             flagged_lines,
             [
                 *plain_lines[: zombie_at + 1],
                 detail,
                 "  stop: SIGTERM",
+                key_line,
                 *plain_lines[zombie_at + 1 :],
             ],
         )
         self.assertNotIn("\x1b", flagged.getvalue())
         self.assertNotIn("\x9b", flagged.getvalue())
+
+    def test_report_details_prints_key_for_idle_clones_and_growth(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root / "idle",
+            [
+                {
+                    "pid": pid,
+                    "comm": "worker",
+                    "cmdline": ("/usr/bin/worker", "--tag=ev\x1b[2J\x9bil"),
+                    "rss_kb": 300 * 1024,
+                    "start_ticks": 100,
+                }
+                for pid in range(10, 15)
+            ],
+        )
+        argv = [
+            "report",
+            "--proc-root",
+            str(proc_root),
+            "--cgroup-root",
+            str(cgroup_root),
+            "--interval",
+            "0",
+        ]
+        plain = io.StringIO()
+        with redirect_stdout(plain), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(argv), 0)
+        self.assertNotIn("key:", plain.getvalue())
+
+        flagged = io.StringIO()
+        with redirect_stdout(flagged), redirect_stderr(io.StringIO()):
+            self.assertEqual(main([*argv, "--details"]), 0)
+        expected_idle_key = r"  key: idle-clones:('/usr/bin/worker', ('--tag=ev\x1b[2J\x9bil',))"
+        self.assertIn(f"{expected_idle_key}\n", flagged.getvalue())
+        self.assertNotIn("\x1b", flagged.getvalue())
+        self.assertNotIn("\x9b", flagged.getvalue())
+
+        state_dir = self.root / "state-idle"
+        state_dir.mkdir(parents=True, exist_ok=True)
+        ignored_file = state_dir / "ignored.json"
+        history_file = state_dir / "history.json"
+        raw_idle_key = "idle-clones:('/usr/bin/worker', ('--tag=ev\x1b[2J\x9bil',))"
+        ignored_file.write_text(
+            json.dumps({raw_idle_key: time.time() + 3600}),
+            encoding="utf-8",
+        )
+        ignored_out = io.StringIO()
+        with redirect_stdout(ignored_out), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                main(["ignored", "--history-file", str(history_file)]),
+                0,
+            )
+        escaped_key = expected_idle_key.strip().split(": ", 1)[1]
+        self.assertIn(f"{escaped_key}  until", ignored_out.getvalue())
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            self.assertEqual(
+                main(
+                    [
+                        "ignored",
+                        "--history-file",
+                        str(history_file),
+                        "--clear-key",
+                        escaped_key,
+                    ]
+                ),
+                0,
+            )
+        self.assertEqual(json.loads(ignored_file.read_text(encoding="utf-8")), {})
+
+        growth_proc_root, growth_cg_root = build_tree(
+            self.root / "growth",
+            [
+                {
+                    "pid": 20,
+                    "comm": "grower",
+                    "cmdline": ("/usr/bin/grower", "--arg=run\x1b[31m\x9b"),
+                    "rss_kb": 548 * 1024,
+                    "swap_kb": 64 * 1024,
+                    "start_ticks": 100,
+                }
+            ],
+        )
+        now = 1_700_000_000
+        growth_history = self.root / "growth-history.json"
+        entries = [
+            {
+                "time": now - 400 + index * 100,
+                "procs": {"20:100": size * 1024},
+                "zombies": [],
+                "boot_id": "boot-fixture",
+            }
+            for index, size in enumerate((100, 200, 300, 612))
+        ]
+        growth_history.write_text(json.dumps(entries), encoding="utf-8")
+        growth_argv = [
+            "report",
+            "--proc-root",
+            str(growth_proc_root),
+            "--cgroup-root",
+            str(growth_cg_root),
+            "--interval",
+            "0",
+            "--history-file",
+            str(growth_history),
+        ]
+        plain_growth = io.StringIO()
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(plain_growth),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(growth_argv), 0)
+        self.assertNotIn("key:", plain_growth.getvalue())
+
+        flagged_growth = io.StringIO()
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(flagged_growth),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main([*growth_argv, "--details"]), 0)
+        expected_growth_key = r"  key: growth:('/usr/bin/grower', ('--arg=run\x1b[31m\x9b',))"
+        self.assertIn(f"{expected_growth_key}\n", flagged_growth.getvalue())
+        self.assertNotIn("\x1b", flagged_growth.getvalue())
+        self.assertNotIn("\x9b", flagged_growth.getvalue())
 
     def test_report_honors_protected_config_and_samples_twice(self) -> None:
         proc_root, cgroup_root = build_tree(
@@ -1794,13 +1924,25 @@ class DetailsStopMethodTest(unittest.TestCase):
             report_lines[last_proc + 1],
             "  stop: rule systemctl --user stop codex.service",
         )
+        self.assertEqual(
+            report_lines[last_proc + 2],
+            "  key: idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))",
+        )
 
         clean_out = self._run_clean_details()
         self.assertIn("  stop: rule systemctl --user stop codex.service\n", clean_out)
+        self.assertIn(
+            "  key: idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))\n",
+            clean_out,
+        )
         self.assertNotIn("  stop: SIGTERM", clean_out)
 
         clean_force_out = self._run_clean_details("--force")
         self.assertIn("  stop: rule systemctl --user stop codex.service\n", clean_force_out)
+        self.assertIn(
+            "  key: idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))\n",
+            clean_force_out,
+        )
         self.assertNotIn("SIGKILL", clean_force_out)
 
     def test_nonmatching_stop_rule_prints_sigterm(self) -> None:
@@ -1829,10 +1971,12 @@ class DetailsStopMethodTest(unittest.TestCase):
 
     def test_without_details_no_stop_line_appears(self) -> None:
         self.assertNotIn("stop:", self._run_report())
+        self.assertNotIn("key:", self._run_report())
         self._write_config(
             'stop_rules = [["start\\\\.mjs", "systemctl --user stop codex.service"]]\n'
         )
         self.assertNotIn("stop:", self._run_report())
+        self.assertNotIn("key:", self._run_report())
 
     def test_other_user_rows_print_no_stop_line(self) -> None:
         other_uid = 0 if os.getuid() != 0 else 65534
