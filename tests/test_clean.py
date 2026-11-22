@@ -401,6 +401,7 @@ class CleanTest(unittest.TestCase):
         finding = Finding(
             "codex", "idle-clones", "codex owner", (10, 11, 12), 3 * 1024, 0, "idle",
             procs=(procs[10], procs[11], procs[12]),
+            zombies=((30, 200),),
         )
         rule_result = StopResult(
             finding_key=finding.key,
@@ -450,6 +451,7 @@ class CleanTest(unittest.TestCase):
                     retried = second.args[0]
                     self.assertEqual(retried.pids, (11, 12))
                     self.assertEqual(retried.procs, finding.procs)
+                    self.assertEqual(retried.zombies, ())
                     self.assertEqual(retried.key, finding.key)
                     self.assertIs(second.kwargs["use_stop_rules"], False)
                     self.assertEqual(second.kwargs["force"], force)
