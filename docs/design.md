@@ -180,33 +180,40 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report [--top N] [--growth-history] [--details] [--exit-findings]` — memory by owner, then the findings. Reads history
+- `ramcleaner report [--top N] [--growth-history] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
   beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
-  `hidden by watch until reboot` after each finding watch is currently suppressing. `--growth-history`
+  `hidden by watch until reboot` after each finding watch is currently suppressing; `Other users (information only):`
+  rows show `hidden by watch until ...` when watch is suppressing them. `--growth-history`
   prints the RSS + swap samples used by each growth finding. `--details` prints the pid, RSS + swap size
-  and command of each finding's processes. `--exit-findings` exits with status 3 when at least one finding
-  watch is not actively hiding remains after `--rule`, else 0. While fewer than 4 watch scans from the
-  current boot are recorded within `history_hours`, a note on stderr says growth checks need 4 and
-  zombie checks need 1.
-- `ramcleaner clean [--force] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
-  (`?` explains the choices and asks again; `d` lists the finding's processes, and a growth
-  finding's samples, and asks again; `h` hides the finding's job from `watch` in `ignored.json` for
-  `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`, or
-  `another watch is running; not hidden` if the lock is held, without stopping the finding) and
-  stopping each approved finding before moving to the next. `--skip-hidden` reads `ignored.json`
-  beside `--history-file` without modifying it, prints each finding `watch` is currently suppressing
-  (`hidden by watch until <local time>; skipped` or `hidden by watch until reboot; skipped`), and
-  omits it from the prompt loop; when no findings are left, it prints `Findings: none`.
+  and command of each finding's processes, followed by the `stop:`, `key:` and `protect:` lines.
+  `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
+  after `--rule`, else 0. While fewer than 4 watch scans from the current boot are recorded within
+  `history_hours`, a note on stderr says growth checks need 4 and zombie checks need 1.
+- `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
+  (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
+  samples, and the `stop:`, `key:` and `protect:` lines, and asks again; `h` hides the finding's job from
+  `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
+  `another watch is running; not hidden` if the lock is held, or `cannot save hide: <exc>; not hidden` on
+  OSError, without stopping the finding) and stopping each approved finding before moving to the next.
+  `--skip-hidden` reads `ignored.json` beside `--history-file` without modifying it, prints each finding
+  `watch` is currently suppressing (`hidden by watch until <local time>; skipped` or `hidden by watch until reboot; skipped`),
+  and omits it from the prompt loop; when no findings are left, it prints `Findings: none`.
   Refuses with exit 2 if stdin is not a tty; exits 0 when nothing is approved or every approved
   stop leaves no survivors, and 1 if any survivor remains. Prints the same short-history note as `report`.
-- `ramcleaner ignored [--clear | --clear-key KEY]` — lists the findings `watch` has suppressed in
+- `ramcleaner ignored [--clear | --clear-key KEY | --hide-key KEY [--hours N | --until-reboot]]` — lists the findings `watch` has suppressed in
   `ignored.json` (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with
   `--clear` empties the file under `watch.lock` so the next run asks again. `--clear-key KEY`
-  clears only the suppression with that stored key, also under `watch.lock`.
+  clears only the suppression with that stored key, also under `watch.lock`, and accepts the escaped
+  key from the listing when it matches exactly one stored suppression. `--hide-key KEY` records a
+  suppression for `KEY` in `ignored.json` under `watch.lock` (for `N` hours with `--hours N`, until the
+  next reboot with `--until-reboot`, or for `ignore_for_hours` by default) without stopping a process.
 - `ramcleaner check` — first-run setup, one line each: the config path, or the config error when
-  it does not load; `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is
-  active; and, when `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. When `zenity`
+  it does not load (printing a `config:   start from <example> (copy it to <config>)` hint when
+  not found and an example exists, and `config:   <name> = <value>` lines for non-default settings);
+  `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is active; and, when
+  `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run (`service: ramcleaner-watch.service running for <age>`
+  with a `longer than ask_timeout_minutes allows` warning when exceeding the budget). When `zenity`
   is found and the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY` set to a
   non-empty value, it prints a `display:` warning. When the systemd user session's `XDG_CONFIG_HOME`
   or `XDG_STATE_HOME` gives the timer a different config or state directory than the shell, it
@@ -271,8 +278,8 @@ Stopping is per finding and only after approval.
   (a fresh file is written on the next run that saves state), and the `Warning: cannot read ...` line on stderr ends with `; kept as <path>`. If the
   rename fails, the warning ends with `; cannot keep a copy at <path>: <exc>` and watch carries on.
   A missing file loads as empty without a warning; an unreadable file (`OSError`) is only warned
-  about and never moved. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` and
-  `ignored --hide-key` keep an unparsable `ignored.json` aside before they rewrite it.
+  about and never moved. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
+  `ignored --hide-key` and `ignored --clear` keep an unparsable `ignored.json` aside before they rewrite it.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
   journal), each line watch prints to stdout starts with a syslog priority prefix that journald
   strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings, other-user
