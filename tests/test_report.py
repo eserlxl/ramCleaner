@@ -1033,10 +1033,12 @@ class CheckTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         self.calls: list[list[str]] = []
+        self.which_calls: list[tuple[str, str | None]] = []
 
     def _check(
         self,
         missing: tuple[str, ...] = (),
+        session_missing: tuple[str, ...] | set[str] = (),
         timer: str | Exception = "active",
         service: str | Exception = SERVICE_FINISHED,
         service_rc: int = 0,
@@ -1055,9 +1057,21 @@ class CheckTest(unittest.TestCase):
                 f"XDG_STATE_HOME={self.root / 'state'}\n"
             )
 
+        session_missing_set = set(session_missing)
+
         def which(name: str, path: str | None = None) -> str | None:
-            if name in missing or (path is not None and f"session:{name}" in missing):
-                return None
+            self.which_calls.append((name, path))
+            if path is None:
+                if name in missing:
+                    return None
+            else:
+                if (
+                    name in session_missing_set
+                    or f"session:{name}" in session_missing_set
+                    or name in missing
+                    or f"session:{name}" in missing
+                ):
+                    return None
             if "/" in name:
                 return name
             return f"/usr/bin/{name}"
@@ -1518,6 +1532,71 @@ class CheckTest(unittest.TestCase):
             "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
             out,
         )
+
+    def test_session_path_lookup_distinguishes_shell_path(self) -> None:
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text(
+            'stop_rules = [["app", "codex app-server daemon stop"]]\n',
+            encoding="utf-8",
+        )
+        rc, out = self._check(
+            session_missing=("codex",),
+            environment="DISPLAY=:0\nPATH=/opt/session\n",
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "session: codex not found on the systemd user session PATH "
+            "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+            out,
+        )
+        self.assertIn(("codex", "/opt/session"), self.which_calls)
+
+        with self.subTest("zenity missing only on the session PATH"):
+            self.which_calls.clear()
+            self.config_file.unlink(missing_ok=True)
+            rc, out = self._check(
+                session_missing=("zenity",),
+                environment="DISPLAY=:0\nPATH=/opt/session\n",
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("zenity: /usr/bin/zenity\n", out)
+            self.assertIn(
+                "session: zenity not found on the systemd user session PATH "
+                "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+                out,
+            )
+            self.assertIn(("zenity", "/opt/session"), self.which_calls)
+
+        with self.subTest("notify-send missing on the shell PATH with a session PATH present"):
+            self.which_calls.clear()
+            self.config_file.unlink(missing_ok=True)
+            rc, out = self._check(
+                missing=("notify-send",),
+                environment="DISPLAY=:0\nPATH=/opt/session\n",
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn(
+                "notify-send: missing (required: watch cannot show notifications)\n",
+                out,
+            )
+            self.assertNotIn("session: notify-send", out)
+            self.assertNotIn(("notify-send", "/opt/session"), self.which_calls)
+
+        with self.subTest("invalid config with a session PATH"):
+            self.which_calls.clear()
+            self.config_file.write_text(
+                'stop_rules = [["app", "codex app-server daemon stop"]]\nbogus = 1\n',
+                encoding="utf-8",
+            )
+            rc, out = self._check(
+                session_missing=("codex",),
+                environment="DISPLAY=:0\nPATH=/opt/session\n",
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn("config: error: Unknown configuration key: bogus\n", out)
+            self.assertNotIn("session: codex", out)
+            self.assertNotIn("not found on the systemd user session PATH", out)
+            self.assertNotIn(("codex", "/opt/session"), self.which_calls)
 
 
 if __name__ == "__main__":
