@@ -4,6 +4,8 @@ Description=Find processes holding unused memory and ask before stopping them
 
 [Service]
 Type=oneshot
+# Unbuffered output ensures journal records survive SIGTERM and stdout/stderr order is kept.
+Environment=PYTHONUNBUFFERED=1
 ExecStart=@BINDIR@/ramcleaner watch
 # A run waits at most ask_timeout_minutes for notification answers.
 TimeoutStartSec=infinity

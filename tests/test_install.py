@@ -83,6 +83,7 @@ class InstallTest(unittest.TestCase):
             service_text = service_file.read_text(encoding="utf-8")
             service_lines = [line.strip() for line in service_text.splitlines()]
             self.assertIn("Type=oneshot", service_lines)
+            self.assertIn("Environment=PYTHONUNBUFFERED=1", service_lines)
             self.assertIn("ExecStart=/usr/bin/ramcleaner watch", service_lines)
             self.assertIn("TimeoutStartSec=infinity", service_lines)
             self.assertNotIn("[Install]", service_lines)
