@@ -40,6 +40,9 @@
 # quiet_hours = []
 ## quiet_hours = ["22:00", "07:00"]
 
+# Minimum 60-second memory pressure percentage (PSI some avg60, 0 disables) before ramcleaner watch asks.
+# min_memory_pressure = 0
+
 # Extra comm names that are never findings and never stopped (they still appear in report's memory rows).
 # protected = []
 ## protected = ["my-daemon"]

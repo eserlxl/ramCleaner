@@ -199,6 +199,12 @@ Stopping is per finding and only after approval.
   a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
   still recorded, no notification is sent, and nothing is suppressed. Inside `quiet_hours`, history
   is still recorded, but no notification is sent, nothing is stopped, and nothing is suppressed.
+  When `min_memory_pressure` is above 0 and `/proc/pressure/memory` reports `some avg60` below that
+  percentage, history is still recorded and the findings are printed, then `watch` prints
+  `memory pressure <x>% below <n>%, will ask again` and exits 0 without sending a notification,
+  stopping anything, or changing `ignored.json`; at or above the threshold, with
+  `min_memory_pressure = 0`, or when `/proc/pressure/memory` is missing, unreadable, or malformed,
+  `watch` asks as usual.
   "Later" records nothing, so
   the next run asks again. "Hide..." opens a `zenity --forms` combo of 1 hour, 6 hours, 24 hours,
   and until reboot,

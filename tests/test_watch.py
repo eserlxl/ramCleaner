@@ -179,6 +179,10 @@ class WatchDefaultsTest(unittest.TestCase):
         self.assertIs(parameters["stopper"].default, stop_finding)
         self.assertIs(parameters["now"].default, time.time)
         self.assertIs(parameters["session_locked"].default, watch_module._session_locked)
+        self.assertIs(
+            parameters["read_memory_pressure"].default,
+            watch_module.read_memory_pressure,
+        )
         self.assertIs(cli_module.run_watch, watch_module.run_watch)
 
     def test_session_locked_defaults_use_subprocess_run(self) -> None:
@@ -392,6 +396,80 @@ class WatchTest(unittest.TestCase):
                     self.assertNotIn("quiet hours", stdout.getvalue())
                     self.assertEqual(len(notifier.asked), 1)
                     self.assertNotEqual(stopper.calls, [])
+
+    def test_min_memory_pressure_holds_asking_until_threshold(self) -> None:
+        pressure_file = self.proc_root / "pressure/memory"
+        cases = (
+            (10, "2.00", False),
+            (10, "10.00", True),
+            (10, "15.50", True),
+            (10, None, True),
+            (0, "2.00", True),
+            (0, None, True),
+        )
+        for threshold, avg60, should_ask in cases:
+            with self.subTest(threshold=threshold, avg60=avg60):
+                self.history_file.unlink(missing_ok=True)
+                self.ignored_file.unlink(missing_ok=True)
+                if avg60 is None:
+                    pressure_file.unlink(missing_ok=True)
+                else:
+                    pressure_file.parent.mkdir(parents=True, exist_ok=True)
+                    pressure_file.write_text(
+                        f"some avg10=0.00 avg60={avg60} avg300=0.00 total=100\n"
+                        "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+                        encoding="utf-8",
+                    )
+                notifier = _FakeNotifier("stop")
+                stopper = _FakeStopper()
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    rc = run_watch(
+                        self._args(),
+                        Config(min_memory_pressure=threshold),
+                        notifier=notifier,
+                        stopper=stopper,
+                        now=lambda: 1000.0,
+                    )
+                self.assertEqual(rc, 0)
+                history = load_history(self.history_file)
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["time"], 1000.0)
+                self.assertIn("idle-clones", stdout.getvalue())
+                if not should_ask:
+                    self.assertIn(
+                        f"memory pressure {float(avg60)}% below {threshold}%, will ask again\n",
+                        stdout.getvalue(),
+                    )
+                    self.assertEqual(notifier.asked, [])
+                    self.assertEqual(notifier.informed, [])
+                    self.assertEqual(stopper.calls, [])
+                    self.assertFalse(self.ignored_file.exists())
+                else:
+                    self.assertNotIn("memory pressure", stdout.getvalue())
+                    self.assertEqual(len(notifier.asked), 1)
+                    self.assertNotEqual(stopper.calls, [])
+
+        # Injected reader is also respected.
+        self.history_file.unlink(missing_ok=True)
+        self.ignored_file.unlink(missing_ok=True)
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                self._args(),
+                Config(min_memory_pressure=10),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 2000.0,
+                read_memory_pressure=lambda _root: 3.5,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(stopper.calls, [])
+        self.assertFalse(self.ignored_file.exists())
+        self.assertIn("memory pressure 3.5% below 10%, will ask again\n", stdout.getvalue())
 
     def test_session_locked_probe_parses_loginctl(self) -> None:
         cases = [

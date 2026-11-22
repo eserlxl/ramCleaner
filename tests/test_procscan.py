@@ -10,6 +10,7 @@ from ramcleaner.procscan import (
     clock_ticks,
     read_boot_id,
     read_cgroup_memory,
+    read_memory_pressure,
     read_uptime,
     scan_processes,
 )
@@ -313,6 +314,53 @@ class ProcscanTest(unittest.TestCase):
         with patch("ramcleaner.procscan.os.sysconf", return_value=250) as sysconf:
             self.assertEqual(clock_ticks(), 250)
         sysconf.assert_called_once_with("SC_CLK_TCK")
+
+    def test_read_memory_pressure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [])
+            self.assertIsNone(read_memory_pressure(proc_root))
+            pressure_file = proc_root / "pressure/memory"
+            pressure_file.parent.mkdir(parents=True, exist_ok=True)
+            pressure_file.write_text(
+                "some avg10=0.00 avg60=2.00 avg300=0.50 total=12345\n"
+                "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(read_memory_pressure(proc_root), 2.0)
+
+            pressure_file.write_text(
+                "full avg10=1.00 avg60=9.00 avg300=0.00 total=10\n"
+                "some avg10=4.00 avg60=12.75 avg300=3.50 total=99\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(read_memory_pressure(proc_root), 12.75)
+
+            with patch.object(
+                Path, "read_text", autospec=True, side_effect=PermissionError("denied")
+            ) as read_text:
+                self.assertIsNone(read_memory_pressure(proc_root))
+            read_text.assert_called_once_with(pressure_file, encoding="utf-8")
+
+            for malformed in (
+                "",
+                "full avg10=0.00 avg60=5.00 avg300=0.00 total=0\n",
+                "some avg10=0.00 avg300=0.00 total=0\n",
+                "some avg10=0.00 avg60=bad avg300=0.00 total=0\n",
+                "some avg10=0.00 avg60= avg300=0.00 total=0\n",
+                "some avg10=0.00 avg60=nan avg300=0.00 total=0\n",
+                "some avg10=0.00 avg60=inf avg300=0.00 total=0\n",
+                "some avg10=0.00 avg60=-1.00 avg300=0.00 total=0\n",
+            ):
+                with self.subTest(malformed=malformed):
+                    pressure_file.write_text(malformed, encoding="utf-8")
+                    self.assertIsNone(read_memory_pressure(proc_root))
+
+            pressure_file.write_bytes(b"some avg60=\xff\n")
+            self.assertIsNone(read_memory_pressure(proc_root))
+
+            pressure_file.unlink()
+            pressure_file.mkdir()
+            self.assertIsNone(read_memory_pressure(proc_root))
 
     def test_foreign_uid_skips_stat_cmdline_and_cgroup_when_not_all_users(self) -> None:
         specs = [

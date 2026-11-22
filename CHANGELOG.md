@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `min_memory_pressure` configuration key (integer percentage `>= 0`, default `0`) holds `ramcleaner watch` notifications until `/proc/pressure/memory` reports `some avg60` at or above the threshold, while still recording history and printing findings and `memory pressure <x>% below <n>%, will ask again` without changing `ignored.json`; `0` or a missing PSI file asks as before.
+
 - `ramcleaner check` prints a `config:   <name> = <value>` line under the `config:` line for each setting the loaded `config.toml` overrides, so a misplaced key or a TOML array under the wrong table shows up before the timer acts on it. Default-only and missing configs print the same output as before, and the exit status is unchanged.
 
 - `ramcleaner report` and `ramcleaner clean` accept a repeatable `--rule` option (`idle-clones`, `zombie`, `growth`) to limit findings to the specified rules, leaving history, other-user report rows, and the short-history note unchanged.

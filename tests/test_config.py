@@ -49,6 +49,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.ignore_for_hours, 24)
             self.assertEqual(cfg.ask_timeout_minutes, 10)
             self.assertEqual(cfg.other_users_min_mb, 512)
+            self.assertEqual(cfg.min_memory_pressure, 0)
             self.assertIs(cfg.other_users_notify, True)
             self.assertEqual(cfg.protected, ())
             self.assertEqual(cfg.protected_commands, ())
@@ -268,6 +269,7 @@ class ConfigTest(unittest.TestCase):
             ("ignore_for_hours", 0),
             ("ask_timeout_minutes", 1),
             ("other_users_min_mb", 0),
+            ("min_memory_pressure", 0),
         )
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"
@@ -298,6 +300,17 @@ class ConfigTest(unittest.TestCase):
                 with self.assertRaises(ConfigError) as ctx:
                     load_config(cfg_path)
                 self.assertIn("ask_timeout_minutes", str(ctx.exception))
+
+            for bad in ("2.5", '"10"', "true", "[]"):
+                with self.subTest(key="min_memory_pressure", bad=bad):
+                    cfg_path.write_text(
+                        f"min_memory_pressure = {bad}\n", encoding="utf-8"
+                    )
+                    with self.assertRaisesRegex(
+                        ConfigError,
+                        "Expected integer for key 'min_memory_pressure'",
+                    ):
+                        load_config(cfg_path)
 
     def test_other_users_notify_accepts_bool_and_rejects_int(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

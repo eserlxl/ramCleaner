@@ -23,6 +23,7 @@ from ramcleaner.procscan import (
     Proc,
     clock_ticks,
     read_boot_id,
+    read_memory_pressure,
     read_uptime,
     scan_processes,
 )
@@ -206,6 +207,7 @@ def run_watch(
     stopper: Callable[..., StopResult] = stop_finding,
     now: Callable[[], float] = time.time,
     session_locked: Callable[[], bool] = _session_locked,
+    read_memory_pressure: Callable[[str | Path], float | None] = read_memory_pressure,
 ) -> int:
     history_path = Path(args_like.history_file)
     state_dir = history_path.parent
@@ -291,6 +293,15 @@ def run_watch(
         if _in_quiet_hours(stamp, config.quiet_hours):
             print("quiet hours, will ask again")
             return 0
+
+        if config.min_memory_pressure > 0:
+            pressure = read_memory_pressure(args_like.proc_root)
+            if pressure is not None and pressure < config.min_memory_pressure:
+                print(
+                    f"memory pressure {pressure}% below "
+                    f"{config.min_memory_pressure}%, will ask again"
+                )
+                return 0
 
         answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
         answered_at = float(now())

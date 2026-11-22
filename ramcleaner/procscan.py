@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,6 +171,28 @@ def read_boot_id(proc_root: str | Path = "/proc") -> str | None:
     if not token:
         return None
     return token
+
+
+def read_memory_pressure(proc_root: str | Path = "/proc") -> float | None:
+    path = Path(proc_root) / "pressure/memory"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    for line in text.splitlines():
+        parts = line.split()
+        if parts and parts[0] == "some":
+            for token in parts[1:]:
+                if token.startswith("avg60="):
+                    try:
+                        value = float(token[6:])
+                    except ValueError:
+                        return None
+                    if not math.isfinite(value) or value < 0.0:
+                        return None
+                    return value
+            return None
+    return None
 
 
 def read_uptime(proc_root: str | Path) -> float:

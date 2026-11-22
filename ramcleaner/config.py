@@ -24,6 +24,7 @@ _INT_MINIMUMS: dict[str, int] = {
     "ignore_for_hours": 0,
     "ask_timeout_minutes": 1,
     "other_users_min_mb": 0,
+    "min_memory_pressure": 0,
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify"})
@@ -45,6 +46,7 @@ class Config:
     ignore_for_hours: int = 24
     ask_timeout_minutes: int = 10
     other_users_min_mb: int = 512
+    min_memory_pressure: int = 0
     other_users_notify: bool = True
     protected: tuple[str, ...] = ()
     stop_rules: tuple[tuple[str, str], ...] = ()
