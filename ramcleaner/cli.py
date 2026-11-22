@@ -107,6 +107,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the RSS + swap samples behind each growth finding.",
     )
+    report_p.add_argument(
+        "--details",
+        action="store_true",
+        help="Print the pid, RSS + swap size and command of each finding's processes.",
+    )
 
     clean_p = subparsers.add_parser(
         "clean",
@@ -191,6 +196,13 @@ def _format_proc_command(proc: Proc) -> str:
     if not words[0].strip():
         words[0] = proc.comm
     return " ".join(words).rstrip() or proc.comm
+
+
+def _print_finding_procs(finding: Finding) -> None:
+    for proc in finding.procs:
+        mb = (proc.rss_kb + proc.swap_kb) // 1024
+        cmd = _format_proc_command(proc)
+        print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
 
 
 def _check_setup(run=subprocess.run, which=shutil.which) -> int:
@@ -473,6 +485,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             print("Findings:" if findings else "Findings: none")
             for finding in findings:
                 print(format_finding(finding))
+                if args.details:
+                    _print_finding_procs(finding)
                 if args.growth_history and finding.rule == "growth":
                     _print_growth_samples(finding)
             if note:
@@ -494,10 +508,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     answer = ""
                 choice = answer.strip().lower()
                 if choice in ("d", "details"):
-                    for proc in finding.procs:
-                        mb = (proc.rss_kb + proc.swap_kb) // 1024
-                        cmd = _format_proc_command(proc)
-                        print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
+                    _print_finding_procs(finding)
                     if finding.rule == "growth":
                         _print_growth_samples(finding)
                     continue

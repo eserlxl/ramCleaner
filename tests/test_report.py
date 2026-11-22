@@ -320,6 +320,40 @@ class ReportTest(unittest.TestCase):
         after = history.stat()
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
 
+    def test_report_details_prints_finding_processes(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [{"pid": 10, "ppid": 20, "state": "Z", "start_ticks": 100},
+             {"pid": 20, "comm": "daemon",
+              "cmdline": ("/usr/bin/daemon", "--name=ev\x1b[2J\x9bil", ""),
+              "rss_kb": 3 * 1024, "swap_kb": 1024}],
+        )
+        history = self.root / "history.json"
+        history.write_text(json.dumps([
+            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "boot-fixture"},
+        ]), encoding="utf-8")
+        argv = ["report", "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                "--interval", "0", "--history-file", str(history)]
+        plain = io.StringIO()
+        with redirect_stdout(plain), redirect_stderr(io.StringIO()):
+            self.assertEqual(main(argv), 0)
+        flagged = io.StringIO()
+        with redirect_stdout(flagged), redirect_stderr(io.StringIO()):
+            self.assertEqual(main([*argv, "--details"]), 0)
+        detail = r"  20  4 MB  /usr/bin/daemon --name=ev\x1b[2J\x9bil"
+        plain_lines = plain.getvalue().splitlines()
+        flagged_lines = flagged.getvalue().splitlines()
+        zombie_at = plain_lines.index(
+            next(line for line in plain_lines if line.startswith("zombie ")),
+        )
+        self.assertNotIn(detail, plain_lines)
+        self.assertEqual(
+            flagged_lines,
+            [*plain_lines[: zombie_at + 1], detail, *plain_lines[zombie_at + 1 :]],
+        )
+        self.assertNotIn("\x1b", flagged.getvalue())
+        self.assertNotIn("\x9b", flagged.getvalue())
+
     def test_report_honors_protected_config_and_samples_twice(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,

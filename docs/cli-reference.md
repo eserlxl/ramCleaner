@@ -41,7 +41,7 @@ options:
 ```text
 usage: ramcleaner report [-h] [--interval INTERVAL]
                          [--history-file HISTORY_FILE] [--top TOP]
-                         [--growth-history]
+                         [--growth-history] [--details]
 
 options:
   -h, --help            show this help message and exit
@@ -51,9 +51,11 @@ options:
   --top TOP             Maximum number of owners to display (default: 15).
   --growth-history      Print the RSS + swap samples behind each growth
                         finding.
+  --details             Print the pid, RSS + swap size and command of each
+                        finding's processes.
 ```
 
-Takes two process samples `--interval` seconds apart, prints `RAM = anonymous memory, page cache excluded`, and prints up to `--top` owner rows sorted by total memory (`RAM + swap`) descending. It then prints `Other users (information only):` when an owner belonging to another user (grouped by cgroup owner and labeled with the user name, or the uid when the name is unknown) holds `VmRSS + VmSwap` of at least `other_users_min_mb` (default 512 MiB). Those lines are sorted largest first. Owners under the threshold are omitted, and the section is omitted when none qualify. Those processes are not findings and are not stopped. `report` then prints `Findings:` followed by each finding or `Findings: none`. `--growth-history` prints one indented line after each growth finding for every RSS + swap sample the verdict used, in time order. A recorded sample shows its local time (`YYYY-MM-DDTHH:MM:SS`) and its size. The live sample is last and labeled `now`. Without the option those lines are omitted.
+Takes two process samples `--interval` seconds apart, prints `RAM = anonymous memory, page cache excluded`, and prints up to `--top` owner rows sorted by total memory (`RAM + swap`) descending. It then prints `Other users (information only):` when an owner belonging to another user (grouped by cgroup owner and labeled with the user name, or the uid when the name is unknown) holds `VmRSS + VmSwap` of at least `other_users_min_mb` (default 512 MiB). Those lines are sorted largest first. Owners under the threshold are omitted, and the section is omitted when none qualify. Those processes are not findings and are not stopped. `report` then prints `Findings:` followed by each finding or `Findings: none`. `--details` prints, after each finding line, the same per-process lines that answering `d` in `clean` prints (`  <pid>  <rss+swap MB> MB  <command>`, one per process the finding would stop). Without the option those lines are omitted. `--growth-history` prints one indented line after each growth finding for every RSS + swap sample the verdict used, in time order. A recorded sample shows its local time (`YYYY-MM-DDTHH:MM:SS`) and its size. The live sample is last and labeled `now`. Without the option those lines are omitted.
 
 `report` reads `--history-file` if it exists (for `zombie` and `growth` detection) and never creates or modifies state files. When fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `report` prints an advisory note to `stderr` after the findings (`Note: <n> of 4 watch scans in the last <h> h; growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer`).
 

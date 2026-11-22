@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `ramcleaner report --details` prints the pid, RSS + swap size and command of each finding's processes, the same lines answering `d` in `ramcleaner clean` shows, without entering `clean` or needing a TTY.
+
 ### Fixed
 
 - `ramcleaner ignored --clear-key` now accepts the escaped key printed by the listing when it unambiguously matches one stored suppression.
