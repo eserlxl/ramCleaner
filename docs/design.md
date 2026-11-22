@@ -154,9 +154,10 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report [--growth-history]` — memory by owner, then the findings. Reads history
+- `ramcleaner report [--top N] [--growth-history] [--details]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. `--growth-history` prints
-  the RSS + swap samples used by each growth finding. While fewer than 4 watch scans from the
+  the RSS + swap samples used by each growth finding. `--details` prints the pid, RSS + swap size
+  and command of each finding's processes. While fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on stderr says growth checks need 4 and
   zombie checks need 1.
 - `ramcleaner clean [--force]` — the findings, asking `Stop it? [y/N/d] ` for each one in turn
@@ -172,8 +173,12 @@ Stopping is per finding and only after approval.
   it does not load; `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is
   active; and, when `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. When `zenity`
   is found and the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY` set to a
-  non-empty value, it prints a `display:` warning. Exits 1 when `config.toml` is invalid or
-  unreadable, or `notify-send` is missing, else 0, including when only warnings were printed.
+  non-empty value, it prints a `display:` warning. When the systemd user session's `XDG_CONFIG_HOME`
+  or `XDG_STATE_HOME` gives the timer a different config or state directory than the shell, it
+  prints a `session:` warning naming both paths (why `report` and `ignored` can show no watch
+  history); this warning never changes the exit status. Exits 1 when `config.toml` is invalid or
+  unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when
+  only warnings were printed.
   Never scans processes, sends notifications, or reads or creates state files.
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
   `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`); guarded by
