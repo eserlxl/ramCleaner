@@ -255,7 +255,8 @@ Stopping is per finding and only after approval.
   `<6>` (info) for clean stops and "will ask again" lines. A terminal run, or one whose
   `JOURNAL_STREAM` does not match stdout, prints the same lines without a prefix. Watch installs
   a SIGTERM handler that raises `SystemExit(143)`, so `notify-send` and `zenity` children are
-  reaped and the interrupted ask or stop is logged before watch exits 143.
+  reaped and the interrupted ask or stop is logged before watch exits 143; the unit lists 143 in
+  `SuccessExitStatus=`, so a deliberate stop still counts as a clean run.
 
 `bin/ramcleaner` locates the package in `../lib/ramcleaner` when installed via `Makefile` or in the
 repository root when run from a checkout.

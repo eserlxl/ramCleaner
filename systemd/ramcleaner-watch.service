@@ -9,3 +9,5 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=@BINDIR@/ramcleaner watch
 # A run waits at most ask_timeout_minutes for notification answers.
 TimeoutStartSec=infinity
+# The SIGTERM handler exits 143 after logging; a deliberate stop is not a failure.
+SuccessExitStatus=143

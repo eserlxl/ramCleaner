@@ -86,6 +86,7 @@ class InstallTest(unittest.TestCase):
             self.assertIn("Environment=PYTHONUNBUFFERED=1", service_lines)
             self.assertIn("ExecStart=/usr/bin/ramcleaner watch", service_lines)
             self.assertIn("TimeoutStartSec=infinity", service_lines)
+            self.assertIn("SuccessExitStatus=143", service_lines)
             self.assertNotIn("[Install]", service_lines)
             self.assertNotIn("@BINDIR@", service_text)
 
