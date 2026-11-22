@@ -35,12 +35,13 @@ from ramcleaner.notify import (
     run_hide_dialog,
 )
 from ramcleaner.owner import resolve_owner
-from ramcleaner.procscan import read_boot_id
+from ramcleaner.procscan import Proc, read_boot_id
 from ramcleaner.watch import (
     _session_locked,
     format_finding,
     format_stop_result,
     load_ignored,
+    other_user_groups,
     run_watch,
     save_ignored,
 )
@@ -1276,6 +1277,30 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(notifier.asked), 1)
         self.assertEqual(stdout2.getvalue(), "")
         self.assertEqual(load_ignored(self.ignored_file), {key: stamp + 6 * 3600})
+
+    def test_other_user_groups_escapes_unprintable_account_names(self) -> None:
+        proc = Proc(
+            pid=80,
+            ppid=1,
+            state="S",
+            comm="service",
+            cmdline=(),
+            uid=1001,
+            rss_kb=1024 * 1024,
+            swap_kb=0,
+            cpu_ticks=0,
+            start_ticks=100,
+            cgroup="/system.slice/service.service",
+        )
+        with patch(
+            "ramcleaner.watch.pwd.getpwuid",
+            return_value=SimpleNamespace(pw_name="bad\x1b[2Juser"),
+        ):
+            groups = other_user_groups({80: proc}, min_mb=0)
+        self.assertEqual(len(groups), 1)
+        self.assertNotIn("\x1b", groups[0].names)
+        self.assertIn(r"\x1b", groups[0].names)
+        self.assertEqual(groups[0].names, r"bad\x1b[2Juser")
 
     def test_hide_menu_records_choice_or_leaves_finding_open(self) -> None:
         config = Config(ignore_for_hours=2)

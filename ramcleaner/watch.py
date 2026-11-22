@@ -18,7 +18,7 @@ from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect, format_size
 from ramcleaner.history import append_scan, load_history, write_json_atomic
 from ramcleaner.notify import _HIDE_HOURS, _UNTIL_REBOOT
-from ramcleaner.owner import resolve_owner
+from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
     Proc,
     clock_ticks,
@@ -109,7 +109,7 @@ def save_ignored(
 
 def _user_name(uid: int) -> str:
     try:
-        return pwd.getpwuid(uid).pw_name
+        return _escape_unprintable(pwd.getpwuid(uid).pw_name)
     except KeyError:
         return str(uid)
 
