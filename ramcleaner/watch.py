@@ -261,10 +261,20 @@ def run_watch(
 ) -> int:
     history_path = Path(args_like.history_file)
     state_dir = history_path.parent
-    state_dir.mkdir(parents=True, exist_ok=True)
     lock_path = state_dir / "watch.lock"
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        lock_file = lock_path.open("a", encoding="utf-8")
+    except OSError as append_error:
+        # flock works on a read-only fd, so an unwritable state directory that already holds
+        # watch.lock still excludes concurrent runs; the state writes below report their failures.
+        try:
+            lock_file = lock_path.open("r", encoding="utf-8")
+        except OSError:
+            print(f"{_journal_prefix(_LOG_ERR)}cannot open watch.lock: {append_error}")
+            return 1
 
-    with lock_path.open("a", encoding="utf-8") as lock_file:
+    with lock_file:
         try:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

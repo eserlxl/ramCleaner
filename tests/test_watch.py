@@ -18,6 +18,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import ramcleaner.cli as cli_module
@@ -1755,6 +1756,103 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(stderr.getvalue().strip(), "another watch is running")
         self.assertFalse(self.history_file.exists())
         self.assertEqual(notifier.asked, [])
+
+    @staticmethod
+    def _deny_append_open() -> Any:
+        real_open = Path.open
+        opened_modes: list[str] = []
+
+        def fake_open(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+            opened_modes.append(mode)
+            if "a" in mode:
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real_open(path, mode, *args, **kwargs)
+
+        denial = patch.object(Path, "open", fake_open)
+        denial.opened_modes = opened_modes  # type: ignore[attr-defined]
+        return denial
+
+    def test_watch_asks_with_read_only_lock_when_append_open_fails(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.state_dir / "watch.lock"
+        lock_path.touch()
+        args = self._args()
+        concurrent: dict[str, object] = {}
+
+        class _ConcurrentNotifier(_FakeNotifier):
+            def ask(self, findings: list[Finding], timeout_s: int = 600) -> dict[str, str]:
+                # While the first run holds its read-only lock, a second run must be excluded.
+                stderr = io.StringIO()
+                inner_notifier = _FakeNotifier("stop")
+                with redirect_stderr(stderr):
+                    concurrent["rc"] = run_watch(args, Config(), notifier=inner_notifier)
+                concurrent["stderr"] = stderr.getvalue()
+                concurrent["asked"] = inner_notifier.asked
+                with open(lock_path, encoding="utf-8") as probe:
+                    try:
+                        fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        concurrent["probe_blocked"] = True
+                return super().ask(findings, timeout_s)
+
+        notifier = _ConcurrentNotifier("stop")
+        stopper = _FakeStopper()
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        denial = self._deny_append_open()
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            denial,
+            patch("ramcleaner.watch.append_scan", side_effect=denied),
+            patch("ramcleaner.watch.save_ignored", side_effect=denied),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            rc = run_watch(args, Config(), notifier=notifier, stopper=stopper)
+
+        self.assertIn("a", denial.opened_modes)  # type: ignore[attr-defined]
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(notifier.asked), 1)
+        asked_keys = [finding.key for finding in notifier.asked[0]]
+        self.assertTrue(asked_keys)
+        self.assertEqual([call[0].key for call in stopper.calls], asked_keys)
+        self.assertIn("cannot record history: [Errno 13] Permission denied", stdout.getvalue())
+        self.assertEqual(concurrent["rc"], 0)
+        self.assertEqual(str(concurrent["stderr"]).strip(), "another watch is running")
+        self.assertEqual(concurrent["asked"], [])
+        self.assertIs(concurrent.get("probe_blocked"), True)
+        self.assertNotIn("Traceback", stderr.getvalue())
+        self.assertNotIn("cannot open watch.lock", stdout.getvalue())
+
+    def test_watch_reports_missing_unwritable_lock_without_traceback(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.state_dir / "watch.lock"
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        out_path = self.root / "missing-lock-stdout.txt"
+        stderr = io.StringIO()
+        with out_path.open("w", encoding="utf-8") as out:
+            info = os.fstat(out.fileno())
+            environ = {"JOURNAL_STREAM": f"{info.st_dev}:{info.st_ino}"}
+            with (
+                patch.dict(os.environ, environ),
+                self._deny_append_open(),
+                patch("ramcleaner.watch.scan_processes") as scan,
+                redirect_stdout(out),
+                redirect_stderr(stderr),
+            ):
+                rc = run_watch(self._args(), Config(), notifier=notifier, stopper=stopper)
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(
+            out_path.read_text(encoding="utf-8").splitlines(),
+            [f"<3>cannot open watch.lock: [Errno 13] Permission denied: '{lock_path}'"],
+        )
+        self.assertEqual(stderr.getvalue(), "")
+        scan.assert_not_called()
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(stopper.calls, [])
+        self.assertFalse(lock_path.exists())
 
     def test_cli_watch_dispatches_to_run_watch(self) -> None:
         with (

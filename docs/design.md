@@ -233,7 +233,12 @@ Stopping is per finding and only after approval.
   `ignored.json` raises `OSError` (for example on a full, read-only, or over-quota home directory)
   after `watch.lock` is taken, watch prints `cannot record history: <exc>` or
   `cannot save hides: <exc>`, continues with detection, notifications, and approved stops, and
-  exits 1.
+  exits 1. When the state directory cannot be created or `watch.lock` cannot be opened for
+  appending (for example after the home filesystem is remounted read-only, or the directory lost
+  write permission), watch opens an existing `watch.lock` read-only and takes the same `flock` on
+  it, so concurrent runs are still excluded and the run goes on as above. If `watch.lock` does not
+  exist either, watch prints `cannot open watch.lock: <exc>` (the append error, `<3>` under the
+  journal) and exits 1 without scanning.
   When `history.json` or `ignored.json` holds invalid JSON or an entry that fails validation,
   watch renames it to `<name>.corrupt` beside it (replacing an older copy) before it writes fresh
   state, and the `Warning: cannot read ...` line on stderr ends with `; kept as <path>`. If the
