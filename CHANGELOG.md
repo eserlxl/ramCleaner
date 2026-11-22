@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ramcleaner watch` now catches `OSError` when writing `history.json` or `ignored.json`, logs `cannot record history: <exc>` or `cannot save hides: <exc>` at error priority (`<3>` under `JOURNAL_STREAM`), continues asking about findings and stopping approved ones, and exits with status 1 instead of aborting before notifications or stops when the state directory is full, read-only, or out of quota.
 - App-scope and app-service owner labels now strip the XDG launcher prefix (such as GNOME Shell's `gnome-` or Flatpak's `flatpak-`), labelling applications with their bare application ID.
 - A stop rule command that exits with a non-zero status is now reported as `rule failed: <command> (exit status N)` instead of `rule: <command>`.
 - The session D-Bus daemons (`dbus-daemon`, `dbus-broker`, `dbus-broker-lau`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.

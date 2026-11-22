@@ -229,11 +229,16 @@ Stopping is per finding and only after approval.
   Hide and dismissal suppressions apply; closing the popup hides it for `ignore_for_hours`.
   Watch writes every Hide and dismissal choice of the run to `ignored.json` before it runs any
   approved stop, since each stop can wait up to `term_timeout`; a shutdown that ends the service
-  mid-stop keeps those suppressions. Stop approvals are never saved.
+  mid-stop keeps those suppressions. Stop approvals are never saved. If writing `history.json` or
+  `ignored.json` raises `OSError` (for example on a full, read-only, or over-quota home directory)
+  after `watch.lock` is taken, watch prints `cannot record history: <exc>` or
+  `cannot save hides: <exc>`, continues with detection, notifications, and approved stops, and
+  exits 1.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
   journal), each line watch prints to stdout starts with a syslog priority prefix that journald
   strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings and other-user
-  warnings, `<3>` (err) for a stop that left processes running or whose stop rule failed, and
+  warnings, `<3>` (err) for a stop that left processes running, whose stop rule failed, or a state
+  file write that failed (`cannot record history:` / `cannot save hides:`), and
   `<6>` (info) for clean stops and "will ask again" lines. A terminal run, or one whose
   `JOURNAL_STREAM` does not match stdout, prints the same lines without a prefix.
 

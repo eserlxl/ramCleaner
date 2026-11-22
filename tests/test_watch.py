@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import fcntl
 import inspect
 import io
@@ -2208,6 +2209,114 @@ class WatchTest(unittest.TestCase):
         with lock_path.open("a", encoding="utf-8") as held:
             fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             self.assertFalse(held.closed)
+
+    def test_state_write_failure_still_asks_and_stops(self) -> None:
+        second_cgroup = "/app.slice/app-org.kde.kate-1.scope/tab(7).scope"
+        for pid in range(40, 44):
+            write_proc(
+                self.proc_root,
+                {
+                    "pid": pid,
+                    "ppid": 20,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/other.mjs"),
+                    "rss_kb": 256 * 1024,
+                    "swap_kb": 64 * 1024,
+                    "start_ticks": 100,
+                    "cpu_ticks": 10,
+                    "cgroup": second_cgroup,
+                },
+            )
+        stop_command = ("/usr/bin/bun", ("/opt/context-mode/start.mjs",))
+        hide_command = ("/usr/bin/bun", ("/opt/context-mode/other.mjs",))
+        _, stop_owner = resolve_owner(self.cgroup)
+        _, hide_owner = resolve_owner(second_cgroup)
+        stop_key = f"idle-clones:{stop_owner}:{stop_command}"
+        hide_key = f"idle-clones:{hide_owner}:{hide_command}"
+
+        def run_case(fail_writes: bool) -> tuple[int, str, _FakeNotifier, _FakeStopper]:
+            self.ignored_file.unlink(missing_ok=True)
+            self.history_file.unlink(missing_ok=True)
+            notifier = _FakeNotifier({stop_key: "stop", hide_key: "1 hour"})
+            stopper = _FakeStopper()
+            out_path = self.root / "state-write-stdout.txt"
+            out_path.unlink(missing_ok=True)
+            with out_path.open("w", encoding="utf-8") as out:
+                info = os.fstat(out.fileno())
+                environ = {"JOURNAL_STREAM": f"{info.st_dev}:{info.st_ino}"}
+                if fail_writes:
+                    full = OSError(errno.ENOSPC, "No space left on device")
+                    with (
+                        patch.dict(os.environ, environ),
+                        patch("ramcleaner.watch.append_scan", side_effect=full),
+                        patch("ramcleaner.watch.save_ignored", side_effect=full),
+                        redirect_stdout(out),
+                    ):
+                        rc = run_watch(
+                            self._args(),
+                            Config(),
+                            notifier=notifier,
+                            stopper=stopper,
+                            now=lambda: 5000.0,
+                        )
+                else:
+                    with patch.dict(os.environ, environ), redirect_stdout(out):
+                        rc = run_watch(
+                            self._args(),
+                            Config(),
+                            notifier=notifier,
+                            stopper=stopper,
+                            now=lambda: 5000.0,
+                        )
+            return rc, out_path.read_text(encoding="utf-8"), notifier, stopper
+
+        rc, text, notifier, stopper = run_case(fail_writes=True)
+        self.assertEqual(rc, 1)
+        self.assertEqual([finding.key for finding in notifier.asked[0]], [stop_key, hide_key])
+        self.assertEqual([call[0].key for call in stopper.calls], [stop_key])
+        self.assertEqual(stopper.calls[0][0].pids, (10, 11, 12, 13, 14))
+        lines = text.splitlines()
+        self.assertIn("<3>cannot record history: [Errno 28] No space left on device", lines)
+        self.assertIn("<3>cannot save hides: [Errno 28] No space left on device", lines)
+
+        # Control case with working writes returns 0 and prints no error line.
+        rc_ok, text_ok, notifier_ok, stopper_ok = run_case(fail_writes=False)
+        self.assertEqual(rc_ok, 0)
+        self.assertEqual([finding.key for finding in notifier_ok.asked[0]], [stop_key, hide_key])
+        self.assertEqual([call[0].key for call in stopper_ok.calls], [stop_key])
+        self.assertNotIn("cannot record history:", text_ok)
+        self.assertNotIn("cannot save hides:", text_ok)
+        self.assertNotIn("<3>", text_ok)
+        self.assertEqual(
+            load_ignored(self.ignored_file),
+            {f"idle-clones:{hide_command}": 5000.0 + 3600},
+        )
+        self.assertEqual(len(load_history(self.history_file)), 1)
+
+        # Expiry-only pruning with no pending findings also logs and exits 1 when save_ignored fails.
+        self.ignored_file.write_text(
+            json.dumps({
+                f"idle-clones:{stop_command}": 9000.0,
+                f"idle-clones:{hide_command}": 9000.0,
+                "stale:key": 100.0,
+            }),
+            encoding="utf-8",
+        )
+        stdout = io.StringIO()
+        full = OSError(errno.EROFS, "Read-only file system")
+        with (
+            patch("ramcleaner.watch.save_ignored", side_effect=full),
+            redirect_stdout(stdout),
+        ):
+            rc_prune = run_watch(
+                self._args(),
+                Config(),
+                notifier=_FakeNotifier("stop"),
+                stopper=_FakeStopper(),
+                now=lambda: 5000.0,
+            )
+        self.assertEqual(rc_prune, 1)
+        self.assertIn("cannot save hides: [Errno 30] Read-only file system", stdout.getvalue())
 
     def test_setup_isolates_low_fixture_pids_and_protects_patched_self_pids(self) -> None:
         self.assertEqual(detect_module.os.getpid(), 9000)

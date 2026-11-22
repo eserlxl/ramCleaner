@@ -285,9 +285,14 @@ def run_watch(
                 if proc.state == "Z" and proc.threads <= 1
             ),
         }
+        exit_code = 0
         if boot_id is not None:
             entry["boot_id"] = boot_id
-        append_scan(history_path, entry, keep_hours=config.history_hours, now=stamp)
+        try:
+            append_scan(history_path, entry, keep_hours=config.history_hours, now=stamp)
+        except OSError as exc:
+            print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {exc}")
+            exit_code = 1
 
         ignored_path = state_dir / "ignored.json"
         ignored = load_ignored(ignored_path)
@@ -306,19 +311,23 @@ def run_watch(
 
         if not pending:
             if has_expired:
-                save_ignored(ignored_path, ignored, stamp, boot_id)
-            return 0
+                try:
+                    save_ignored(ignored_path, ignored, stamp, boot_id)
+                except OSError as exc:
+                    print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
+                    exit_code = 1
+            return exit_code
 
         for finding in pending:
             print(f"{_journal_prefix(_LOG_NOTICE)}{format_finding(finding)}")
 
         if session_locked():
             print(f"{_journal_prefix(_LOG_INFO)}session locked, will ask again")
-            return 0
+            return exit_code
 
         if _in_quiet_hours(stamp, config.quiet_hours):
             print(f"{_journal_prefix(_LOG_INFO)}quiet hours, will ask again")
-            return 0
+            return exit_code
 
         if config.min_memory_pressure > 0:
             pressure = read_memory_pressure(args_like.proc_root)
@@ -327,11 +336,10 @@ def run_watch(
                     f"{_journal_prefix(_LOG_INFO)}memory pressure {pressure}% below "
                     f"{config.min_memory_pressure}%, will ask again"
                 )
-                return 0
+                return exit_code
 
         answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
         answered_at = float(now())
-        exit_code = 0
         suppressed_any = False
         # Findings of one job share ignore_key; a dismissal must not override Later, a
         # cancelled Hide, or a Hide of that job, in either order. Stop says nothing about asking.
@@ -375,7 +383,11 @@ def run_watch(
 
         # Stops can each wait term_timeout; save first so a shutdown mid-stop keeps the hides.
         if suppressed_any or has_expired:
-            save_ignored(ignored_path, ignored, answered_at, boot_id)
+            try:
+                save_ignored(ignored_path, ignored, answered_at, boot_id)
+            except OSError as exc:
+                print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
+                exit_code = 1
 
         for finding in pending:
             # Information warnings are never stopped.
