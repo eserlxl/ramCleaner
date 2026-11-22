@@ -42,6 +42,7 @@ options:
 usage: ramcleaner report [-h] [--interval INTERVAL]
                          [--history-file HISTORY_FILE] [--top TOP]
                          [--growth-history] [--details]
+                         [--rule {idle-clones,zombie,growth}]
 
 options:
   -h, --help            show this help message and exit
@@ -55,9 +56,11 @@ options:
                         finding.
   --details             Print the pid, RSS + swap size and command of each
                         finding's processes.
+  --rule {idle-clones,zombie,growth}
+                        Limit findings to this rule (repeatable).
 ```
 
-Takes two process samples `--interval` seconds apart, prints `RAM = anonymous memory, page cache excluded`, and prints up to `--top` owner rows sorted by total memory (`RAM + swap`) descending. It then prints `Other users (information only):` when an owner belonging to another user (grouped by cgroup owner and labeled with the user name, or the uid when the name is unknown) holds `VmRSS + VmSwap` of at least `other_users_min_mb` (default 512 MiB). Those lines are sorted largest first. Owners under the threshold are omitted, and the section is omitted when none qualify. Those processes are not findings and are not stopped. `report` then prints `Findings:` followed by each finding or `Findings: none`. When `ignored.json` beside `--history-file` holds an active suppression for a finding's job, the finding line is followed by `  hidden by watch until <local time>` (`YYYY-MM-DDTHH:MM:SS`) or `  hidden by watch until reboot`, so a finding watch will not notify about is visible. An `Other users (information only):` row whose owner cgroup watch is suppressing (`other-user:<owner cgroup>`) is followed by the same marker. Expired entries and entries from a previous boot print nothing. `--details` prints, after each finding line, the same per-process lines that answering `d` in `clean` prints (`  <pid>  <rss+swap MB> MB  <command>`, one per process the finding would stop), followed by `  stop: rule <command>` when a configured `stop_rules` pattern matches the finding's processes or `  stop: SIGTERM` otherwise (with control characters in `<command>` escaped). Without the option those lines are omitted. `--growth-history` prints one indented line after each growth finding for every RSS + swap sample the verdict used, in time order. A recorded sample shows its local time (`YYYY-MM-DDTHH:MM:SS`) and its size. The live sample is last and labeled `now`. Without the option those lines are omitted.
+Takes two process samples `--interval` seconds apart, prints `RAM = anonymous memory, page cache excluded`, and prints up to `--top` owner rows sorted by total memory (`RAM + swap`) descending. It then prints `Other users (information only):` when an owner belonging to another user (grouped by cgroup owner and labeled with the user name, or the uid when the name is unknown) holds `VmRSS + VmSwap` of at least `other_users_min_mb` (default 512 MiB). Those lines are sorted largest first. Owners under the threshold are omitted, and the section is omitted when none qualify. Those processes are not findings and are not stopped. `report` then prints `Findings:` followed by each finding or `Findings: none`. When `ignored.json` beside `--history-file` holds an active suppression for a finding's job, the finding line is followed by `  hidden by watch until <local time>` (`YYYY-MM-DDTHH:MM:SS`) or `  hidden by watch until reboot`, so a finding watch will not notify about is visible. An `Other users (information only):` row whose owner cgroup watch is suppressing (`other-user:<owner cgroup>`) is followed by the same marker. Expired entries and entries from a previous boot print nothing. `--details` prints, after each finding line, the same per-process lines that answering `d` in `clean` prints (`  <pid>  <rss+swap MB> MB  <command>`, one per process the finding would stop), followed by `  stop: rule <command>` when a configured `stop_rules` pattern matches the finding's processes or `  stop: SIGTERM` otherwise (with control characters in `<command>` escaped). Without the option those lines are omitted. `--growth-history` prints one indented line after each growth finding for every RSS + swap sample the verdict used, in time order. A recorded sample shows its local time (`YYYY-MM-DDTHH:MM:SS`) and its size. The live sample is last and labeled `now`. Without the option those lines are omitted. `--rule {idle-clones,zombie,growth}` limits the reported findings to those matching the given rule; it may be repeated to include multiple rules. Without the option, findings under all rules are reported.
 
 `report` reads `--history-file` if it exists (for `zombie` and `growth` detection) and never creates or modifies state files. When fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `report` prints an advisory note to `stderr` after the findings (`Note: <n> of 4 watch scans in the last <h> h; growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer`).
 
@@ -66,6 +69,7 @@ Takes two process samples `--interval` seconds apart, prints `RAM = anonymous me
 ```text
 usage: ramcleaner clean [-h] [--interval INTERVAL]
                         [--history-file HISTORY_FILE] [--force]
+                        [--rule {idle-clones,zombie,growth}]
 
 options:
   -h, --help            show this help message and exit
@@ -73,9 +77,11 @@ options:
   --history-file HISTORY_FILE
                         History file to read (default: XDG state directory).
   --force               Send SIGKILL to processes that survive SIGTERM.
+  --rule {idle-clones,zombie,growth}
+                        Limit findings to this rule (repeatable).
 ```
 
-Refuses to run as root (real or effective uid 0): prints `clean stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning. Requires an interactive terminal (`sys.stdin.isatty()`). Takes two samples `--interval` seconds apart and prints `Findings: none` when nothing is detected.
+Refuses to run as root (real or effective uid 0): prints `clean stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning. Requires an interactive terminal (`sys.stdin.isatty()`). Takes two samples `--interval` seconds apart and prints `Findings: none` when nothing is detected. `--rule {idle-clones,zombie,growth}` limits prompted findings to those matching the given rule; it may be repeated to include multiple rules. Without the option, findings under all rules are prompted.
 
 For each finding, `clean` prints the finding line and prompts `Stop it? [y/N/d/h] `. Answering `d` or `details` prints one line per process in the finding (`  <pid>  <rss+swap MB> MB  <command>`, trimming trailing empty arguments and falling back to `comm` when `cmdline` is empty or its first word is blank), followed by `  stop: rule <command>` when a configured `stop_rules` pattern matches the finding's processes or `  stop: SIGTERM` (`  stop: SIGTERM, then SIGKILL` with `--force`) otherwise (with control characters in `<command>` escaped), and re-prompts. For a growth finding, those lines are followed by the same RSS + swap sample lines `report --growth-history` prints. Answering `h` or `hide` takes a non-blocking exclusive lock on `watch.lock` in the parent directory of `--history-file`, records the finding's `ignore_key` in `ignored.json` until `now + ignore_for_hours * 3600` (pruning expired entries and boot-id entries for another boot), prints `hidden from watch until <local ISO time>`, and skips the finding without stopping it; if `watch.lock` is held, it prints `another watch is running; not hidden` and skips without writing state. Only `y` or `yes` (case-insensitive) approves stopping; any other input or `EOF` skips the finding. After stopping an approved finding, `clean` prints:
 

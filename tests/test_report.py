@@ -1824,6 +1824,89 @@ class DetailsStopMethodTest(unittest.TestCase):
             )
         self.assertEqual(direct_out.getvalue(), "")
 
+    def test_report_rule_idle_clones_drops_zombie_line(self) -> None:
+        procs = [
+            {
+                "pid": pid,
+                "ppid": 20,
+                "comm": "bun",
+                "cmdline": ("bun", "/opt/context-mode/start.mjs"),
+                "rss_kb": 300 * 1024,
+                "swap_kb": 100 * 1024,
+                "start_ticks": 100,
+            }
+            for pid in range(10, 15)
+        ]
+        procs.append({
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("daemon",),
+            "rss_kb": 1000,
+            "start_ticks": 50,
+        })
+        procs.append({
+            "pid": 30,
+            "ppid": 20,
+            "comm": "worker",
+            "cmdline": ("worker",),
+            "rss_kb": 0,
+            "state": "Z",
+            "start_ticks": 100,
+        })
+        proc_root, cgroup_root = build_tree(self.root, procs)
+        history = self.root / "history.json"
+        history.write_text(
+            json.dumps([
+                {
+                    "time": 1000,
+                    "procs": {},
+                    "zombies": ["30:100"],
+                    "boot_id": "boot-fixture",
+                }
+            ]),
+            encoding="utf-8",
+        )
+        stdout_unfiltered = io.StringIO()
+        with redirect_stdout(stdout_unfiltered), redirect_stderr(io.StringIO()):
+            rc = main(
+                [
+                    "report",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("idle-clones", stdout_unfiltered.getvalue())
+        self.assertIn("zombie ", stdout_unfiltered.getvalue())
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main(
+                [
+                    "report",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--history-file",
+                    str(history),
+                    "--rule",
+                    "idle-clones",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("idle-clones", stdout.getvalue())
+        self.assertNotIn("zombie ", stdout.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()

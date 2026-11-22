@@ -117,6 +117,13 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Print the pid, RSS + swap size and command of each finding's processes.",
     )
+    report_p.add_argument(
+        "--rule",
+        action="append",
+        choices=("idle-clones", "zombie", "growth"),
+        dest="rules",
+        help="Limit findings to this rule (repeatable).",
+    )
 
     clean_p = subparsers.add_parser(
         "clean",
@@ -127,6 +134,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--force",
         action="store_true",
         help="Send SIGKILL to processes that survive SIGTERM.",
+    )
+    clean_p.add_argument(
+        "--rule",
+        action="append",
+        choices=("idle-clones", "zombie", "growth"),
+        dest="rules",
+        help="Limit findings to this rule (repeatable).",
     )
 
     watch_p = subparsers.add_parser(
@@ -641,6 +655,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             return run_watch(args, config, notifier=NotifySend())
 
         procs, others, findings, history = _scan_and_detect(args, config)
+        if getattr(args, "rules", None):
+            findings = [finding for finding in findings if finding.rule in args.rules]
         now = time.time()
         recent = sum(
             1

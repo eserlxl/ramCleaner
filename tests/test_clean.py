@@ -825,5 +825,218 @@ class CleanHideTest(unittest.TestCase):
         self.assertIn("another watch is running; not hidden\n", stdout.getvalue())
 
 
+class CleanRuleFilterTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        environment = patch.dict(
+            os.environ,
+            {
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        procs = [
+            {
+                "pid": pid,
+                "ppid": 20,
+                "comm": "bun",
+                "cmdline": ("bun", "/opt/context-mode/start.mjs"),
+                "rss_kb": 300 * 1024,
+                "swap_kb": 100 * 1024,
+                "start_ticks": 100,
+            }
+            for pid in range(10, 15)
+        ]
+        procs.append({
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("daemon",),
+            "rss_kb": 1000,
+            "start_ticks": 50,
+        })
+        procs.append({
+            "pid": 30,
+            "ppid": 20,
+            "comm": "worker",
+            "cmdline": ("worker",),
+            "rss_kb": 0,
+            "state": "Z",
+            "start_ticks": 100,
+        })
+        self.proc_root, self.cgroup_root = build_tree(self.root, procs)
+        self.history_file = self.root / "history.json"
+        self.history_file.write_text(
+            json.dumps([
+                {
+                    "time": 1000,
+                    "procs": {},
+                    "zombies": ["30:100"],
+                    "boot_id": "boot-fixture",
+                }
+            ]),
+            encoding="utf-8",
+        )
+
+    def test_clean_rule_zombie_prompts_once_and_stops_only_zombie_parent(self) -> None:
+        recorded_keys: list[str] = []
+
+        def fake_stop(finding, config, proc_root="/proc", force=False):
+            recorded_keys.append(finding.key)
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGTERM",
+                stopped=finding.pids,
+                still_alive=(),
+                skipped=(),
+            )
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", return_value="y") as mock_input,
+            patch("ramcleaner.cli.stop_finding", side_effect=fake_stop) as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--rule",
+                    "zombie",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--history-file",
+                    str(self.history_file),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+        mock_stop.assert_called_once()
+        finding = mock_stop.call_args.args[0]
+        self.assertEqual(finding.rule, "zombie")
+        self.assertEqual(finding.pids, (20,))
+        self.assertEqual(recorded_keys, [finding.key])
+        output = stdout.getvalue()
+        self.assertIn("zombie ", output)
+        self.assertNotIn("idle-clones", output)
+        self.assertIn("1 process stopped: 20", output)
+
+    def test_clean_rule_growth_with_no_growth_finding_prints_findings_none(self) -> None:
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input") as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--rule",
+                    "growth",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--history-file",
+                    str(self.history_file),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(stdout.getvalue().strip(), "Findings: none")
+        mock_input.assert_not_called()
+        mock_stop.assert_not_called()
+
+    def test_without_rule_both_findings_are_prompted_in_current_order(self) -> None:
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["n", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--history-file",
+                    str(self.history_file),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 2)
+        mock_stop.assert_not_called()
+        output = stdout.getvalue()
+        idle_pos = output.find("idle-clones")
+        zombie_pos = output.find("zombie")
+        self.assertNotEqual(idle_pos, -1)
+        self.assertNotEqual(zombie_pos, -1)
+        self.assertLess(idle_pos, zombie_pos)
+
+    def test_rule_given_twice_keeps_both_rules(self) -> None:
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["n", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--rule",
+                    "idle-clones",
+                    "--rule",
+                    "zombie",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--history-file",
+                    str(self.history_file),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_count, 2)
+        mock_stop.assert_not_called()
+
+    def test_unknown_rule_is_argparse_error_exit_2(self) -> None:
+        with (
+            redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as error,
+        ):
+            main(["clean", "--rule", "unknown"])
+        self.assertEqual(error.exception.code, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
