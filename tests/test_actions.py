@@ -679,6 +679,34 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [])
         self._assert_stop_partition(result)
 
+    def test_force_never_sigkills_stop_rule_survivors(self) -> None:
+        def run(
+            argv: list[str],
+            *,
+            check: bool = False,
+            timeout: int = 60,
+        ) -> None:
+            self.runs.append((argv, check, timeout))
+
+        result = stop_finding(
+            self.finding,
+            Config(term_timeout=1, stop_rules=(("start\\.mjs", "codex stop"),)),
+            proc_root=self.proc_root,
+            force=True,
+            pidfd_open=self.fake_pidfd_open,
+            send_signal=self.fake_send_signal,
+            close=self.fake_close,
+            run=run,
+            sleep=self.fake_sleep,
+            monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.method, "rule: codex stop")
+        self.assertEqual(result.still_alive, (10, 11))
+        self.assertEqual(result.stopped, ())
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [(["codex", "stop"], False, 60)])
+        self._assert_stop_partition(result)
+
     def test_pid_missing_from_scan_is_never_signaled(self) -> None:
         finding = Finding(**{**self.finding.__dict__, "procs": (self.procs[10],)})
         result = self.stop(finding)
