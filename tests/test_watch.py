@@ -79,7 +79,7 @@ class _FakeStopper:
         self.still_alive = still_alive
         self.skipped = skipped
         self.stopped = stopped
-        self.calls: list[tuple[Finding, Config, object]] = []
+        self.calls: list[tuple[Finding, Config, object, object]] = []
 
     def __call__(
         self,
@@ -87,8 +87,9 @@ class _FakeStopper:
         config: Config,
         *,
         proc_root: object,
+        cgroup_root: object = None,
     ) -> StopResult:
-        self.calls.append((finding, config, proc_root))
+        self.calls.append((finding, config, proc_root, cgroup_root))
         return StopResult(
             finding_key=finding.key,
             method="SIGTERM",
@@ -1013,6 +1014,7 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(len(stopper.calls), 1)
                 self.assertIs(stopper.calls[0][1], config)
                 self.assertEqual(stopper.calls[0][2], self.proc_root)
+                self.assertEqual(stopper.calls[0][3], self.cgroup_root)
                 self.assertEqual(len(notifier.informed), 1)
                 summary, body = notifier.informed[0]
                 self.assertIn("org.kde.yakuake tab 850422", summary)
@@ -1028,6 +1030,48 @@ class WatchTest(unittest.TestCase):
                     stdout.getvalue(),
                 )
                 self.assertFalse(self.ignored_file.exists())
+
+    def test_stop_action_passes_args_cgroup_root_to_stopper(self) -> None:
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        custom_cgroup_root = self.root / "custom-cgroup"
+        args = self._args()
+        args.cgroup_root = custom_cgroup_root
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(
+                args,
+                Config(),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 5000.0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(stopper.calls), 1)
+        self.assertEqual(stopper.calls[0][3], custom_cgroup_root)
+
+    def test_stop_action_stopper_type_error_propagates_without_retry(self) -> None:
+        calls = []
+
+        def failing_stopper(
+            finding: Finding,
+            config: Config,
+            *,
+            proc_root: object,
+            cgroup_root: object = None,
+        ) -> StopResult:
+            calls.append((finding, config, proc_root, cgroup_root))
+            raise TypeError("stopper failure")
+
+        notifier = _FakeNotifier("stop")
+        with redirect_stdout(io.StringIO()), self.assertRaises(TypeError):
+            run_watch(
+                self._args(),
+                Config(),
+                notifier=notifier,
+                stopper=failing_stopper,
+                now=lambda: 5000.0,
+            )
+        self.assertEqual(len(calls), 1)
 
     def _run_watch_to_file(
         self,
@@ -1077,7 +1121,7 @@ class WatchTest(unittest.TestCase):
             text.splitlines(),
         )
 
-        def failed_rule(finding, config, *, proc_root):
+        def failed_rule(finding, config, *, proc_root, cgroup_root=None):
             return StopResult(
                 finding_key=finding.key,
                 method="rule failed: stop-it (exit status 2)",
@@ -2144,7 +2188,7 @@ class WatchTest(unittest.TestCase):
         notifier = _FakeNotifier({stop_key: "stop", hide_key: "6 hours"})
         stopped: list[str] = []
 
-        def interrupted_stopper(finding, config, *, proc_root):
+        def interrupted_stopper(finding, config, *, proc_root, cgroup_root=None):
             stopped.append(finding.key)
             raise KeyboardInterrupt
 
