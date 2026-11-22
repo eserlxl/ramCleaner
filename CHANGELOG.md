@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner check` prints a `session: <name> not found on the systemd user session PATH (warning: set PATH in ~/.config/environment.d/ or use an absolute path)` warning when a configured stop-rule command or a found notifier is missing from the systemd user manager's PATH, so rules that fail only when run by the timer are caught in advance; the exit status is unchanged.
 - `ramcleaner report` prints `  hidden by watch until <local time>` or `  hidden by watch until reboot` after each finding whose job watch is currently suppressing in `ignored.json`, so a finding watch will not notify about no longer looks like a pending notification; report still writes no state.
 - VTE tab scopes (`vte-spawn-<uuid>.scope` directly under `app-<appid>.slice`, used by GNOME Terminal, Console, and Ptyxis) are attributed as "<appid> tab <uuid>".
 - `ramcleaner report --details` prints the pid, RSS + swap size and command of each finding's processes, the same lines answering `d` in `ramcleaner clean` shows, without entering `clean` or needing a TTY.

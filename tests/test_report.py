@@ -1013,8 +1013,12 @@ class CheckTest(unittest.TestCase):
                 f"XDG_STATE_HOME={self.root / 'state'}\n"
             )
 
-        def which(name: str) -> str | None:
-            return None if name in missing else f"/usr/bin/{name}"
+        def which(name: str, path: str | None = None) -> str | None:
+            if name in missing or (path is not None and f"session:{name}" in missing):
+                return None
+            if "/" in name:
+                return name
+            return f"/usr/bin/{name}"
 
         def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             self.calls.append(argv)
@@ -1389,6 +1393,48 @@ class CheckTest(unittest.TestCase):
         self.assertIn("notify-send:", out)
         self.assertIn("timer:", out)
         self.assertIn("service:", out)
+
+    def test_session_path_missing_stop_rule_executable_warns(self) -> None:
+        self.config_file.parent.mkdir(parents=True)
+        self.config_file.write_text(
+            'stop_rules = [["app", "codex app-server daemon stop"]]\n',
+            encoding="utf-8",
+        )
+        rc, out = self._check(
+            missing=("codex",),
+            environment="DISPLAY=:0\nPATH=/usr/bin\n",
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "session: codex not found on the systemd user session PATH "
+            "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+            out,
+        )
+        self.assertLess(out.index("session: codex"), out.index("timer: "))
+
+    def test_session_path_absolute_command_found_prints_nothing(self) -> None:
+        self.config_file.parent.mkdir(parents=True)
+        self.config_file.write_text(
+            'stop_rules = [["app", "/usr/bin/codex app-server daemon stop"]]\n',
+            encoding="utf-8",
+        )
+        rc, out = self._check(
+            environment="DISPLAY=:0\nPATH=/usr/bin\n",
+        )
+        self.assertEqual(rc, 0)
+        self.assertNotIn("not found on the systemd user session PATH", out)
+
+    def test_session_path_missing_notifier_warns(self) -> None:
+        rc, out = self._check(
+            missing=("session:notify-send",),
+            environment="DISPLAY=:0\nPATH=/usr/bin\n",
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "session: notify-send not found on the systemd user session PATH "
+            "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+            out,
+        )
 
 
 if __name__ == "__main__":

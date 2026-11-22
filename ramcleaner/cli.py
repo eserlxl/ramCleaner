@@ -6,6 +6,7 @@ import fcntl
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -212,8 +213,9 @@ def _print_finding_procs(finding: Finding) -> None:
 def _check_setup(run=subprocess.run, which=shutil.which) -> int:
     failed = False
     config_path = _default_config_path()
+    config: Config | None = None
     try:
-        load_config(config_path)
+        config = load_config(config_path)
     except (ConfigError, OSError) as exc:
         print(f"config: error: {_escape_unprintable(str(exc))}")
         failed = True
@@ -269,6 +271,10 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
                     "with systemctl --user import-environment)"
                 )
             _print_session_paths(session)
+            if "PATH" in session:
+                _check_session_executables(
+                    session["PATH"], config, notify_send, zenity, which
+                )
         try:
             completed = run(
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
@@ -360,6 +366,37 @@ def _print_session_paths(session: dict[str, str]) -> None:
                 f"{_escape_unprintable(str(timer_dir))}) (warning: the timer uses "
                 "the other path; set it in ~/.config/environment.d/ or run "
                 f"systemctl --user import-environment {name})"
+            )
+
+
+def _check_session_executables(
+    session_path: str,
+    config: Config | None,
+    notify_send: str | None,
+    zenity: str | None,
+    which,
+) -> None:
+    if config is not None:
+        for _, command in config.stop_rules:
+            try:
+                tokens = shlex.split(command)
+            except (ValueError, TypeError):
+                continue
+            if not tokens:
+                continue
+            exe = tokens[0]
+            if not which(exe, path=session_path):
+                print(
+                    f"session: {_escape_unprintable(exe)} not found on the systemd user "
+                    "session PATH (warning: set PATH in ~/.config/environment.d/ or use "
+                    "an absolute path)"
+                )
+    for name, shell_found in (("notify-send", notify_send), ("zenity", zenity)):
+        if shell_found and not which(name, path=session_path):
+            print(
+                f"session: {_escape_unprintable(name)} not found on the systemd user "
+                "session PATH (warning: set PATH in ~/.config/environment.d/ or use "
+                "an absolute path)"
             )
 
 
