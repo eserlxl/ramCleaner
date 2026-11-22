@@ -968,6 +968,8 @@ class IgnoredHideKeyTest(unittest.TestCase):
             ("--hide-key", self.KEY, "--hours", "0"),
             ("--hide-key", self.KEY, "--hours", "-2"),
             ("--hide-key", self.KEY, "--hours", "x"),
+            ("--hide-key", self.KEY, "--hours", "1" + "0" * 305),
+            ("--hide-key", self.KEY, "--hours", "876001"),
             ("--hours", "1"),
             ("--until-reboot",),
             ("--clear", "--hours", "1"),

@@ -86,6 +86,18 @@ def _positive_int(text: str) -> int:
     return value
 
 
+MAX_HIDE_HOURS = 876000  # 100 years; larger values overflow time arithmetic
+
+
+def _hide_hours(text: str) -> int:
+    value = _positive_int(text)
+    if value > MAX_HIDE_HOURS:
+        raise argparse.ArgumentTypeError(
+            f"must be at most {MAX_HIDE_HOURS} hours (100 years): {text!r}"
+        )
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ramcleaner",
@@ -197,7 +209,7 @@ def _build_parser() -> argparse.ArgumentParser:
     duration = ignored_p.add_mutually_exclusive_group()
     duration.add_argument(
         "--hours",
-        type=_positive_int,
+        type=_hide_hours,
         metavar="N",
         help="With --hide-key, hide for N hours (default: ignore_for_hours).",
     )
