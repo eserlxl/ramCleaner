@@ -235,7 +235,8 @@ def detect(
             and proc.threads <= 1
             and f"{proc.pid}:{proc.start_ticks}" in previous_zombies
             and parent is not None
-            and parent.state not in ("Z", "X", "x")
+            # A stopped or traced parent cannot reap until it is resumed.
+            and parent.state not in ("Z", "X", "x", "T", "t")
         ):
             zombies.setdefault(parent.pid, []).append((proc.pid, proc.start_ticks))
     for parent_pid, children in zombies.items():

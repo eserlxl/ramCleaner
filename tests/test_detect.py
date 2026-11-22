@@ -526,6 +526,8 @@ class DetectTest(DetectFixture):
             ({10: replace(zombie, start_ticks=101), 20: parent}, [entry]),
             ({10: zombie}, [entry]),
             ({10: zombie, 20: replace(parent, state="Z")}, [entry]),
+            ({10: zombie, 20: replace(parent, state="T")}, [entry]),
+            ({10: zombie, 20: replace(parent, state="t")}, [entry]),
         )
         for second, history in cases:
             with self.subTest(second=second, history=history):

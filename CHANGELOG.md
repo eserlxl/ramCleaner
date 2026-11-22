@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A zombie whose parent is stopped (Ctrl-Z, state `T`) or traced by a debugger (`t`) is no longer reported, since the parent reaps it once resumed.
 - `clean`'s `h` answer and `ignored --hide-key` keep an unparsable `ignored.json` as `ignored.json.corrupt` before rewriting it, instead of silently replacing it.
 - `ramcleaner clean` now catches `OSError` when saving a hide in `ignored.json` (such as a full disk or an unwritable state directory), prints `cannot save hide: <exc>; not hidden`, and continues prompting for the remaining findings instead of aborting with a traceback; `ramcleaner ignored --hide-key`, `--clear` and `--clear-key` print the error to stderr and exit with status 1.
 - `ramcleaner watch` now handles `SIGTERM` by raising `SystemExit(143)` (and restoring the previous handler on return), reaping any open `notify-send` or `zenity` popups, and logging `interrupted while asking, will ask again` (`<5>` under `JOURNAL_STREAM`) when terminated during `ask` or `<owner>: stop interrupted` (`<3>` under `JOURNAL_STREAM`) when terminated during a stop before exiting with status 143. `ramcleaner-watch.service` lists 143 in `SuccessExitStatus=`, so such a stop is recorded as a clean run.
