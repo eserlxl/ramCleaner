@@ -1032,8 +1032,15 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     if result.method.startswith("rule") and result.still_alive:
                         # A stop rule never signals; offer SIGTERM so a rerun need not hit it again.
                         try:
+                            # Under --force the follow-up escalates to SIGKILL; the prompt says so.
+                            signals = (
+                                f"SIGTERM, then SIGKILL after {config.term_timeout} s,"
+                                if args.force
+                                else "SIGTERM"
+                            )
                             follow_up = input(
-                                f"Send SIGTERM to the {len(result.still_alive)} still running? [y/N] "
+                                f"Send {signals} to the {len(result.still_alive)} "
+                                "still running? [y/N] "
                             )
                         except EOFError:
                             follow_up = ""

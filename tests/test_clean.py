@@ -441,7 +441,11 @@ class CleanTest(unittest.TestCase):
                         mock_input.call_args_list,
                         [
                             call("Stop it? [y/N/d/h/?] "),
-                            call("Send SIGTERM to the 2 still running? [y/N] "),
+                            call(
+                                "Send SIGTERM, then SIGKILL after 10 s, to the 2 still running? [y/N] "
+                                if force
+                                else "Send SIGTERM to the 2 still running? [y/N] "
+                            ),
                         ],
                     )
                     self.assertEqual(mock_stop.call_count, 2)

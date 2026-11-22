@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Under `clean --force`, the follow-up prompt after a stop rule left survivors now reads `Send SIGTERM, then SIGKILL after <term_timeout> s, to the N still running? [y/N]`, naming the SIGKILL that answer sends.
 - A zombie whose parent is stopped (Ctrl-Z, state `T`) or traced by a debugger (`t`) is no longer reported, since the parent reaps it once resumed.
 - `clean`'s `h` answer and `ignored --hide-key` keep an unparsable `ignored.json` as `ignored.json.corrupt` before rewriting it, instead of silently replacing it.
 - `ramcleaner clean` now catches `OSError` when saving a hide in `ignored.json` (such as a full disk or an unwritable state directory), prints `cannot save hide: <exc>; not hidden`, and continues prompting for the remaining findings instead of aborting with a traceback; `ramcleaner ignored --hide-key`, `--clear` and `--clear-key` print the error to stderr and exit with status 1.

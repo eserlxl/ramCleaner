@@ -142,7 +142,8 @@ Stopping is per finding and only after approval.
   `codex app-server daemon stop`. Rules run first (split with `shlex.split`, never a shell,
   60 s timeout) without sending a signal. Rule survivors never get `SIGKILL`, even under
   `--force`. In `clean` only, when a rule (succeeded or failed) leaves pids running, one extra
-  prompt `Send SIGTERM to the N still running? [y/N] ` offers the SIGTERM path below for exactly
+  prompt `Send SIGTERM to the N still running? [y/N] ` (under `--force`: `Send SIGTERM, then SIGKILL
+  after <term_timeout> s, to the N still running? [y/N] `) offers the SIGTERM path below for exactly
   those survivors (`stop_finding(..., use_stop_rules=False)` on the finding with `pids` replaced),
   with the same pidfd re-verification and `SIGKILL` only under `--force`; anything but `y`/`yes`
   sends nothing. `watch` never falls back from a rule.
