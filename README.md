@@ -25,7 +25,7 @@ ramcleaner check
 ramcleaner report
 ```
 
-`ramcleaner check` reports the config path, missing `notify-send` or `zenity`, a `notify-send` without `--action` support, a systemd user session without a display for `zenity`, a systemd user session whose config or state directory differs from the shell's (a warning that never changes the exit status), a `stop_rules` executable, `notify-send` or `zenity` missing from the systemd user session PATH (warning), whether the watch timer is active and whether it is enabled for the next login (warning), and how the last `ramcleaner-watch.service` run ended, without scanning.
+`ramcleaner check` reports the config path, the recorded watch history and growth detection shortfall (or that no watch scans are recorded yet), missing `notify-send` or `zenity`, a `notify-send` without `--action` support, a systemd user session without a display for `zenity`, a systemd user session whose config or state directory differs from the shell's (a warning that never changes the exit status), a `stop_rules` executable, `notify-send` or `zenity` missing from the systemd user session PATH (warning), whether the watch timer is active and whether it is enabled for the next login (warning), and how the last `ramcleaner-watch.service` run ended, without scanning.
 
 ## Install
 

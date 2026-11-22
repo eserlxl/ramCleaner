@@ -283,7 +283,33 @@ def _print_finding_procs(
     print(f"  key: {_escape_unprintable(finding.ignore_key)}")
 
 
-def _check_setup(run=subprocess.run, which=shutil.which) -> int:
+def _print_history_state(config: Config, proc_root: str | Path = "/proc") -> None:
+    # Information only: how many same-boot watch scans the growth rule can use.
+    history_file = default_history_path()
+    now = time.time()
+    recent = [
+        entry
+        for entry in same_boot_history(load_history(history_file), read_boot_id(proc_root))
+        if now - config.history_hours * 3600 <= entry["time"] <= now
+    ]
+    if not recent:
+        print(f"history: {_escape_unprintable(str(history_file))} (no watch scans recorded yet)")
+        return
+    n = len(recent)
+    last = _format_until(max(entry["time"] for entry in recent))
+    more = (
+        f"; growth checks need {GROWTH_MIN_RECORDED_SCANS - n} more"
+        if n < GROWTH_MIN_RECORDED_SCANS
+        else ""
+    )
+    print(f"history: {n} watch scans in the last {config.history_hours} h, last at {last}{more}")
+
+
+def _check_setup(
+    run=subprocess.run,
+    which=shutil.which,
+    proc_root: str | Path = "/proc",
+) -> int:
     failed = False
     config_path = _default_config_path()
     config: Config | None = None
@@ -300,6 +326,7 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
             value = getattr(config, field.name)
             if value != getattr(defaults, field.name):
                 print(f"config:   {field.name} = {_escape_unprintable(repr(value))}")
+        _print_history_state(config, proc_root=proc_root)
 
     notify_send = which("notify-send")
     if notify_send:
@@ -680,7 +707,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command == "check":
-        return _check_setup()
+        if getattr(args, "proc_root", "/proc") == "/proc":
+            return _check_setup()
+        return _check_setup(proc_root=args.proc_root)
 
     if args.command == "ignored":
         history_path = Path(args.history_file)

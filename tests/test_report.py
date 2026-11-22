@@ -1260,6 +1260,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(
             out,
             f"config: {self.config_file} (not found, using defaults)\n"
+            f"history: {self.root / 'state' / 'ramcleaner' / 'history.json'} (no watch scans recorded yet)\n"
             "notify-send: /usr/bin/notify-send\n"
             "zenity: /usr/bin/zenity\n"
             "timer: ramcleaner-watch.timer active\n"
@@ -1807,6 +1808,121 @@ class CheckConfigValuesTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertNotIn("\x1b", out)
         self.assertEqual(values, ["config:   stop_rules = (('app', 'stop\\x1b[2Jit'),)"])
+
+
+class CheckHistoryTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state_dir = self.root / "state" / "ramcleaner"
+        self.history_file = self.state_dir / "history.json"
+        self.boot_id = "boot-fixture-1234"
+        self.proc_root, self.cgroup_root = build_tree(
+            self.root, [], boot_id=self.boot_id
+        )
+        environment = patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _check(self) -> tuple[int, str]:
+        def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            if len(argv) > 1 and argv[1] == "--help":
+                return subprocess.CompletedProcess(argv, 0, stdout="-A, --action=\n", stderr="")
+            if argv[2] == "show-environment":
+                return subprocess.CompletedProcess(argv, 0, stdout="DISPLAY=:0\n", stderr="")
+            if argv[2] == "is-active":
+                return subprocess.CompletedProcess(argv, 0, stdout="active\n", stderr="")
+            if argv[2] == "is-enabled":
+                return subprocess.CompletedProcess(argv, 0, stdout="enabled\n", stderr="")
+            if argv[2] == "show":
+                return subprocess.CompletedProcess(argv, 0, stdout=SERVICE_FINISHED, stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+        def which(name: str, path: str | None = None) -> str | None:
+            return f"/usr/bin/{name}"
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = _check_setup(run=run, which=which, proc_root=self.proc_root)
+        return rc, stdout.getvalue()
+
+    def test_missing_history_file(self) -> None:
+        self.assertFalse(self.history_file.exists())
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"history: {self.history_file} (no watch scans recorded yet)\n",
+            out,
+        )
+
+    def test_two_same_boot_entries(self) -> None:
+        now = time.time()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.history_file.write_text(json.dumps([
+            {"time": now - 600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+            {"time": now - 300, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+        ]), encoding="utf-8")
+        iso = datetime.fromtimestamp(now - 300).isoformat(timespec="seconds")
+        with patch("ramcleaner.cli.GROWTH_MIN_RECORDED_SCANS", 6):
+            rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"history: 2 watch scans in the last 24 h, last at {iso}; growth checks need 4 more\n",
+            out,
+        )
+
+    def test_two_same_boot_entries_default_threshold(self) -> None:
+        now = time.time()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.history_file.write_text(json.dumps([
+            {"time": now - 600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+            {"time": now - 300, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+        ]), encoding="utf-8")
+        iso = datetime.fromtimestamp(now - 300).isoformat(timespec="seconds")
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"history: 2 watch scans in the last 24 h, last at {iso}; growth checks need 2 more\n",
+            out,
+        )
+
+    def test_six_same_boot_entries(self) -> None:
+        now = time.time()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        entries = [
+            {"time": now - (600 - i * 60), "procs": {}, "zombies": [], "boot_id": self.boot_id}
+            for i in range(6)
+        ]
+        self.history_file.write_text(json.dumps(entries), encoding="utf-8")
+        last_stamp = max(e["time"] for e in entries)
+        iso = datetime.fromtimestamp(last_stamp).isoformat(timespec="seconds")
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"history: 6 watch scans in the last 24 h, last at {iso}\n",
+            out,
+        )
+        self.assertNotIn("; growth checks need", out)
+
+    def test_older_boot_or_out_of_window_entries_not_counted(self) -> None:
+        now = time.time()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.history_file.write_text(json.dumps([
+            {"time": now - 300, "procs": {}, "zombies": [], "boot_id": "other-boot-uuid"},
+            {"time": now - 25 * 3600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+            {"time": now + 3600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+        ]), encoding="utf-8")
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"history: {self.history_file} (no watch scans recorded yet)\n",
+            out,
+        )
+        self.assertNotIn("watch scans in the last", out)
 
 
 class DetailsStopMethodTest(unittest.TestCase):
