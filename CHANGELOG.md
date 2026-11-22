@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner report` accepts `--exit-findings` to exit with status 3 when at least one finding watch is not actively hiding remains after `--rule`, and 0 when all findings are hidden or none are present, so scripts and status-bar blocks can check for actionable findings without scraping text. Plain `report` continues to exit 0.
+
 - `ramcleaner watch` prefixes its `stdout` lines with syslog priorities when `JOURNAL_STREAM` matches `stdout` (as under `ramcleaner-watch.service`): `<5>` for findings and other-user warnings, `<3>` for a stop that left processes running or whose stop rule failed, and `<6>` for clean stops and "will ask again" lines, so `journalctl --user -u ramcleaner-watch.service -p err` shows only stops that need attention and `-p notice` adds the findings. Terminal runs and `ramcleaner clean` print the same lines as before.
 
 - A `min_memory_pressure` configuration key (integer percentage `>= 0`, default `0`) holds `ramcleaner watch` notifications until `/proc/pressure/memory` reports `some avg60` at or above the threshold, while still recording history and printing findings and `memory pressure <x>% below <n>%, will ask again` without changing `ignored.json`; `0` or a missing PSI file asks as before.

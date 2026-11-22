@@ -125,6 +125,11 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="rules",
         help="Limit findings to this rule (repeatable).",
     )
+    report_p.add_argument(
+        "--exit-findings",
+        action="store_true",
+        help="Exit with status 3 when findings watch is not hiding remain.",
+    )
 
     clean_p = subparsers.add_parser(
         "clean",
@@ -702,18 +707,21 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     if hidden is not None and _active(hidden, now, boot_id):
                         print(f"  hidden by watch until {_format_until(hidden)}")
             print("Findings:" if findings else "Findings: none")
+            unsuppressed = 0
             for finding in findings:
                 print(format_finding(finding))
                 hidden = ignored.get(finding.ignore_key)
                 if hidden is not None and _active(hidden, now, boot_id):
                     print(f"  hidden by watch until {_format_until(hidden)}")
+                else:
+                    unsuppressed += 1
                 if args.details:
                     _print_finding_procs(finding, config)
                 if args.growth_history and finding.rule == "growth":
                     _print_growth_samples(finding)
             if note:
                 print(note, file=sys.stderr)
-            return 0
+            return 3 if getattr(args, "exit_findings", False) and unsuppressed > 0 else 0
 
         if not findings:
             print("Findings: none")

@@ -1981,6 +1981,192 @@ class DetailsStopMethodTest(unittest.TestCase):
         self.assertIn("idle-clones", stdout.getvalue())
         self.assertNotIn("zombie ", stdout.getvalue())
 
+    def test_report_exit_findings(self) -> None:
+        procs = [
+            {
+                "pid": pid,
+                "ppid": 20,
+                "comm": "bun",
+                "cmdline": ("bun", "/opt/context-mode/start.mjs"),
+                "rss_kb": 300 * 1024,
+                "swap_kb": 100 * 1024,
+                "start_ticks": 100,
+            }
+            for pid in range(10, 15)
+        ]
+        procs.append({
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("daemon",),
+            "rss_kb": 1000,
+            "start_ticks": 50,
+        })
+        proc_root, cgroup_root = build_tree(self.root, procs)
+        state_dir = self.root / "state-exit-findings"
+        state_dir.mkdir()
+        history = state_dir / "history.json"
+        ignored_path = state_dir / "ignored.json"
+
+        # Without the flag, the idle-clones finding exits 0.
+        stdout_plain = io.StringIO()
+        with redirect_stdout(stdout_plain), redirect_stderr(io.StringIO()):
+            rc_plain = main(
+                [
+                    "report",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc_plain, 0)
+        self.assertIn("Findings:\n", stdout_plain.getvalue())
+        self.assertIn("idle-clones", stdout_plain.getvalue())
+
+        # With the flag, an idle-clones finding exits 3 with unchanged stdout.
+        stdout_flag = io.StringIO()
+        with redirect_stdout(stdout_flag), redirect_stderr(io.StringIO()):
+            rc_flag = main(
+                [
+                    "report",
+                    "--exit-findings",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc_flag, 3)
+        self.assertEqual(stdout_flag.getvalue(), stdout_plain.getvalue())
+
+        # The same finding hidden in ignored.json exits 0.
+        job = detect_module.job_key(
+            "idle-clones", scan_processes(proc_root=proc_root)[10]
+        )
+        now = time.time()
+        ignored_path.write_text(
+            json.dumps({job: now + 3600}),
+            encoding="utf-8",
+        )
+        stdout_hidden = io.StringIO()
+        with redirect_stdout(stdout_hidden), redirect_stderr(io.StringIO()):
+            rc_hidden = main(
+                [
+                    "report",
+                    "--exit-findings",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc_hidden, 0)
+        self.assertIn("hidden by watch until", stdout_hidden.getvalue())
+
+        # --rule zombie with only an idle-clones finding exits 0.
+        ignored_path.unlink()
+        stdout_rule = io.StringIO()
+        with redirect_stdout(stdout_rule), redirect_stderr(io.StringIO()):
+            rc_rule = main(
+                [
+                    "report",
+                    "--exit-findings",
+                    "--rule",
+                    "zombie",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root),
+                    "--cgroup-root",
+                    str(cgroup_root),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc_rule, 0)
+        self.assertIn("Findings: none", stdout_rule.getvalue())
+
+        # No findings exits 0.
+        proc_root_empty, cgroup_root_empty = build_tree(
+            self.root / "empty",
+            [
+                {
+                    "pid": 20,
+                    "ppid": 1,
+                    "comm": "daemon",
+                    "cmdline": ("daemon",),
+                    "rss_kb": 1000,
+                    "start_ticks": 50,
+                }
+            ],
+        )
+        stdout_empty = io.StringIO()
+        with redirect_stdout(stdout_empty), redirect_stderr(io.StringIO()):
+            rc_empty = main(
+                [
+                    "report",
+                    "--exit-findings",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root_empty),
+                    "--cgroup-root",
+                    str(cgroup_root_empty),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc_empty, 0)
+        self.assertIn("Findings: none", stdout_empty.getvalue())
+
+        # Other-user rows never count.
+        service_uid = 0 if os.getuid() != 0 else 65534
+        proc_root_other, cgroup_root_other = build_tree(
+            self.root / "other",
+            [
+                {
+                    "pid": 20,
+                    "ppid": 1,
+                    "comm": "daemon",
+                    "uid": service_uid,
+                    "cgroup": "/system.slice/postgres.service",
+                    "rss_kb": 600 * 1024,
+                }
+            ],
+        )
+        stdout_other = io.StringIO()
+        with redirect_stdout(stdout_other), redirect_stderr(io.StringIO()):
+            rc_other = main(
+                [
+                    "report",
+                    "--exit-findings",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(proc_root_other),
+                    "--cgroup-root",
+                    str(cgroup_root_other),
+                    "--history-file",
+                    str(history),
+                ]
+            )
+        self.assertEqual(rc_other, 0)
+        self.assertIn("Other users (information only):", stdout_other.getvalue())
+        self.assertIn("Findings: none", stdout_other.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
