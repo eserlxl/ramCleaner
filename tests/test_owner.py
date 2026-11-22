@@ -515,6 +515,17 @@ class OwnerTest(unittest.TestCase):
         )
         self.assertEqual(owner.label, "org.gnome.Terminal tab 0e9b3c1a")
 
+        escaped_slice_tab = (
+            f"{base}/app-com.example.my\\x2dterm.slice/vte-spawn-0e9b3c1a.scope"
+        )
+        esc_owner, esc_cg = resolve_owner(escaped_slice_tab)
+        self.assertEqual(esc_cg, escaped_slice_tab)
+        self.assertEqual(
+            esc_owner,
+            Owner(app="com.example.my-term", unit=None, tab="0e9b3c1a"),
+        )
+        self.assertEqual(esc_owner.label, "com.example.my-term tab 0e9b3c1a")
+
         server = f"{base}/app-org.gnome.Terminal.slice/gnome-terminal-server.service"
         server_owner, server_cg = resolve_owner(server)
         self.assertEqual(server_cg, server)
@@ -532,6 +543,29 @@ class OwnerTest(unittest.TestCase):
             bare_owner,
             Owner(app=None, unit="vte-spawn-0e9b3c1a.scope", tab=None),
         )
+
+    def test_launcher_prefix_is_not_part_of_the_app_id(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        cases = [
+            (f"{base}/app-gnome-org.gnome.Nautilus-4242.scope", "org.gnome.Nautilus"),
+            (f"{base}/app-flatpak-org.mozilla.firefox-5151.scope", "org.mozilla.firefox"),
+            (
+                f"{base}/app-gnome-org.gnome.Evolution\\x2dalarm\\x2dnotify-77.scope",
+                "org.gnome.Evolution-alarm-notify",
+            ),
+            (f"{base}/app-gnome-foo@1a.service", "foo"),
+            (f"{base}/app-org.kde.yakuake-850410.scope", "org.kde.yakuake"),
+            (f"{base}/app-org.kde.konsole@1a2b.service", "org.kde.konsole"),
+            (f"{base}/app-org.kde.kate-1234.scope", "org.kde.kate"),
+            (f"{base}/app-foo-1.scope", "foo"),
+            (f"{base}/app-antigravity\\x2dide@09ea.service", "antigravity-ide"),
+        ]
+        for cgroup, expected in cases:
+            with self.subTest(cgroup=cgroup):
+                owner, owner_cg = resolve_owner(cgroup)
+                self.assertEqual(owner_cg, cgroup)
+                self.assertEqual(owner.app, expected)
+                self.assertEqual(owner.label, expected)
 
 
 if __name__ == "__main__":

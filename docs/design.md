@@ -42,8 +42,9 @@ The invoking user's processes are grouped, detected, and the only ones that can 
 
 The owner of a process is derived from its cgroup path, not its parent:
 
-- `app-<appid>-<n>.scope` and `app-<appid>@<id>.service` → the application `<appid>`
-  (for example `org.kde.yakuake`), with any `\x2d` escape decoded.
+- `app[-<launcher>]-<appid>-<n>.scope` and `app[-<launcher>]-<appid>@<id>.service` → the application `<appid>`
+  (for example `org.kde.yakuake`), dropping any launcher prefix (such as `gnome-` or `flatpak-`) and with
+  any `\x2d` escape decoded.
 - a `tab(<pid>).scope` (Konsole/Yakuake) below such a scope is its own owner, "`<appid>` tab
   `<pid>`": each tab runs unrelated work, and a daemon started from a tab stays in it.
 - a `vte-spawn-<uuid>.scope` (GNOME Terminal, Console, Ptyxis) directly below `app-<appid>.slice`

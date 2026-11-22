@@ -90,7 +90,10 @@ def _match_app_component(part: str) -> str | None:
     m = _APP_SCOPE_RE.match(part) or _APP_SERVICE_RE.match(part)
     if m is None:
         return None
-    return _decode_escaped(m.group(1))
+    raw = m.group(1)
+    _, sep, rest = raw.partition("-")
+    raw = rest if sep else raw
+    return _decode_escaped(raw)
 
 
 def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:

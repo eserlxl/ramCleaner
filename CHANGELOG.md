@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- App-scope and app-service owner labels now strip the XDG launcher prefix (such as GNOME Shell's `gnome-` or Flatpak's `flatpak-`), labelling applications with their bare application ID.
 - A stop rule command that exits with a non-zero status is now reported as `rule failed: <command> (exit status N)` instead of `rule: <command>`.
 - The session D-Bus daemons (`dbus-daemon`, `dbus-broker`, `dbus-broker-lau`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
 - The COSMIC compositor (`cosmic-comp`), session leader (`cosmic-session`) and Pantheon's gala (`gala`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
