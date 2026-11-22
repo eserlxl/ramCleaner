@@ -216,7 +216,7 @@ class CleanTest(unittest.TestCase):
                 ):
                     rc = main(argv)
                 self.assertEqual(rc, 0)
-                mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+                mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
                 self.assertEqual(mock_stop.call_count, 1)
                 self.assertEqual(mock_stop.call_args.args[1].term_timeout, 7)
                 self.assertEqual(mock_stop.call_args.kwargs["force"], force)
@@ -258,7 +258,7 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 3)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 3)
         self.assertEqual(mock_stop.call_count, 1)
         self.assertIs(mock_stop.call_args.args[0], second)
 
@@ -290,7 +290,7 @@ class CleanTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
         self.assertNotIn("Note:", stderr_at_prompts[0])
         mock_stop.assert_not_called()
         self.assertIn("idle-clones", stdout.getvalue())
@@ -407,8 +407,8 @@ class CleanTest(unittest.TestCase):
         self.assertEqual(mock_input.call_count, 2)
         mock_input.assert_has_calls(
             [
-                call("Stop it? [y/N/d/h] "),
-                call("Stop it? [y/N/d/h] "),
+                call("Stop it? [y/N/d/h/?] "),
+                call("Stop it? [y/N/d/h/?] "),
             ]
         )
         mock_stop.assert_not_called()
@@ -723,7 +723,7 @@ class CleanHideTest(unittest.TestCase):
                         ]
                     )
                 self.assertEqual(rc, 0)
-                mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+                mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
                 mock_stop.assert_not_called()
                 self.assertEqual(load_ignored(self.ignored_file), {expected_key: expected_until})
                 self.assertIn(f"hidden from watch until {expected_iso}\n", stdout.getvalue())
@@ -754,7 +754,7 @@ class CleanHideTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
         mock_stop.assert_not_called()
         self.assertIn("not hidden (ignore_for_hours = 0)\n", stdout.getvalue())
         self.assertNotIn("hidden from watch until", stdout.getvalue())
@@ -805,7 +805,7 @@ class CleanHideTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 2)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
         mock_stop.assert_not_called()
         stored = load_ignored(self.ignored_file)
         self.assertEqual(stored, {first.ignore_key: expected_until})
@@ -857,7 +857,7 @@ class CleanHideTest(unittest.TestCase):
                     ]
                 )
         self.assertEqual(rc, 0)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 2)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
         mock_stop.assert_not_called()
         self.assertFalse(self.ignored_file.exists())
         self.assertIn("another watch is running; not hidden\n", stdout.getvalue())
@@ -1103,7 +1103,7 @@ class CleanRuleFilterTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        mock_input.assert_called_once_with("Stop it? [y/N/d/h] ")
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
         mock_stop.assert_called_once()
         finding = mock_stop.call_args.args[0]
         self.assertEqual(finding.rule, "zombie")
@@ -1166,7 +1166,7 @@ class CleanRuleFilterTest(unittest.TestCase):
                 ]
             )
         self.assertEqual(rc, 0)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h] ")] * 2)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
         mock_stop.assert_not_called()
         output = stdout.getvalue()
         idle_pos = output.find("idle-clones")
@@ -1212,6 +1212,174 @@ class CleanRuleFilterTest(unittest.TestCase):
         ):
             main(["clean", "--rule", "unknown"])
         self.assertEqual(error.exception.code, 2)
+
+
+class HelpAnswerTest(unittest.TestCase):
+    setUp = CleanTest.setUp
+
+    def test_help_then_decline_prints_legend_reprompts_and_does_not_stop(self) -> None:
+        recorded_stops: list[Finding] = []
+
+        def recording_stopper(finding, *args, **kwargs):
+            recorded_stops.append(finding)
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGTERM",
+                stopped=finding.pids,
+                still_alive=(),
+                skipped=(),
+            )
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["?", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding", side_effect=recording_stopper) as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertEqual(len(recorded_stops), 0)
+        legend = "y stop it, N skip (default), d show processes, h hide from watch for 24 h\n"
+        self.assertEqual(stdout.getvalue().count(legend), 1)
+
+    def test_help_then_approve_stops_finding_once(self) -> None:
+        recorded_stops: list[Finding] = []
+
+        def recording_stopper(finding, *args, **kwargs):
+            recorded_stops.append(finding)
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGTERM",
+                stopped=finding.pids,
+                still_alive=(),
+                skipped=(),
+            )
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["?", "y"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding", side_effect=recording_stopper) as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_called_once()
+        self.assertEqual(len(recorded_stops), 1)
+        legend = "y stop it, N skip (default), d show processes, h hide from watch for 24 h\n"
+        self.assertEqual(stdout.getvalue().count(legend), 1)
+        self.assertIn("Method: SIGTERM", stdout.getvalue())
+
+    def test_help_when_ignore_for_hours_zero_prints_alternate_wording(self) -> None:
+        config_path = self.root / "config" / "ramcleaner" / "config.toml"
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text("ignore_for_hours = 0\n", encoding="utf-8")
+
+        recorded_stops: list[Finding] = []
+
+        def recording_stopper(finding, *args, **kwargs):
+            recorded_stops.append(finding)
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGTERM",
+                stopped=finding.pids,
+                still_alive=(),
+                skipped=(),
+            )
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["?", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding", side_effect=recording_stopper) as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertEqual(len(recorded_stops), 0)
+        legend = (
+            "y stop it, N skip (default), d show processes, "
+            "h hide unavailable (ignore_for_hours = 0)\n"
+        )
+        self.assertEqual(stdout.getvalue().count(legend), 1)
+
+    def test_help_word_also_prints_legend_and_reprompts(self) -> None:
+        recorded_stops: list[Finding] = []
+
+        def recording_stopper(finding, *args, **kwargs):
+            recorded_stops.append(finding)
+            return StopResult(
+                finding_key=finding.key,
+                method="SIGTERM",
+                stopped=finding.pids,
+                still_alive=(),
+                skipped=(),
+            )
+
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=["help", "n"]) as mock_input,
+            patch("ramcleaner.cli.stop_finding", side_effect=recording_stopper) as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertEqual(len(recorded_stops), 0)
+        legend = "y stop it, N skip (default), d show processes, h hide from watch for 24 h\n"
+        self.assertEqual(stdout.getvalue().count(legend), 1)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Answering `?` or `help` at `ramcleaner clean`'s `Stop it? [y/N/d/h/?] ` prompt prints `y stop it, N skip (default), d show processes, h hide from watch for <ignore_for_hours> h` (or `h hide unavailable (ignore_for_hours = 0)` when `ignore_for_hours` is 0) and re-prompts without stopping or hiding anything.
+
 - `ramcleaner report --details` and answering `d` in `ramcleaner clean` print `  protect: <toml>` after the `key:` line: a ready-to-paste `config.toml` line, `protected_commands = [["<arg>", ...]]` from the first process's argv (trailing empty arguments trimmed, every word a TOML basic string with characters outside printable ASCII written as `\uXXXX`), or `protected = ["<comm>"]` when the argv is empty or its first word is blank, so a finding for a process you want to keep can be silenced for good without learning the config format; nothing is written to `config.toml` automatically.
 
 - `ramcleaner check` prints a `config:   start from <example> (copy it to <config>)` hint line under `config: <path> (not found, using defaults)` naming the installed example config or source tree example that exists, so the first-config step works on any prefix without hard-coding `~/.local/share`; when the config exists or no example candidate exists, nothing extra is printed and the exit status is unchanged.

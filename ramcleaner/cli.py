@@ -921,10 +921,22 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             print(format_finding(finding))
             while True:
                 try:
-                    answer = input("Stop it? [y/N/d/h] ")
+                    answer = input("Stop it? [y/N/d/h/?] ")
                 except EOFError:
                     answer = ""
                 choice = answer.strip().lower()
+                if choice in ("?", "help"):
+                    if config.ignore_for_hours == 0:
+                        print(
+                            "y stop it, N skip (default), d show processes, "
+                            "h hide unavailable (ignore_for_hours = 0)"
+                        )
+                    else:
+                        print(
+                            "y stop it, N skip (default), d show processes, "
+                            f"h hide from watch for {config.ignore_for_hours} h"
+                        )
+                    continue
                 if choice in ("d", "details"):
                     _print_finding_procs(finding, config, force=args.force)
                     if finding.rule == "growth":
