@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `defer_when_idle` configuration key (boolean, default `false`) defers `ramcleaner watch` notifications while logind reports the graphical session is idle (`IdleHint=yes`), recording history and printing findings and `session idle, will ask again` without sending notifications, stopping anything, or changing `ignored.json`, so an unlocked idle session does not hold `watch.lock` until the ask timeout; the next non-idle run asks.
+
 - When a `stop_rules` command in `ramcleaner clean` fails or leaves processes running, `clean` now asks `Send SIGTERM to the N still running? [y/N] `; only `y` or `yes` sends `SIGTERM` to exactly those surviving pids (skipping the rule, re-verified through pidfd, start time, cmdline, caller UID and protection, with `SIGKILL` only under `--force`), prints a second summary line, and exits 0 when nothing is left running and 1 otherwise. Any other answer or `EOF` sends nothing and exits 1 as before, so a stuck rule no longer forces editing `config.toml` or killing the pids by hand. `watch` is unchanged and never falls back from a rule.
 
 - Stopping an approved `zombie` finding without a matching `stop_rules` entry now sends `SIGCHLD` to the parent through its verified pidfd first (after identity, caller-UID and protection checks) and polls the zombie children every 0.2 s for up to 2 s; if every zombie is reaped, the parent is left running with method `SIGCHLD (zombies reaped: <pids>)` and `ramcleaner watch` notifies `<owner>: reaped N zombies`, otherwise stopping continues with `SIGTERM` (`SIGCHLD+SIGTERM`, or `SIGCHLD+SIGTERM+SIGKILL` under `--force`).

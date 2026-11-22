@@ -41,6 +41,7 @@ from ramcleaner.procscan import Proc, read_boot_id
 from ramcleaner.watch import (
     _journal_prefix,
     _raise_on_sigterm,
+    _session_idle,
     _session_locked,
     format_finding,
     format_stop_result,
@@ -184,6 +185,7 @@ class WatchDefaultsTest(unittest.TestCase):
         self.assertIs(parameters["stopper"].default, stop_finding)
         self.assertIs(parameters["now"].default, time.time)
         self.assertIs(parameters["session_locked"].default, watch_module._session_locked)
+        self.assertIs(parameters["session_idle"].default, watch_module._session_idle)
         self.assertIs(
             parameters["read_memory_pressure"].default,
             watch_module.read_memory_pressure,
@@ -194,11 +196,19 @@ class WatchDefaultsTest(unittest.TestCase):
         parameters = inspect.signature(_session_locked).parameters
         self.assertIs(parameters["run"].default, subprocess.run)
 
+    def test_session_idle_defaults_use_subprocess_run(self) -> None:
+        parameters = inspect.signature(_session_idle).parameters
+        self.assertIs(parameters["run"].default, subprocess.run)
+
 
 class WatchTest(unittest.TestCase):
     def setUp(self) -> None:
         # Keep watch tests independent of the host's graphical session.
-        session = patch.dict(run_watch.__kwdefaults__, session_locked=lambda: False)
+        session = patch.dict(
+            run_watch.__kwdefaults__,
+            session_locked=lambda: False,
+            session_idle=lambda: False,
+        )
         session.start()
         self.addCleanup(session.stop)
         temporary = tempfile.TemporaryDirectory()
@@ -351,6 +361,95 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
         self.assertIn("idle-clones", stdout.getvalue())
         self.assertIn("session locked, will ask again\n", stdout.getvalue())
+
+    def test_idle_session_defers_when_defer_when_idle_configured(self) -> None:
+        def fake_run(argv, **kwargs):
+            stdout = "c1\n" if argv[1] == "show-user" else "yes\n"
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout)
+
+        self.state_dir.mkdir(parents=True)
+        original = '{"expired": 1, "active": 2000}\n'
+        self.ignored_file.write_text(original, encoding="utf-8")
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                self._args(),
+                Config(defer_when_idle=True),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 1000.0,
+                session_idle=lambda: _session_idle(run=fake_run),
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(notifier.informed, [])
+        self.assertEqual(stopper.calls, [])
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+        history = load_history(self.history_file)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["time"], 1000.0)
+        self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
+        self.assertIn("idle-clones", stdout.getvalue())
+        self.assertIn("session idle, will ask again\n", stdout.getvalue())
+
+    def test_idle_session_asks_when_defer_when_idle_is_false(self) -> None:
+        def fake_run(argv, **kwargs):
+            stdout = "c1\n" if argv[1] == "show-user" else "yes\n"
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout)
+
+        self.state_dir.mkdir(parents=True)
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                self._args(),
+                Config(defer_when_idle=False),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 1000.0,
+                session_idle=lambda: _session_idle(run=fake_run),
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertNotEqual(stopper.calls, [])
+        self.assertNotIn("session idle", stdout.getvalue())
+
+    def test_idle_session_asks_when_not_idle_or_probe_fails(self) -> None:
+        def fake_not_idle_run(argv, **kwargs):
+            stdout = "c1\n" if argv[1] == "show-user" else "no\n"
+            return subprocess.CompletedProcess(argv, 0, stdout=stdout)
+
+        def fake_failing_run(argv, **kwargs):
+            raise OSError("loginctl failure")
+
+        cases = (
+            ("not_idle", lambda: _session_idle(run=fake_not_idle_run)),
+            ("failing_probe", lambda: _session_idle(run=fake_failing_run)),
+            ("session_idle_false", lambda: False),
+        )
+        for name, idle_func in cases:
+            with self.subTest(case=name):
+                self.history_file.unlink(missing_ok=True)
+                self.ignored_file.unlink(missing_ok=True)
+                notifier = _FakeNotifier("stop")
+                stopper = _FakeStopper()
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    rc = run_watch(
+                        self._args(),
+                        Config(defer_when_idle=True),
+                        notifier=notifier,
+                        stopper=stopper,
+                        now=lambda: 1000.0,
+                        session_idle=idle_func,
+                    )
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(notifier.asked), 1)
+                self.assertNotEqual(stopper.calls, [])
+                self.assertNotIn("session idle", stdout.getvalue())
 
     def test_quiet_hours_record_history_without_asking(self) -> None:
         cases = (
@@ -520,6 +619,54 @@ class WatchTest(unittest.TestCase):
                     self.assertEqual(
                         calls[1],
                         ["loginctl", "show-session", "c1", "-p", "LockedHint", "--value"],
+                    )
+                else:
+                    self.assertEqual(len(calls), 1)
+
+    def test_session_idle_probe_parses_loginctl(self) -> None:
+        cases = [
+            ("c1\n", "yes\n", True),
+            ("c1\n", "no\n", False),
+            ("c1\n", "", False),
+            ("c1\n", "unknown\n", False),
+            ("\n", "yes\n", False),
+        ]
+        for error in (
+            FileNotFoundError("loginctl"),
+            subprocess.TimeoutExpired("loginctl", 2),
+            subprocess.CalledProcessError(1, "loginctl"),
+            UnicodeError("invalid output"),
+        ):
+            cases.extend([(error, "yes\n", False), ("c1\n", error, False)])
+        for display, idle, expected in cases:
+            with self.subTest(display=display, idle=idle):
+                calls = []
+                replies = iter((display, idle))
+
+                def fake_run(
+                    argv, *, capture_output, text, check, timeout,
+                    calls=calls, replies=replies,
+                ):
+                    calls.append(argv)
+                    self.assertTrue(capture_output)
+                    self.assertTrue(text)
+                    self.assertTrue(check)
+                    self.assertGreater(timeout, 0)
+                    self.assertLessEqual(timeout, 2)
+                    reply = next(replies)
+                    if isinstance(reply, Exception):
+                        raise reply
+                    return subprocess.CompletedProcess(argv, 0, stdout=reply)
+
+                self.assertIs(_session_idle(run=fake_run), expected)
+                self.assertEqual(
+                    calls[0],
+                    ["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"],
+                )
+                if isinstance(display, str) and display.strip():
+                    self.assertEqual(
+                        calls[1],
+                        ["loginctl", "show-session", "c1", "-p", "IdleHint", "--value"],
                     )
                 else:
                     self.assertEqual(len(calls), 1)

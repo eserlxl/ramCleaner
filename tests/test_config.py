@@ -51,6 +51,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.other_users_min_mb, 512)
             self.assertEqual(cfg.min_memory_pressure, 0)
             self.assertIs(cfg.other_users_notify, True)
+            self.assertIs(cfg.defer_when_idle, False)
             self.assertEqual(cfg.protected, ())
             self.assertEqual(cfg.protected_commands, ())
             self.assertEqual(cfg.stop_rules, ())
@@ -220,6 +221,9 @@ class ConfigTest(unittest.TestCase):
             "protect = []\n": "Unknown configuration key: protect (did you mean 'protected'?)",
             "min_group_MB = 1\n": "Unknown configuration key: min_group_MB (did you mean 'min_group_mb'?)",
             "stop_rule = []\n": "Unknown configuration key: stop_rule (did you mean 'stop_rules'?)",
+            "defer_when_idll = true\n": (
+                "Unknown configuration key: defer_when_idll (did you mean 'defer_when_idle'?)"
+            ),
             "bogus = 1\n": "Unknown configuration key: bogus",
         }
         for text, expected in cases.items():
@@ -346,6 +350,27 @@ class ConfigTest(unittest.TestCase):
             cfg_path = Path(tmp) / "config.toml"
             cfg_path.write_text('other_users_notify = "false"\n', encoding="utf-8")
             with self.assertRaisesRegex(ConfigError, "other_users_notify"):
+                load_config(cfg_path)
+
+    def test_defer_when_idle_accepts_bool_and_rejects_int(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text("defer_when_idle = true\n", encoding="utf-8")
+            self.assertIs(load_config(cfg_path).defer_when_idle, True)
+
+            cfg_path.write_text("defer_when_idle = false\n", encoding="utf-8")
+            self.assertIs(load_config(cfg_path).defer_when_idle, False)
+
+            cfg_path.write_text("defer_when_idle = 1\n", encoding="utf-8")
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(cfg_path)
+            self.assertIn("defer_when_idle", str(ctx.exception))
+
+    def test_defer_when_idle_rejects_quoted_false(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text('defer_when_idle = "false"\n', encoding="utf-8")
+            with self.assertRaisesRegex(ConfigError, "defer_when_idle"):
                 load_config(cfg_path)
 
     def test_valid_stop_rules_shapes(self) -> None:

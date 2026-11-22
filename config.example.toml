@@ -36,6 +36,9 @@
 # Send an information notification for other users' owners.
 # other_users_notify = true
 
+# Defer watch notifications while the desktop session is idle.
+# defer_when_idle = false
+
 # Daily local [start, end) window when ramcleaner watch records history but asks nothing.
 # quiet_hours = []
 ## quiet_hours = ["22:00", "07:00"]

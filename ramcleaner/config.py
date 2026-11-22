@@ -28,7 +28,7 @@ _INT_MINIMUMS: dict[str, int] = {
     "min_memory_pressure": 0,
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
-_BOOL_KEYS = frozenset({"other_users_notify"})
+_BOOL_KEYS = frozenset({"other_users_notify", "defer_when_idle"})
 _ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {
     "protected", "protected_commands", "stop_rules", "quiet_hours", "idle_group_limits",
     "growth_limits",
@@ -49,6 +49,7 @@ class Config:
     other_users_min_mb: int = 512
     min_memory_pressure: int = 0
     other_users_notify: bool = True
+    defer_when_idle: bool = False
     protected: tuple[str, ...] = ()
     stop_rules: tuple[tuple[str, str], ...] = ()
     protected_commands: tuple[tuple[str, ...], ...] = ()

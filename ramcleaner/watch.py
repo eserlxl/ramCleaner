@@ -214,7 +214,8 @@ def _other_user_warnings(procs: dict[int, Proc], min_mb: int) -> list[Finding]:
     ]
 
 
-def _session_locked(run=subprocess.run) -> bool:
+def _session_hint(prop: str, run) -> bool:
+    # True when logind reports `prop` as "yes" for the user's Display session.
     try:
         display = run(
             ["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"],
@@ -225,16 +226,24 @@ def _session_locked(run=subprocess.run) -> bool:
         ).stdout.strip()
         if not display:
             return False
-        locked = run(
-            ["loginctl", "show-session", display, "-p", "LockedHint", "--value"],
+        value = run(
+            ["loginctl", "show-session", display, "-p", prop, "--value"],
             capture_output=True,
             text=True,
             check=True,
             timeout=2,
         ).stdout.strip()
-        return locked == "yes"
+        return value == "yes"
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
+
+
+def _session_locked(run=subprocess.run) -> bool:
+    return _session_hint("LockedHint", run)
+
+
+def _session_idle(run=subprocess.run) -> bool:
+    return _session_hint("IdleHint", run)
 
 
 def _in_quiet_hours(stamp: float, quiet_hours: tuple[str, ...]) -> bool:
@@ -257,6 +266,7 @@ def run_watch(
     stopper: Callable[..., StopResult] = stop_finding,
     now: Callable[[], float] = time.time,
     session_locked: Callable[[], bool] = _session_locked,
+    session_idle: Callable[[], bool] = _session_idle,
     read_memory_pressure: Callable[[str | Path], float | None] = read_memory_pressure,
 ) -> int:
     history_path = Path(args_like.history_file)
@@ -358,6 +368,10 @@ def run_watch(
 
         if session_locked():
             print(f"{_journal_prefix(_LOG_INFO)}session locked, will ask again")
+            return exit_code
+
+        if config.defer_when_idle and session_idle():
+            print(f"{_journal_prefix(_LOG_INFO)}session idle, will ask again")
             return exit_code
 
         if _in_quiet_hours(stamp, config.quiet_hours):

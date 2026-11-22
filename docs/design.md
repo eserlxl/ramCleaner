@@ -214,7 +214,10 @@ Stopping is per finding and only after approval.
   `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",
   "Later", "Hide...", and "Details..." actions (`notify-send --expire-time --action`), waiting against
   a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
-  still recorded, no notification is sent, and nothing is suppressed. Inside `quiet_hours`, history
+  still recorded, no notification is sent, and nothing is suppressed. When `defer_when_idle` is true
+  and logind reports the graphical session is idle, history is still recorded and findings are
+  printed, no notification is sent, nothing is stopped, and nothing is suppressed; watch prints
+  `session idle, will ask again` and the next non-idle run asks. Inside `quiet_hours`, history
   is still recorded, but no notification is sent, nothing is stopped, and nothing is suppressed.
   When `min_memory_pressure` is above 0 and `/proc/pressure/memory` reports `some avg60` below that
   percentage, history is still recorded and the findings are printed, then `watch` prints
