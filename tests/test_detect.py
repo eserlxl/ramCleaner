@@ -703,6 +703,7 @@ class DetectTest(unittest.TestCase):
                       "cinnamon", "cinnamon-sessio", "xfwm4", "xfce4-session",
                       "marco", "mate-session", "lxqt-session", "sway", "Hyprland",
                       "cosmic-comp", "cosmic-session", "gala",
+                      "dbus-daemon", "dbus-broker", "dbus-broker-lau",
                       "custom")]
         protected += [replace(self.procs[10], pid=pid) for pid in (1, 9000, 9001)]
         for proc in protected:

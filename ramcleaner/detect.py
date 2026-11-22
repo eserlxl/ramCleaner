@@ -37,6 +37,7 @@ _PROTECTED_COMMS = frozenset({
     "gnome-shell", "gnome-session-b", "cinnamon", "cinnamon-sessio", "xfwm4",
     "xfce4-session", "marco", "mate-session", "lxqt-session", "sway", "Hyprland",
     "cosmic-comp", "cosmic-session", "gala",
+    "dbus-daemon", "dbus-broker", "dbus-broker-lau",
 })
 _BROWSER_CHILD_TYPES = frozenset({
     "renderer", "gpu-process", "utility", "zygote", "crashpad-handler", "broker", "ppapi",

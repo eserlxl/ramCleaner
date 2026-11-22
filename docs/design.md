@@ -121,7 +121,8 @@ compositor, shell and session manager of KDE, GNOME, Cinnamon, Xfce, MATE, LXQt,
 Hyprland, COSMIC and Pantheon (`kwin_wayland`, `kwin_x11`, `Xwayland`, `Xorg`, `plasmashell`,
 `ksmserver`, `gnome-shell`, `gnome-session-b`, `cinnamon`, `cinnamon-sessio`, `xfwm4`,
 `xfce4-session`, `marco`, `mate-session`, `lxqt-session`, `sway`, `Hyprland`, `cosmic-comp`,
-`cosmic-session`, `gala`), ramCleaner itself,
+`cosmic-session`, `gala`), the session message bus (`dbus-daemon`, `dbus-broker`,
+`dbus-broker-lau`), ramCleaner itself,
 and ramCleaner's parent process. The config extends the list by `comm` name (`protected`)
 and by exact argv prefix (`protected_commands`).
 

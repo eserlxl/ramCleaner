@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The session D-Bus daemons (`dbus-daemon`, `dbus-broker`, `dbus-broker-lau`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
 - The COSMIC compositor (`cosmic-comp`), session leader (`cosmic-session`) and Pantheon's gala (`gala`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
 - The Cinnamon, Xfce, MATE, LXQt, Sway and Hyprland session processes (`cinnamon`, `cinnamon-sessio`, `xfwm4`, `xfce4-session`, `marco`, `mate-session`, `lxqt-session`, `sway`, `Hyprland`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
 - The GNOME Shell compositor (`gnome-shell`) and session manager (`gnome-session-b`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
