@@ -34,6 +34,7 @@ class Finding:
 
 _PROTECTED_COMMS = frozenset({
     "systemd", "kwin_wayland", "kwin_x11", "Xwayland", "Xorg", "plasmashell", "ksmserver",
+    "gnome-shell", "gnome-session-b",
 })
 _BROWSER_CHILD_TYPES = frozenset({
     "renderer", "gpu-process", "utility", "zygote", "crashpad-handler", "broker", "ppapi",

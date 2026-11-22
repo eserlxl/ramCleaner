@@ -699,7 +699,8 @@ class DetectTest(unittest.TestCase):
         history = self.growth_history()
         protected = [replace(self.procs[10], comm=name) for name in
                      ("systemd", "kwin_wayland", "kwin_x11", "Xwayland", "Xorg",
-                      "plasmashell", "ksmserver", "custom")]
+                      "plasmashell", "ksmserver", "gnome-shell", "gnome-session-b",
+                      "custom")]
         protected += [replace(self.procs[10], pid=pid) for pid in (1, 9000, 9001)]
         for proc in protected:
             proc = replace(proc, rss_kb=1024 * 1024)

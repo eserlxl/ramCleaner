@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The GNOME Shell compositor (`gnome-shell`) and session manager (`gnome-session-b`) are now protected by default, so they are never findings, never zombie-finding parents, and cannot be stopped.
 - `ramcleaner-watch.service` now sets `Environment=PYTHONUNBUFFERED=1` so journal records survive SIGTERM without waiting for exit flush and stdout/stderr order is preserved.
 - `make install` now refuses, before writing any file, a relative `BINDIR` (such as an unexpanded `PREFIX=~/.local`), which systemd rejects in `ExecStart` as non-absolute.
 - `ramcleaner ignored --clear-key` now accepts the escaped key printed by the listing when it unambiguously matches one stored suppression.

@@ -117,7 +117,7 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    changes. A file that stores only numbers loads unchanged.
 
 Processes in the protected list are never proposed: pid 1, the user's systemd manager, the
-session compositor, X server and shell (`kwin_wayland`, `kwin_x11`, `Xwayland`, `Xorg`, `plasmashell`, `ksmserver`), ramCleaner itself,
+KDE and GNOME session compositor, X server and shell (`kwin_wayland`, `kwin_x11`, `Xwayland`, `Xorg`, `plasmashell`, `ksmserver`, `gnome-shell`, `gnome-session-b`), ramCleaner itself,
 and ramCleaner's parent process. The config extends the list by `comm` name (`protected`)
 and by exact argv prefix (`protected_commands`).
 
