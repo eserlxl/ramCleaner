@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
@@ -22,7 +23,8 @@ import ramcleaner.actions as actions_module
 import ramcleaner.cli as cli_module
 import ramcleaner.detect as detect_module
 from ramcleaner.cli import _check_setup, _example_config_candidates, main
-from ramcleaner.detect import format_size
+from ramcleaner.config import load_config
+from ramcleaner.detect import format_size, is_protected
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
 
@@ -415,6 +417,7 @@ class ReportTest(unittest.TestCase):
                 detail,
                 "  stop: SIGTERM",
                 key_line,
+                r'  protect: protected_commands = [["/usr/bin/daemon", "--name=ev\u001b[2J\u009bil"]]',
                 *plain_lines[zombie_at + 1 :],
             ],
         )
@@ -2434,6 +2437,131 @@ class DetailsStopMethodTest(unittest.TestCase):
         self.assertEqual(rc_other, 0)
         self.assertIn("Other users (information only):", stdout_other.getvalue())
         self.assertIn("Findings: none", stdout_other.getvalue())
+
+
+class ProtectSnippetTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        environment = patch.dict(
+            os.environ,
+            {
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def _idle_tree(self, name: str, comm: str, cmdline: tuple[str, ...]) -> tuple[Path, Path]:
+        return build_tree(
+            self.root / name,
+            [
+                {
+                    "pid": pid,
+                    "ppid": 1,
+                    "comm": comm,
+                    "cmdline": cmdline,
+                    "rss_kb": 300 * 1024,
+                    "start_ticks": 100,
+                }
+                for pid in range(10, 15)
+            ],
+        )
+
+    def _report(self, proc_root: Path, cgroup_root: Path, *extra: str) -> str:
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main(["report", "--proc-root", str(proc_root), "--cgroup-root",
+                       str(cgroup_root), "--interval", "0", *extra])
+        self.assertEqual(rc, 0)
+        return stdout.getvalue()
+
+    @staticmethod
+    def _protect_lines(output: str) -> list[str]:
+        return [line for line in output.splitlines() if line.startswith("  protect: ")]
+
+    def test_details_prints_protect_line_for_idle_clones_and_growth(self) -> None:
+        proc_root, cgroup_root = self._idle_tree(
+            "idle", "bun", ("/usr/bin/bun", "/opt/context-mode/start.mjs", ""),
+        )
+        self.assertEqual(self._protect_lines(self._report(proc_root, cgroup_root)), [])
+        detailed = self._report(proc_root, cgroup_root, "--details").splitlines()
+        key_at = detailed.index(
+            "  key: idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs', ''))",
+        )
+        self.assertEqual(
+            detailed[key_at + 1],
+            '  protect: protected_commands = [["/usr/bin/bun", "/opt/context-mode/start.mjs"]]',
+        )
+        self.assertEqual(len(self._protect_lines("\n".join(detailed))), 1)
+
+        growth_root, growth_cg = build_tree(
+            self.root / "growth",
+            [{"pid": 20, "comm": "grower", "cmdline": ("/usr/bin/grower", "--serve"),
+              "rss_kb": 548 * 1024, "swap_kb": 64 * 1024, "start_ticks": 100}],
+        )
+        now = 1_700_000_000
+        history = self.root / "growth-history.json"
+        history.write_text(json.dumps([
+            {"time": now - 400 + index * 100, "procs": {"20:100": size * 1024},
+             "zombies": [], "boot_id": "boot-fixture"}
+            for index, size in enumerate((100, 200, 300, 612))
+        ]), encoding="utf-8")
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+        ):
+            growth_out = self._report(
+                growth_root, growth_cg, "--details", "--history-file", str(history),
+            ).splitlines()
+        key_at = growth_out.index("  key: growth:('/usr/bin/grower', ('--serve',))")
+        self.assertEqual(
+            growth_out[key_at + 1],
+            '  protect: protected_commands = [["/usr/bin/grower", "--serve"]]',
+        )
+
+    def test_pasted_snippet_loads_and_protects_the_command(self) -> None:
+        cmdline = ("/opt/t\u00f6ol/run", 'say "hi"', "C:\\path", "ctl\x01\x7fend", "\u015fen", "emoji\U0001f600", "")
+        proc_root, cgroup_root = self._idle_tree("tricky", "run", cmdline)
+        output = self._report(proc_root, cgroup_root, "--details")
+        lines = self._protect_lines(output)
+        self.assertEqual(len(lines), 1)
+        snippet = lines[0].removeprefix("  protect: ")
+        self.assertTrue(snippet.isascii())
+        self.assertTrue(snippet.isprintable())
+        self.assertEqual(
+            tomllib.loads(snippet),
+            {"protected_commands": [list(cmdline[:-1])]},
+        )
+
+        procs = list(scan_processes(proc_root).values())
+        self.assertFalse(any(is_protected(proc, load_config(self.config_file)) for proc in procs))
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text(snippet + "\n", encoding="utf-8")
+        config = load_config(self.config_file)
+        self.assertEqual(config.protected_commands, (cmdline[:-1],))
+        self.assertTrue(procs)
+        self.assertTrue(all(is_protected(proc, config) for proc in procs))
+        self.assertIn("Findings: none", self._report(proc_root, cgroup_root, "--details"))
+
+    def test_blank_argv_falls_back_to_protected_comm(self) -> None:
+        for name, cmdline in (("empty", ()), ("blank", ("   ", "--worker"))):
+            with self.subTest(name):
+                proc_root, cgroup_root = self._idle_tree(name, "worker", cmdline)
+                lines = self._protect_lines(self._report(proc_root, cgroup_root, "--details"))
+                self.assertEqual(lines, ['  protect: protected = ["worker"]'])
+                snippet = lines[0].removeprefix("  protect: ")
+                self.assertEqual(tomllib.loads(snippet), {"protected": ["worker"]})
 
 
 class CheckExampleConfigTest(unittest.TestCase):

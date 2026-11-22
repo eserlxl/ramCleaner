@@ -470,7 +470,8 @@ class CleanTest(unittest.TestCase):
         self.assertTrue(lines[1].startswith("  10  712 MB  "))
         self.assertEqual(lines[2], "  stop: SIGTERM")
         self.assertEqual(lines[3], "  key: growth:('grower', ())")
-        self.assertEqual(lines[4:], sample_lines)
+        self.assertEqual(lines[4], '  protect: protected = ["grower"]')
+        self.assertEqual(lines[5:], sample_lines)
 
     def test_details_escapes_command_line_and_process_name_fallback(self) -> None:
         for cmdline, expected in (

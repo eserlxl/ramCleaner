@@ -262,6 +262,34 @@ def _format_proc_command(proc: Proc) -> str:
     return " ".join(words).rstrip() or proc.comm
 
 
+def _toml_string(word: str) -> str:
+    # A TOML basic string in printable ASCII: \u/\U escapes take scalar values, so
+    # astral characters use \U (json.dumps would emit invalid surrogate pairs).
+    parts = []
+    for char in word:
+        code = ord(char)
+        if char in '"\\':
+            parts.append("\\" + char)
+        elif 0x20 <= code < 0x7F:
+            parts.append(char)
+        elif code <= 0xFFFF:
+            parts.append(f"\\u{code:04x}")
+        else:
+            parts.append(f"\\U{code:08x}")
+    return '"' + "".join(parts) + '"'
+
+
+def _protect_snippet(finding: Finding) -> str | None:
+    if not finding.procs:
+        return None
+    words = list(finding.procs[0].cmdline)
+    while words and not words[-1]:
+        words.pop()
+    if not words or not words[0].strip():
+        return None
+    return f"protected_commands = [[{', '.join(_toml_string(word) for word in words)}]]"
+
+
 def _print_finding_procs(
     finding: Finding,
     config: Config,
@@ -281,6 +309,11 @@ def _print_finding_procs(
     else:
         print("  stop: SIGTERM")
     print(f"  key: {_escape_unprintable(finding.ignore_key)}")
+    snippet = _protect_snippet(finding)
+    if snippet is None and finding.procs:
+        snippet = f"protected = [{_toml_string(finding.procs[0].comm)}]"
+    if snippet is not None:
+        print(f"  protect: {snippet}")
 
 
 def _print_history_state(config: Config, proc_root: str | Path = "/proc") -> None:
