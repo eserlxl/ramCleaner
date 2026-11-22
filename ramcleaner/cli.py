@@ -699,8 +699,9 @@ def _hide_from_clean(
         print("not hidden (ignore_for_hours = 0)")
         return
     until = time.time() + config.ignore_for_hours * 3600
-    if not _record_hide(history_file, finding.ignore_key, until, proc_root):
-        print("another watch is running; not hidden")
+    err = _record_hide(history_file, finding.ignore_key, until, proc_root)
+    if err:
+        print(f"{err}; not hidden")
 
 
 def _record_hide(
@@ -708,29 +709,33 @@ def _record_hide(
     key: str,
     value: float | dict[str, str],
     proc_root: str | Path,
-) -> bool:
-    # Records one suppression under watch.lock; False means another watch holds the lock
-    # and nothing was written. Hiding only silences notifications, never stops a process.
+) -> str | None:
+    # Records one suppression under watch.lock; None means saved; a non-empty string is
+    # the failure reason (either another watch holds the lock or an OSError occurred).
+    # Hiding only silences notifications, never stops a process.
     history_path = Path(history_file)
     state_dir = history_path.parent
     ignored_path = state_dir / "ignored.json"
-    state_dir.mkdir(parents=True, exist_ok=True)
     lock_path = state_dir / "watch.lock"
-    with lock_path.open("a", encoding="utf-8") as lock_file:
-        try:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return False
-        ignored = load_ignored(ignored_path)
-        ignored[key] = value
-        save_ignored(
-            ignored_path,
-            ignored,
-            time.time(),
-            read_boot_id(proc_root),
-        )
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        with lock_path.open("a", encoding="utf-8") as lock_file:
+            try:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "another watch is running"
+            ignored = load_ignored(ignored_path)
+            ignored[key] = value
+            save_ignored(
+                ignored_path,
+                ignored,
+                time.time(),
+                read_boot_id(proc_root),
+            )
+    except OSError as exc:
+        return f"cannot save hide: {exc}"
     print(f"hidden from watch until {_format_until(value)}")
-    return True
+    return None
 
 
 def _hide_key(
@@ -766,8 +771,9 @@ def _hide_key(
                 )
                 return 1
         value = time.time() + hours * 3600
-    if not _record_hide(args.history_file, key, value, args.proc_root):
-        print("another watch is running", file=sys.stderr)
+    err = _record_hide(args.history_file, key, value, args.proc_root)
+    if err:
+        print(err, file=sys.stderr)
         return 1
     return 0
 
@@ -824,38 +830,42 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         if args.hide_key is not None:
             return _hide_key(parser, args)
         if args.clear or args.clear_key is not None:
-            state_dir.mkdir(parents=True, exist_ok=True)
-            lock_path = state_dir / "watch.lock"
-            with lock_path.open("a", encoding="utf-8") as lock_file:
-                try:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    print("another watch is running", file=sys.stderr)
-                    return 1
-                if args.clear:
-                    save_ignored(ignored_path, {}, 0.0)
-                    return 0
-                ignored = load_ignored(ignored_path)
-                # Accept the escaped key printed by the listing when it uniquely matches.
-                key = args.clear_key
-                if key not in ignored:
-                    matches = [k for k in ignored if _escape_unprintable(k) == key]
-                    if len(matches) == 1:
-                        key = matches[0]
-                    else:
-                        print(
-                            f"no such suppression: {_escape_unprintable(key)}",
-                            file=sys.stderr,
-                        )
+            try:
+                state_dir.mkdir(parents=True, exist_ok=True)
+                lock_path = state_dir / "watch.lock"
+                with lock_path.open("a", encoding="utf-8") as lock_file:
+                    try:
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        print("another watch is running", file=sys.stderr)
                         return 1
-                ignored.pop(key)
-                save_ignored(
-                    ignored_path,
-                    ignored,
-                    time.time(),
-                    read_boot_id(args.proc_root),
-                )
-            return 0
+                    if args.clear:
+                        save_ignored(ignored_path, {}, 0.0)
+                        return 0
+                    ignored = load_ignored(ignored_path)
+                    # Accept the escaped key printed by the listing when it uniquely matches.
+                    key = args.clear_key
+                    if key not in ignored:
+                        matches = [k for k in ignored if _escape_unprintable(k) == key]
+                        if len(matches) == 1:
+                            key = matches[0]
+                        else:
+                            print(
+                                f"no such suppression: {_escape_unprintable(key)}",
+                                file=sys.stderr,
+                            )
+                            return 1
+                    ignored.pop(key)
+                    save_ignored(
+                        ignored_path,
+                        ignored,
+                        time.time(),
+                        read_boot_id(args.proc_root),
+                    )
+                return 0
+            except OSError as exc:
+                print(f"cannot update ignored.json: {exc}", file=sys.stderr)
+                return 1
 
         ignored = load_ignored(ignored_path)
         now = time.time()

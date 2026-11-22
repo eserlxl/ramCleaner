@@ -976,6 +976,61 @@ class CleanHideTest(unittest.TestCase):
         self.assertFalse(self.ignored_file.exists())
         self.assertIn("another watch is running; not hidden\n", stdout.getvalue())
 
+    def test_hide_on_unwritable_state_dir_keeps_prompting(self) -> None:
+        first = Finding(
+            key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
+            rule="idle-clones",
+            owner_label="first owner",
+            pids=(10,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
+        )
+        second = Finding(
+            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('b.mjs',))",
+            rule="idle-clones",
+            owner_label="second owner",
+            pids=(11,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('b.mjs',))",
+        )
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[first, second]),
+            patch("builtins.input", side_effect=["h", "n"]) as mock_input,
+            patch(
+                "ramcleaner.cli.save_ignored",
+                side_effect=OSError(28, "No space left on device"),
+            ),
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            rc = main(
+                [
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+        mock_stop.assert_not_called()
+        self.assertIn(
+            "cannot save hide: [Errno 28] No space left on device; not hidden\n",
+            stdout.getvalue(),
+        )
+        self.assertNotIn("Traceback", stderr.getvalue())
+
 
 class IgnoredHideKeyTest(unittest.TestCase):
     KEY = "idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))"
@@ -1065,6 +1120,28 @@ class IgnoredHideKeyTest(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertEqual(err, "another watch is running\n")
         self.assertFalse(self.ignored_file.exists())
+
+    def test_hide_key_on_unwritable_state_dir_fails_without_traceback(self) -> None:
+        with patch(
+            "ramcleaner.cli.save_ignored",
+            side_effect=OSError(28, "No space left on device"),
+        ):
+            rc, out, err = self._ignored("--hide-key", self.KEY, "--hours", "6")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "cannot save hide: [Errno 28] No space left on device\n")
+        self.assertNotIn("Traceback", err)
+
+    def test_clear_on_unwritable_state_dir_fails_without_traceback(self) -> None:
+        with patch(
+            "ramcleaner.cli.save_ignored",
+            side_effect=OSError(28, "No space left on device"),
+        ):
+            rc, out, err = self._ignored("--clear")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "cannot update ignored.json: [Errno 28] No space left on device\n")
+        self.assertNotIn("Traceback", err)
 
     def test_control_characters_in_key_exit_2(self) -> None:
         for key in ("zombie:a\nb", "zombie:\x1b[31m", ""):
