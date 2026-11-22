@@ -235,6 +235,64 @@ class ReportTest(unittest.TestCase):
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
         self.assertEqual(set(self.root.iterdir()), {proc_root, cgroup_root, history})
 
+    def test_report_marks_findings_watch_is_hiding_without_writing_state(self) -> None:
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [{"pid": 10, "ppid": 20, "state": "Z", "start_ticks": 100},
+             {"pid": 20, "comm": "daemon", "rss_kb": 1000}],
+        )
+        state_dir = self.root / "watch-state"
+        state_dir.mkdir()
+        history = state_dir / "history.json"
+        history.write_text(json.dumps([
+            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "boot-fixture"},
+        ]), encoding="utf-8")
+        ignored_path = state_dir / "ignored.json"
+        job = detect_module.job_key("zombie", scan_processes(proc_root=proc_root)[20])
+        now = 1_700_000_000
+        until = now + 3600
+        until_text = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+        argv = ["report", "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                "--interval", "0", "--history-file", str(history)]
+
+        def run() -> list[str]:
+            stdout = io.StringIO()
+            with (
+                patch("ramcleaner.cli.time.time", return_value=now),
+                redirect_stdout(stdout),
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(argv), 0)
+            return stdout.getvalue().splitlines()
+
+        plain = run()
+        zombie_at = plain.index(next(line for line in plain if line.startswith("zombie ")))
+        for name, value, marker in (
+            ("timed", until, f"  hidden by watch until {until_text}"),
+            ("reboot", {"boot_id": "boot-fixture"}, "  hidden by watch until reboot"),
+            ("expired", now - 1, None),
+            ("other boot", {"boot_id": "previous-boot"}, None),
+        ):
+            with self.subTest(name):
+                ignored_path.write_text(
+                    json.dumps({job: value, "zombie:other": until}), encoding="utf-8",
+                )
+                contents = ignored_path.read_bytes()
+                before = ignored_path.stat()
+                lines = run()
+                expected = (
+                    plain
+                    if marker is None
+                    else [*plain[: zombie_at + 1], marker, *plain[zombie_at + 1 :]]
+                )
+                self.assertEqual(lines, expected)
+                self.assertEqual(ignored_path.read_bytes(), contents)
+                after = ignored_path.stat()
+                self.assertEqual(
+                    (after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns),
+                )
+                self.assertEqual(set(state_dir.iterdir()), {history, ignored_path})
+
     def test_report_ignores_zombie_history_from_previous_boot(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,

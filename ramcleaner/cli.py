@@ -407,6 +407,16 @@ def _print_service_state(run) -> None:
         print(f"{name} last run finished")
 
 
+def _format_until(value: float | dict[str, str]) -> str:
+    # A boot-id entry lasts until reboot; a timestamp prints as local ISO time.
+    if isinstance(value, dict):
+        return "reboot"
+    try:
+        return datetime.fromtimestamp(value).isoformat(timespec="seconds")
+    except (OverflowError, ValueError, OSError):
+        return str(value)
+
+
 def _scan_and_detect(
     args: argparse.Namespace,
     config: Config,
@@ -492,14 +502,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         for key, value in ignored.items():
             if not _active(value, now, boot_id):
                 continue
-            if isinstance(value, dict):
-                lines.append(f"{_escape_unprintable(key)}  until reboot")
-            else:
-                try:
-                    until = datetime.fromtimestamp(value).isoformat(timespec="seconds")
-                except (OverflowError, ValueError, OSError):
-                    until = str(value)
-                lines.append(f"{_escape_unprintable(key)}  until {until}")
+            lines.append(f"{_escape_unprintable(key)}  until {_format_until(value)}")
         if not lines:
             print("Suppressed findings: none")
             return 0
@@ -558,8 +561,18 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 for group in other_groups:
                     print(f"{group.names}  {group.label}  {format_size(group.total_kb)}")
             print("Findings:" if findings else "Findings: none")
+            # Read-only: watch's suppressions are shown, never written back or pruned.
+            ignored = (
+                load_ignored(Path(args.history_file).parent / "ignored.json")
+                if findings
+                else {}
+            )
+            boot_id = read_boot_id(args.proc_root) if ignored else None
             for finding in findings:
                 print(format_finding(finding))
+                hidden = ignored.get(finding.ignore_key)
+                if hidden is not None and _active(hidden, now, boot_id):
+                    print(f"  hidden by watch until {_format_until(hidden)}")
                 if args.details:
                     _print_finding_procs(finding)
                 if args.growth_history and finding.rule == "growth":

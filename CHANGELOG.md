@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner report` prints `  hidden by watch until <local time>` or `  hidden by watch until reboot` after each finding whose job watch is currently suppressing in `ignored.json`, so a finding watch will not notify about no longer looks like a pending notification; report still writes no state.
 - VTE tab scopes (`vte-spawn-<uuid>.scope` directly under `app-<appid>.slice`, used by GNOME Terminal, Console, and Ptyxis) are attributed as "<appid> tab <uuid>".
 - `ramcleaner report --details` prints the pid, RSS + swap size and command of each finding's processes, the same lines answering `d` in `ramcleaner clean` shows, without entering `clean` or needing a TTY.
 - `ramcleaner check` prints a `session: <name> differs (shell <path>, timer <path>)` warning when the systemd user session resolves `XDG_CONFIG_HOME` or `XDG_STATE_HOME` to a different `ramcleaner` directory than the shell, so a timer that silently reads default config and writes state elsewhere is visible; the exit status is unchanged.
