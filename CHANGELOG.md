@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An unknown key in `config.toml` that is close to a valid one now fails with `Unknown configuration key: <key> (did you mean '<valid>'?)` in `check`, `report`, `clean` and `watch`, so typos such as `protect` or `min_group_MB` point at the fix; the key is still rejected, and keys with no close match keep the old message.
+
 - `ramcleaner check` prints a `history:` line after the config block when the configuration loaded: `history: <path> (no watch scans recorded yet)` when no scans from the current boot fall within `history_hours`, or `history: N watch scans in the last H h, last at <time>` plus `; growth checks need M more` when fewer than 4 scans are recorded, so recording watch timer runs and growth detection readiness are visible without waiting for a scan; the exit status is unchanged.
 
 - `ramcleaner report --details` and answering `d` in `ramcleaner clean` print `  key: <key>` after the stop method with the finding's hide key (control characters escaped, matching `ignored` listings and accepted by `ignored --clear-key`), so live findings can be addressed or suppressed from scripts and tools without first hiding them.

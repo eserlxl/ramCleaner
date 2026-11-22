@@ -215,6 +215,21 @@ class ConfigTest(unittest.TestCase):
                 load_config(cfg_path)
             self.assertIn("bogus_key", str(ctx.exception))
 
+    def test_unknown_key_suggests_closest_valid_key(self) -> None:
+        cases = {
+            "protect = []\n": "Unknown configuration key: protect (did you mean 'protected'?)",
+            "min_group_MB = 1\n": "Unknown configuration key: min_group_MB (did you mean 'min_group_mb'?)",
+            "stop_rule = []\n": "Unknown configuration key: stop_rule (did you mean 'stop_rules'?)",
+            "bogus = 1\n": "Unknown configuration key: bogus",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(cfg_path)
+                self.assertEqual(str(ctx.exception), expected)
+
     def test_wrong_type_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

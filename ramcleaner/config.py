@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import difflib
 import os
 import re
 import shlex
@@ -144,7 +145,11 @@ def load_config(path: str | Path | None = None) -> Config:
     kwargs: dict[str, Any] = {}
     for key, val in data.items():
         if key not in _ALL_KEYS:
-            raise ConfigError(f"Unknown configuration key: {key}")
+            message = f"Unknown configuration key: {key}"
+            close = difflib.get_close_matches(key.lower(), sorted(_ALL_KEYS), n=1, cutoff=0.75)
+            if close:
+                message += f" (did you mean '{close[0]}'?)"
+            raise ConfigError(message)
         if key in _INT_KEYS:
             if not isinstance(val, int) or isinstance(val, bool):
                 raise ConfigError(f"Expected integer for key '{key}'")
