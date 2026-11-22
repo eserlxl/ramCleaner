@@ -31,7 +31,7 @@ sudo make install PREFIX=/usr/local
 | `PREFIX` | `/usr/local` | Base installation prefix. Must be an absolute path. |
 | `BINDIR` | `$(PREFIX)/bin` | Directory for the `ramcleaner` executable. Must be an absolute path. |
 | `LIBDIR` | `$(PREFIX)/lib/ramcleaner` | Directory for the Python package (`ramcleaner/*.py`). Must resolve to `$(BINDIR)/../lib/ramcleaner` so the launcher finds the package relative to its own path. |
-| `USERUNITDIR` | `$XDG_DATA_HOME/systemd/user` when `PREFIX` is `~/.local` and `XDG_DATA_HOME` is set, otherwise `~/.local/share/systemd/user`; else `$(PREFIX)/lib/systemd/user` | Directory for `ramcleaner-watch.service` and `ramcleaner-watch.timer`. |
+| `USERUNITDIR` | `$XDG_DATA_HOME/systemd/user` when `PREFIX` is `~/.local` and `XDG_DATA_HOME` is set, otherwise `~/.local/share/systemd/user`; else `$(PREFIX)/lib/systemd/user` | Directory for `ramcleaner-watch.service` and `ramcleaner-watch.timer`. systemd's user unit search path covers the default only when `PREFIX` is `/usr`, `/usr/local` or `~/.local`; for any other `PREFIX`, set `USERUNITDIR=/usr/local/lib/systemd/user` (system-wide) or `USERUNITDIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"` (per-user). |
 | `DESTDIR` | *(empty)* | Staging root prepended to every destination path during packaging. |
 
 ### Make targets
@@ -66,7 +66,7 @@ A hands-on trial of `report`, `clean`, and the notification **Stop**, **Later**,
 
 ## Enable and disable the systemd user timer
 
-After installing with the default `USERUNITDIR`, systemd finds the units:
+After installing with the default `USERUNITDIR` and a `PREFIX` of `/usr`, `/usr/local` or `~/.local`, systemd finds the units. Any other `PREFIX` (for example `/opt/ramcleaner`) puts them outside systemd's user unit search path, so install with `USERUNITDIR=/usr/local/lib/systemd/user` (system-wide) or `USERUNITDIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"` (per-user) instead:
 
 ```sh
 systemctl --user daemon-reload
