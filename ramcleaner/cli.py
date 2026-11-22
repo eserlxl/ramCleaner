@@ -220,7 +220,26 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
 
     notify_send = which("notify-send")
     if notify_send:
-        print(f"notify-send: {notify_send}")
+        try:
+            completed = run(
+                [notify_send, "--help"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=5,
+                check=False,
+            )
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            print(f"notify-send: {notify_send} (warning: cannot probe --action support)")
+        else:
+            if completed.returncode == 0 and "--action" not in completed.stdout:
+                print(
+                    f"notify-send: {notify_send} (error: no --action support; "
+                    "watch cannot show Stop, Later, Hide... or Details...)"
+                )
+                failed = True
+            else:
+                print(f"notify-send: {notify_send}")
     else:
         print("notify-send: missing (required: watch cannot show notifications)")
         failed = True

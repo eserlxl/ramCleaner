@@ -943,6 +943,7 @@ class CheckTest(unittest.TestCase):
         service_rc: int = 0,
         environment: str | Exception | None = None,
         environment_rc: int = 0,
+        notify_help: str | Exception = "-A, --action=",
     ) -> tuple[int, str]:
         if environment is None:
             environment = (
@@ -956,6 +957,12 @@ class CheckTest(unittest.TestCase):
 
         def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             self.calls.append(argv)
+            if len(argv) > 1 and argv[1] == "--help":
+                if isinstance(notify_help, Exception):
+                    raise notify_help
+                return subprocess.CompletedProcess(
+                    argv, 0, stdout=notify_help, stderr=""
+                )
             if argv[2] == "show-environment":
                 if isinstance(environment, Exception):
                     raise environment
@@ -995,6 +1002,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(
             self.calls,
             [
+                ["/usr/bin/notify-send", "--help"],
                 ["systemctl", "--user", "show-environment"],
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
                 [
@@ -1239,6 +1247,36 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("notify-send: missing (required", out)
 
+    def test_notify_send_without_action_support_fails(self) -> None:
+        rc, out = self._check(notify_help="Usage: notify-send [OPTION...] <SUMMARY> [BODY]")
+        self.assertEqual(rc, 1)
+        self.assertIn(
+            "notify-send: /usr/bin/notify-send (error: no --action support; "
+            "watch cannot show Stop, Later, Hide... or Details...)\n",
+            out,
+        )
+
+    def test_notify_send_with_action_support_succeeds(self) -> None:
+        rc, out = self._check(notify_help="-A, --action=ACTIONS")
+        self.assertEqual(rc, 0)
+        self.assertIn("notify-send: /usr/bin/notify-send\n", out)
+        self.assertNotIn("error:", out)
+        self.assertNotIn("warning:", out)
+
+    def test_notify_send_probe_failure_only_warns(self) -> None:
+        for probe_error in (
+            OSError("unavailable"),
+            ValueError("probe failed"),
+            subprocess.TimeoutExpired(["/usr/bin/notify-send", "--help"], 5),
+        ):
+            with self.subTest(probe_error=probe_error):
+                rc, out = self._check(notify_help=probe_error)
+                self.assertEqual(rc, 0)
+                self.assertIn(
+                    "notify-send: /usr/bin/notify-send (warning: cannot probe --action support)\n",
+                    out,
+                )
+
     def test_missing_zenity_or_inactive_timer_only_warns(self) -> None:
         for missing, timer, phrase in (
             (("zenity",), "active", "zenity: missing (warning"),
@@ -1284,9 +1322,10 @@ class CheckTest(unittest.TestCase):
         with redirect_stdout(stdout):
             rc = _check_setup(run=fake_run, which=lambda name: f"/usr/bin/{name}")
         self.assertEqual(rc, 0)
-        self.assertEqual(len(seen_kwargs), 3)
+        self.assertEqual(len(seen_kwargs), 4)
         self.assertTrue(all(kw.get("errors") == "replace" for kw in seen_kwargs))
         out = stdout.getvalue()
+        self.assertIn("notify-send:", out)
         self.assertIn("timer:", out)
         self.assertIn("service:", out)
 
