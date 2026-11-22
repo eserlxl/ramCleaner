@@ -1180,6 +1180,7 @@ class CheckTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
         environment = patch.dict(os.environ, {
+            "HOME": str(self.root / "home"),
             "XDG_CONFIG_HOME": str(self.root / "config"),
             "XDG_STATE_HOME": str(self.root / "state"),
         })
