@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import fcntl
 import math
 import os
@@ -249,6 +250,11 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
     else:
         state = "found" if config_path.exists() else "not found, using defaults"
         print(f"config: {_escape_unprintable(str(config_path))} ({state})")
+        defaults = Config()
+        for field in dataclasses.fields(Config):
+            value = getattr(config, field.name)
+            if value != getattr(defaults, field.name):
+                print(f"config:   {field.name} = {_escape_unprintable(repr(value))}")
 
     notify_send = which("notify-send")
     if notify_send:

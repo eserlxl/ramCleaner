@@ -1605,6 +1605,80 @@ class CheckTest(unittest.TestCase):
             self.assertNotIn(("codex", "/opt/session"), self.which_calls)
 
 
+class CheckConfigValuesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        environment = patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _check(self, config: str | None) -> tuple[int, list[str], str]:
+        if config is not None:
+            self.config_file.parent.mkdir(parents=True, exist_ok=True)
+            self.config_file.write_text(config, encoding="utf-8")
+
+        def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            raise OSError("stubbed")
+
+        def which(name: str, path: str | None = None) -> str | None:
+            return f"/usr/bin/{name}"
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = _check_setup(run=run, which=which)
+        out = stdout.getvalue()
+        values = [line for line in out.splitlines() if line.startswith("config:   ")]
+        return rc, values, out
+
+    def test_overridden_values_printed_in_field_order(self) -> None:
+        rc, values, out = self._check(
+            'stop_rules = [["app", "codex app-server daemon stop"]]\n'
+            "min_clones = 6\n"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(values, [
+            "config:   min_clones = 6",
+            "config:   stop_rules = (('app', 'codex app-server daemon stop'),)",
+        ])
+        lines = out.splitlines()
+        self.assertEqual(lines[0], f"config: {self.config_file} (found)")
+        self.assertEqual(lines[1:3], values)
+
+    def test_missing_and_default_only_configs_print_no_values(self) -> None:
+        rc, values, missing_out = self._check(None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(values, [])
+        self.assertIn("(not found, using defaults)\n", missing_out)
+
+        rc, values, default_out = self._check(
+            "min_clones = 4\nprotected = []\nother_users_notify = true\n"
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(values, [])
+        self.assertEqual(
+            default_out.replace("(found)", "(not found, using defaults)"),
+            missing_out,
+        )
+
+    def test_invalid_config_prints_no_values(self) -> None:
+        rc, values, out = self._check("min_clones = 6\nbogus = 1\n")
+        self.assertEqual(rc, 1)
+        self.assertEqual(values, [])
+        self.assertIn("config: error: Unknown configuration key: bogus\n", out)
+
+    def test_control_character_in_stop_rule_command_is_escaped(self) -> None:
+        rc, values, out = self._check('stop_rules = [["app", "stop\\u001b[2Jit"]]\n')
+        self.assertEqual(rc, 0)
+        self.assertNotIn("\x1b", out)
+        self.assertEqual(values, ["config:   stop_rules = (('app', 'stop\\x1b[2Jit'),)"])
+
+
 class DetailsStopMethodTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
