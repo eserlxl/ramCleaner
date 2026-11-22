@@ -700,6 +700,8 @@ class DetectTest(unittest.TestCase):
         protected = [replace(self.procs[10], comm=name) for name in
                      ("systemd", "kwin_wayland", "kwin_x11", "Xwayland", "Xorg",
                       "plasmashell", "ksmserver", "gnome-shell", "gnome-session-b",
+                      "cinnamon", "cinnamon-sessio", "xfwm4", "xfce4-session",
+                      "marco", "mate-session", "lxqt-session", "sway", "Hyprland",
                       "custom")]
         protected += [replace(self.procs[10], pid=pid) for pid in (1, 9000, 9001)]
         for proc in protected:
