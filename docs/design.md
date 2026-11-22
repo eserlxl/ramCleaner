@@ -234,6 +234,12 @@ Stopping is per finding and only after approval.
   after `watch.lock` is taken, watch prints `cannot record history: <exc>` or
   `cannot save hides: <exc>`, continues with detection, notifications, and approved stops, and
   exits 1.
+  When `history.json` or `ignored.json` holds invalid JSON or an entry that fails validation,
+  watch renames it to `<name>.corrupt` beside it (replacing an older copy) before it writes fresh
+  state, and the `Warning: cannot read ...` line on stderr ends with `; kept as <path>`. If the
+  rename fails, the warning ends with `; cannot keep a copy at <path>: <exc>` and watch carries on.
+  A missing file loads as empty without a warning; an unreadable file (`OSError`) is only warned
+  about and never moved. `report`, `clean`, `check` and `ignored` never move a state file.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
   journal), each line watch prints to stdout starts with a syslog priority prefix that journald
   strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings and other-user

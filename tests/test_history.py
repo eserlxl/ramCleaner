@@ -97,6 +97,48 @@ class HistoryTest(unittest.TestCase):
                 self.assertEqual(load_history(path), [])
             self.assertEqual(len(stderr.getvalue().splitlines()), 1)
 
+    def test_keep_corrupt_moves_only_parse_failures(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.json"
+            kept = Path(tmp) / "history.json.corrupt"
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(load_history(path, keep_corrupt=True), [])
+            self.assertEqual(stderr.getvalue(), "")
+            self.assertFalse(kept.exists())
+            path.write_bytes(b"[]")
+            with (
+                patch.object(Path, "read_text", side_effect=PermissionError("denied")),
+                redirect_stderr(stderr),
+            ):
+                self.assertEqual(load_history(path, keep_corrupt=True), [])
+            self.assertEqual(path.read_bytes(), b"[]")
+            self.assertFalse(kept.exists())
+            path.write_bytes(b"{broken")
+            with redirect_stderr(io.StringIO()):
+                self.assertEqual(load_history(path), [])
+            self.assertEqual(path.read_bytes(), b"{broken")
+            self.assertFalse(kept.exists())
+            stderr = io.StringIO()
+            with redirect_stderr(stderr):
+                self.assertEqual(load_history(path, keep_corrupt=True), [])
+            self.assertFalse(path.exists())
+            self.assertEqual(kept.read_bytes(), b"{broken")
+            self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+            self.assertIn(f"kept as {kept}", stderr.getvalue())
+
+    def test_append_scan_keeps_corrupt_history_before_overwriting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.json"
+            kept = Path(tmp) / "history.json.corrupt"
+            original = b'[{"time": 1, "procs": {"10:100": "bad"}, "zombies": []}]'
+            path.write_bytes(original)
+            entry = {"time": 1000, "procs": {}, "zombies": []}
+            with redirect_stderr(io.StringIO()):
+                append_scan(path, entry, 24, 1000)
+            self.assertEqual(kept.read_bytes(), original)
+            self.assertEqual(load_history(path), [entry])
+
     def test_null_zombies_is_empty_with_one_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "history.json"

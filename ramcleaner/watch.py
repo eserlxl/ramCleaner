@@ -16,7 +16,12 @@ from typing import Any, NamedTuple
 from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect, format_size
-from ramcleaner.history import append_scan, load_history, write_json_atomic
+from ramcleaner.history import (
+    append_scan,
+    keep_corrupt_note,
+    load_history,
+    write_json_atomic,
+)
 from ramcleaner.notify import _HIDE_HOURS, _UNTIL_REBOOT
 from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
@@ -103,7 +108,9 @@ def _active(val: float | dict[str, str], now: float, boot_id: str | None) -> boo
     return val > now
 
 
-def load_ignored(path: str | Path) -> dict[str, float | dict[str, str]]:
+def load_ignored(
+    path: str | Path, *, keep_corrupt: bool = False
+) -> dict[str, float | dict[str, str]]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not _valid_ignored(data):
@@ -118,8 +125,12 @@ def load_ignored(path: str | Path) -> dict[str, float | dict[str, str]]:
         return loaded
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, OverflowError) as exc:
+    except OSError as exc:
         print(f"Warning: cannot read ignored {path}: {exc}", file=sys.stderr)
+        return {}
+    except (ValueError, OverflowError) as exc:
+        note = keep_corrupt_note(path) if keep_corrupt else ""
+        print(f"Warning: cannot read ignored {path}: {exc}{note}", file=sys.stderr)
         return {}
 
 
@@ -295,7 +306,7 @@ def run_watch(
             exit_code = 1
 
         ignored_path = state_dir / "ignored.json"
-        ignored = load_ignored(ignored_path)
+        ignored = load_ignored(ignored_path, keep_corrupt=True)
         has_expired = any(not _active(val, stamp, boot_id) for val in ignored.values())
         unsuppressed = [
             finding

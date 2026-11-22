@@ -43,7 +43,22 @@ def _valid_entry(entry: object) -> bool:
     )
 
 
-def load_history(path: str | Path) -> list[dict]:
+def keep_corrupt_note(path: str | Path) -> str:
+    """Move an unparsable state file to <name>.corrupt and describe the outcome.
+
+    Called before a writer overwrites the file, so its bytes survive for inspection.
+    An older .corrupt copy is replaced. A failed rename is reported, never raised.
+    """
+    path = Path(path)
+    kept = path.with_name(path.name + ".corrupt")
+    try:
+        os.replace(path, kept)
+    except OSError as exc:
+        return f"; cannot keep a copy at {kept}: {exc}"
+    return f"; kept as {kept}"
+
+
+def load_history(path: str | Path, *, keep_corrupt: bool = False) -> list[dict]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(data, list) or not all(_valid_entry(entry) for entry in data):
@@ -51,8 +66,12 @@ def load_history(path: str | Path) -> list[dict]:
         return data
     except FileNotFoundError:
         return []
-    except (OSError, ValueError, OverflowError) as exc:
+    except OSError as exc:
         print(f"Warning: cannot read history {path}: {exc}", file=sys.stderr)
+        return []
+    except (ValueError, OverflowError) as exc:
+        note = keep_corrupt_note(path) if keep_corrupt else ""
+        print(f"Warning: cannot read history {path}: {exc}{note}", file=sys.stderr)
         return []
 
 
@@ -75,8 +94,8 @@ def write_json_atomic(path: str | Path, data: object) -> None:
 def append_scan(path: str | Path, entry: dict, keep_hours: float, now: float) -> None:
     path = Path(path)
     cutoff = now - keep_hours * 3600
-    entries = [
-        item for item in [*load_history(path), entry] if cutoff <= item["time"] <= now
-    ]
+    # This run overwrites the file, so keep a corrupt one aside instead of losing it.
+    loaded = load_history(path, keep_corrupt=True)
+    entries = [item for item in [*loaded, entry] if cutoff <= item["time"] <= now]
     entries.sort(key=lambda item: item["time"])
     write_json_atomic(path, entries)

@@ -968,6 +968,75 @@ class WatchTest(unittest.TestCase):
         self.assertIn("Warning:", stderr.getvalue())
         self.assertEqual(len(notifier.asked), 1)
 
+    def test_watch_keeps_corrupt_state_files_aside(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        history_bytes = b"[{broken history"
+        ignored_bytes = b'{"k": null}'
+        self.history_file.write_bytes(history_bytes)
+        self.ignored_file.write_bytes(ignored_bytes)
+        kept_history = self.state_dir / "history.json.corrupt"
+        kept_ignored = self.state_dir / "ignored.json.corrupt"
+        kept_ignored.write_bytes(b"older copy")
+        notifier = _FakeNotifier("ignore")
+        stderr = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(stderr):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(kept_history.read_bytes(), history_bytes)
+        self.assertEqual(kept_ignored.read_bytes(), ignored_bytes)
+        history = json.loads(self.history_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(history), 1)
+        self.assertEqual(load_history(self.history_file), history)
+        self.assertNotIn("k", load_ignored(self.ignored_file))
+        self.assertIn(f"kept as {kept_history}", stderr.getvalue())
+        self.assertIn(f"kept as {kept_ignored}", stderr.getvalue())
+
+    def test_watch_warns_and_carries_on_when_keeping_a_copy_fails(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_text("{bad json", encoding="utf-8")
+        real_replace = os.replace
+
+        def refuse_corrupt(source, target):
+            if str(target).endswith(".corrupt"):
+                raise PermissionError("denied")
+            return real_replace(source, target)
+
+        notifier = _FakeNotifier("ignore")
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.history.os.replace", side_effect=refuse_corrupt),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(stderr),
+        ):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertIn("cannot keep a copy at", stderr.getvalue())
+        self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
+
+    def test_report_never_moves_corrupt_ignored(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_bytes(b"{bad json")
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(load_ignored(self.ignored_file), {})
+        self.assertEqual(self.ignored_file.read_bytes(), b"{bad json")
+        self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
+        self.assertNotIn("kept as", stderr.getvalue())
+
+    def test_unreadable_ignored_is_not_moved_aside(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_bytes(b"{}")
+        stderr = io.StringIO()
+        with (
+            patch.object(Path, "read_text", side_effect=PermissionError("denied")),
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(load_ignored(self.ignored_file, keep_corrupt=True), {})
+        self.assertEqual(self.ignored_file.read_bytes(), b"{}")
+        self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
+        self.assertNotIn("kept as", stderr.getvalue())
+
     def test_load_ignored_rejects_malformed_entries_with_a_warning(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         for body in ("[]", '{"k": null}', '{"k": {"boot_id": 1}}', '{"k": Infinity}'):
