@@ -274,8 +274,10 @@ Stopping is per finding and only after approval.
   exist either, watch prints `cannot open watch.lock: <exc>` (the append error, `<3>` under the
   journal) and exits 1 without scanning.
   When `history.json` or `ignored.json` holds invalid JSON or an entry that fails validation,
-  watch renames it to `<name>.corrupt` beside it (replacing an older copy) as soon as it reads it
-  (a fresh file is written on the next run that saves state), and the `Warning: cannot read ...` line on stderr ends with `; kept as <path>`. If the
+  watch renames it to `<name>.corrupt` beside it (replacing an older copy): `ignored.json` when it is
+  first read, `history.json` when the scan is appended (after one plain warning from the first read).
+  A fresh file is written on the next run that saves state, and the warning printed when the copy
+  is kept ends with `; kept as <path>`. If the
   rename fails, the warning ends with `; cannot keep a copy at <path>: <exc>` and watch carries on.
   A missing file loads as empty without a warning; an unreadable file (`OSError`) is only warned
   about and never moved. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
