@@ -162,6 +162,26 @@ class InstallTest(unittest.TestCase):
                 )
                 self.assertFalse(destdir.exists())
 
+        for prefix in ("~/.local", ".local"):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as tmp:
+                destdir = Path(tmp) / "stage"
+                install_res = subprocess.run(
+                    ["make", "install", f"DESTDIR={destdir}", f"PREFIX={prefix}"],
+                    cwd=REPO_ROOT,
+                    env=self._clean_env(),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(install_res.returncode, 0, install_res.stdout)
+                self.assertIn(
+                    f"Error: BINDIR ({prefix}/bin) must be an absolute path "
+                    "(systemd ExecStart)",
+                    install_res.stderr,
+                )
+                # A relative BINDIR would land beside destdir as "<tmp>/stage~/...".
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_per_user_prefix_installs_units_where_systemd_looks(self) -> None:
         home = "/home/someone"
         for prefix, unit_dir in ((f"{home}/.local", f"{home}/.local/share/systemd/user"),

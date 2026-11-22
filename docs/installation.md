@@ -28,8 +28,8 @@ sudo make install PREFIX=/usr/local
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `PREFIX` | `/usr/local` | Base installation prefix. |
-| `BINDIR` | `$(PREFIX)/bin` | Directory for the `ramcleaner` executable. |
+| `PREFIX` | `/usr/local` | Base installation prefix. Must be an absolute path. |
+| `BINDIR` | `$(PREFIX)/bin` | Directory for the `ramcleaner` executable. Must be an absolute path. |
 | `LIBDIR` | `$(PREFIX)/lib/ramcleaner` | Directory for the Python package (`ramcleaner/*.py`). Must resolve to `$(BINDIR)/../lib/ramcleaner` so the launcher finds the package relative to its own path. |
 | `USERUNITDIR` | `$XDG_DATA_HOME/systemd/user` when `PREFIX` is `~/.local` and `XDG_DATA_HOME` is set, otherwise `~/.local/share/systemd/user`; else `$(PREFIX)/lib/systemd/user` | Directory for `ramcleaner-watch.service` and `ramcleaner-watch.timer`. |
 | `DESTDIR` | *(empty)* | Staging root prepended to every destination path during packaging. |
