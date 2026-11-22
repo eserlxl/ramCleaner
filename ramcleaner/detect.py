@@ -128,6 +128,18 @@ def same_boot_history(history: list[dict], boot_id: str | None) -> list[dict]:
     return [entry for entry in history if entry.get("boot_id") == boot_id]
 
 
+def _command_limit(
+    limits: tuple[tuple[tuple[str, ...], int], ...],
+    command: tuple[str, ...],
+    default: int,
+) -> int:
+    """Return the limit of the first prefix in limits that command starts with."""
+    return next(
+        (limit for prefix, limit in limits if command[:len(prefix)] == prefix),
+        default,
+    )
+
+
 def detect(
     first: dict[int, Proc],
     second: dict[int, Proc],
@@ -167,11 +179,7 @@ def detect(
         rss = sum(proc.rss_kb for proc in members)
         swap = sum(proc.swap_kb for proc in members)
         command = (executable, *arguments)
-        min_group_mb = next(
-            (limit for prefix, limit in config.idle_group_limits
-             if command[:len(prefix)] == prefix),
-            config.min_group_mb,
-        )
+        min_group_mb = _command_limit(config.idle_group_limits, command, config.min_group_mb)
         if len(members) >= config.min_clones and rss + swap >= min_group_mb * 1024:
             owner, _ = resolve_owner(owner_cgroup)
             ordered = tuple(sorted(members, key=lambda proc: proc.pid))
@@ -252,7 +260,11 @@ def detect(
             len(recorded) >= GROWTH_MIN_RECORDED_SCANS
             and all(after * 100 >= before * 99 for before, after in pairwise(sizes))
             # A single fresh sample can be a transient spike.
-            and min(sizes[-2], sizes[-1]) - sizes[0] >= max(config.min_growth_mb * 1024, 1)
+            and min(sizes[-2], sizes[-1]) - sizes[0] >= max(_command_limit(
+                config.growth_limits,
+                (_executable(proc), *proc.cmdline[1:]),
+                config.min_growth_mb,
+            ) * 1024, 1)
             and not _is_browser_child(proc)
         ):
             owner, _ = resolve_owner(proc.cgroup)

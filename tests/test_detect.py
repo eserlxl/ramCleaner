@@ -22,7 +22,7 @@ from ramcleaner.watch import format_finding
 from tests.fakeproc import build_tree
 
 
-class DetectTest(unittest.TestCase):
+class DetectFixture(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -63,6 +63,8 @@ class DetectTest(unittest.TestCase):
             for index, size in enumerate(sizes)
         ]
 
+
+class DetectTest(DetectFixture):
     def test_command_key(self) -> None:
         proc = self.procs[10]
         self.assertEqual(command_key(proc), ("bun", "/opt/context-mode/start.mjs"))
@@ -851,6 +853,93 @@ class DetectTest(unittest.TestCase):
         self.assertEqual(first[1], f"growth:{(cmdline[0], cmdline[1:])}")
         other = ignore_keys(0, self.cgroup, (*cmdline[:-1], "/opt/other/start.mjs"))
         self.assertTrue(all(a != b for a, b in zip(first, other)))
+
+
+class GrowthLimitsTest(DetectFixture):
+    """A grower of 600 MB, from 100 MB in history to 700 MB now."""
+
+    SIZES = (100, 300, 500, 700)
+
+    def grower(self, cmdline=None):
+        proc = replace(self.procs[10], rss_kb=636 * 1024, swap_kb=64 * 1024)
+        return proc if cmdline is None else replace(proc, cmdline=cmdline)
+
+    def growth_rules(self, config, proc=None, sizes=SIZES):
+        return [
+            finding.rule
+            for finding in self.findings(
+                second={10: proc or self.grower()}, config=config,
+                history=self.growth_history(sizes),
+            )
+        ]
+
+    def test_matching_command_uses_its_own_threshold(self) -> None:
+        bun = ("/usr/bin/bun",)
+        self.assertEqual(self.growth_rules(Config()), ["growth"])
+        self.assertEqual(self.growth_rules(Config(growth_limits=((bun, 1024),))), [])
+        self.assertEqual(
+            self.growth_rules(Config(growth_limits=(((*bun, "--silent"), 601),))), [],
+        )
+        self.assertEqual(
+            self.growth_rules(Config(growth_limits=(((*bun, "--silent"), 600),))),
+            ["growth"],
+        )
+        # A lower per-command limit catches what the global threshold misses.
+        self.assertEqual(self.growth_rules(Config(min_growth_mb=1024)), [])
+        self.assertEqual(
+            self.growth_rules(Config(min_growth_mb=1024, growth_limits=((bun, 100),))),
+            ["growth"],
+        )
+
+    def test_unmatched_process_keeps_min_growth_mb(self) -> None:
+        node = self.grower(cmdline=("/usr/bin/node", "/srv/app.js"))
+        for limits in (
+            ((("/usr/bin/bun",), 1024),),
+            ((("/usr/bin/node", "/srv/other.js"), 1024),),
+            ((("node",), 1024),),
+        ):
+            with self.subTest(limits=limits):
+                config = Config(growth_limits=limits)
+                self.assertEqual(self.growth_rules(config, node), ["growth"])
+                self.assertEqual(
+                    self.growth_rules(replace(config, min_growth_mb=601), node), [],
+                )
+
+    def test_blank_cmdline_matches_comm(self) -> None:
+        blank = self.grower(cmdline=())
+        self.assertEqual(self.growth_rules(Config(), blank), ["growth"])
+        self.assertEqual(
+            self.growth_rules(Config(growth_limits=((("bun",), 1024),)), blank), [],
+        )
+
+    def test_zero_limit_still_needs_one_kilobyte(self) -> None:
+        config = Config(growth_limits=((("/usr/bin/bun",), 0),))
+        flat = replace(self.grower(), rss_kb=500 * 1024, swap_kb=0)
+        self.assertEqual(self.growth_rules(config, flat, (500, 500, 500, 500)), [])
+        self.assertEqual(
+            self.growth_rules(config, replace(flat, rss_kb=501 * 1024), (500, 500, 501, 501)),
+            ["growth"],
+        )
+
+    def test_first_matching_prefix_wins(self) -> None:
+        bun = ("/usr/bin/bun",)
+        silent = (*bun, "--silent")
+        self.assertEqual(self.growth_rules(Config(growth_limits=((bun, 1024), (silent, 0)))), [])
+        self.assertEqual(
+            self.growth_rules(Config(growth_limits=((silent, 0), (bun, 1024)))), ["growth"],
+        )
+
+    def test_growth_limits_leave_idle_clones_alone(self) -> None:
+        bun = ("/usr/bin/bun",)
+        self.assertEqual(
+            self.findings(config=Config(min_group_mb=1601, growth_limits=((bun, 0),))), [],
+        )
+        self.assertEqual(
+            [finding.rule for finding in self.findings(
+                config=Config(min_group_mb=1600, growth_limits=((bun, 99999),)),
+            )],
+            ["idle-clones"],
+        )
 
 
 if __name__ == "__main__":

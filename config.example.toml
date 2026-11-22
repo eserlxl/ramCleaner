@@ -17,6 +17,9 @@
 
 # Minimum RSS and swap growth in MiB for a growth finding.
 # min_growth_mb = 512
+# Per-command min_growth_mb for processes whose argv starts with command; first match wins.
+# growth_limits = []
+## growth_limits = [{command = ["/usr/bin/java"], min_growth_mb = 4096}]
 
 # Seconds to wait after SIGTERM or a stop rule before giving up.
 # term_timeout = 10

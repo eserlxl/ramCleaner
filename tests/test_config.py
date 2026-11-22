@@ -55,6 +55,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.stop_rules, ())
             self.assertEqual(cfg.quiet_hours, ())
             self.assertEqual(cfg.idle_group_limits, ())
+            self.assertEqual(cfg.growth_limits, ())
 
     def test_unreadable_file_raises_instead_of_using_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -158,6 +159,52 @@ class ConfigTest(unittest.TestCase):
                     cfg_path.write_text(f"idle_group_limits = {value}\n", encoding="utf-8")
                     with self.assertRaisesRegex(ConfigError, "idle_group_limits"):
                         load_config(cfg_path)
+
+    def test_growth_limits_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value, expected in (
+                ("[]", ()),
+                (('[{command = ["/usr/bin/java", "-jar"], min_growth_mb = 4096}, '
+                  '{command = ["postgres"], min_growth_mb = 0}]'),
+                 ((("/usr/bin/java", "-jar"), 4096), (("postgres",), 0))),
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"growth_limits = {value}\n", encoding="utf-8")
+                    cfg = load_config(cfg_path)
+                    self.assertEqual(cfg.growth_limits, expected)
+                    self.assertEqual(cfg.idle_group_limits, ())
+            for value in (
+                '"java"', "1", "{}", '[["java"]]', '[{command = ["java"]}]',
+                '[{min_growth_mb = 1}]', '[{command = [], min_growth_mb = 1}]',
+                '[{command = "java", min_growth_mb = 1}]',
+                '[{command = ["java", 1], min_growth_mb = 1}]',
+                '[{command = ["java"], min_growth_mb = -1}]',
+                '[{command = ["java"], min_growth_mb = true}]',
+                '[{command = ["java"], min_growth_mb = "1"}]',
+                '[{command = ["java"], min_growth_mb = 1.5}]',
+                '[{command = ["java"], min_growth_mb = 1, extra = 1}]',
+                # Each key accepts only its own limit field.
+                '[{command = ["java"], min_group_mb = 1}]',
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"growth_limits = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(
+                        ConfigError,
+                        r"^Expected list of \{command = \[non-empty list of strings\], "
+                        r"min_growth_mb = integer >= 0\} for key 'growth_limits'$",
+                    ):
+                        load_config(cfg_path)
+            cfg_path.write_text(
+                'idle_group_limits = [{command = ["bun"], min_growth_mb = 1}]\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(
+                ConfigError,
+                r"^Expected list of \{command = \[non-empty list of strings\], "
+                r"min_group_mb = integer >= 0\} for key 'idle_group_limits'$",
+            ):
+                load_config(cfg_path)
 
     def test_unknown_key_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

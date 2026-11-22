@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- A `growth_limits` configuration key sets a per-command `min_growth_mb` for the `growth` rule as a list of `{command = [...], min_growth_mb = N}` entries (first matching argv prefix wins), so programs that grow by design, such as databases, JVMs and language servers, can get a higher threshold while every other process is still flagged at `min_growth_mb`.
+
 - Answering `h` or `hide` at `ramcleaner clean`'s `Stop it? [y/N/d/h] ` prompt suppresses the finding's job in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>` (or `another watch is running; not hidden` if `watch.lock` is held) without stopping the finding.
 
 - `ramcleaner check` probes `systemctl --user is-enabled ramcleaner-watch.timer` after finding an active timer and prints `timer: ramcleaner-watch.timer active, <state> (warning: not started at next login; run systemctl --user enable ramcleaner-watch.timer)` when it is not enabled, so a timer started without `enable --now` is caught before the next login; the exit status is unchanged.

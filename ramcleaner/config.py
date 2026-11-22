@@ -29,6 +29,7 @@ _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify"})
 _ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {
     "protected", "protected_commands", "stop_rules", "quiet_hours", "idle_group_limits",
+    "growth_limits",
 }
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -50,6 +51,7 @@ class Config:
     protected_commands: tuple[tuple[str, ...], ...] = ()
     quiet_hours: tuple[str, ...] = ()
     idle_group_limits: tuple[tuple[tuple[str, ...], int], ...] = ()
+    growth_limits: tuple[tuple[tuple[str, ...], int], ...] = ()
 
 
 def _default_config_path() -> Path:
@@ -102,6 +104,27 @@ def _parse_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
                 raise ConfigError("Invalid type for key 'stop_rules'")
         return tuple(pairs)
     raise ConfigError("Invalid type for key 'stop_rules'")
+
+
+def _parse_command_limits(
+    key: str, val: Any, field: str,
+) -> tuple[tuple[tuple[str, ...], int], ...]:
+    """Parse a list of {command = [...], <field> = N} per-command threshold entries."""
+    if not isinstance(val, list) or not all(
+        isinstance(entry, dict)
+        and set(entry) == {"command", field}
+        and isinstance(entry["command"], list) and entry["command"]
+        and all(isinstance(arg, str) for arg in entry["command"])
+        and isinstance(entry[field], int)
+        and not isinstance(entry[field], bool)
+        and entry[field] >= 0
+        for entry in val
+    ):
+        raise ConfigError(
+            "Expected list of {command = [non-empty list of strings], "
+            f"{field} = integer >= 0}} for key '{key}'"
+        )
+    return tuple((tuple(entry["command"]), entry[field]) for entry in val)
 
 
 def load_config(path: str | Path | None = None) -> Config:
@@ -162,24 +185,9 @@ def load_config(path: str | Path | None = None) -> Config:
                     "Expected [] or two different \"HH:MM\" strings for key 'quiet_hours'"
                 )
             kwargs["quiet_hours"] = tuple(val)
-        elif key == "idle_group_limits":
-            if not isinstance(val, list) or not all(
-                isinstance(entry, dict)
-                and set(entry) == {"command", "min_group_mb"}
-                and isinstance(entry["command"], list) and entry["command"]
-                and all(isinstance(arg, str) for arg in entry["command"])
-                and isinstance(entry["min_group_mb"], int)
-                and not isinstance(entry["min_group_mb"], bool)
-                and entry["min_group_mb"] >= 0
-                for entry in val
-            ):
-                raise ConfigError(
-                    "Expected list of {command = [non-empty list of strings], "
-                    "min_group_mb = integer >= 0} for key 'idle_group_limits'"
-                )
-            kwargs["idle_group_limits"] = tuple(
-                (tuple(entry["command"]), entry["min_group_mb"]) for entry in val
-            )
+        elif key in ("idle_group_limits", "growth_limits"):
+            field = "min_group_mb" if key == "idle_group_limits" else "min_growth_mb"
+            kwargs[key] = _parse_command_limits(key, val, field)
         elif key == "stop_rules":
             kwargs["stop_rules"] = _parse_stop_rules(val)
 
