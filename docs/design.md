@@ -159,8 +159,10 @@ Stopping is per finding and only after approval.
 ## Interfaces
 
 - `ramcleaner report [--top N] [--growth-history] [--details]` — memory by owner, then the findings. Reads history
-  without writing it; `--history-file` overrides the default state path. `--growth-history` prints
-  the RSS + swap samples used by each growth finding. `--details` prints the pid, RSS + swap size
+  without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
+  beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
+  `hidden by watch until reboot` after each finding watch is currently suppressing. `--growth-history`
+  prints the RSS + swap samples used by each growth finding. `--details` prints the pid, RSS + swap size
   and command of each finding's processes. While fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on stderr says growth checks need 4 and
   zombie checks need 1.
