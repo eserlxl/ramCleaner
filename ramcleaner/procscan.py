@@ -3,8 +3,11 @@ from __future__ import annotations
 
 import math
 import os
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+
+_OOMD_SPARED_XATTRS = ("user.oomd_omit", "user.oomd_avoid")
 
 
 @dataclass(frozen=True)
@@ -160,6 +163,28 @@ def read_cgroup_memory(
     except (OSError, ValueError, IndexError, StopIteration):
         return None
     return anon, swap, zswap
+
+
+def oomd_spared(
+    cgroup_root: str | Path,
+    cgroup_path: str,
+    getxattr: Callable[[str | Path, str], bytes] | None = None,
+) -> bool:
+    # Resolved per call so tests can patch os.getxattr.
+    getxattr = os.getxattr if getxattr is None else getxattr
+    root = Path(cgroup_root)
+    rel = cgroup_path.strip("/")
+    cg_dir = root / rel if rel else root
+    while True:
+        for attr in _OOMD_SPARED_XATTRS:
+            try:
+                if getxattr(cg_dir, attr).rstrip(b"\x00").strip() == b"1":
+                    return True
+            except OSError:
+                continue
+        if cg_dir == root or cg_dir.parent == cg_dir:
+            return False
+        cg_dir = cg_dir.parent
 
 
 def read_boot_id(proc_root: str | Path = "/proc") -> str | None:

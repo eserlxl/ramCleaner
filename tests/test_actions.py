@@ -35,10 +35,11 @@ class ActionsTest(unittest.TestCase):
                 "rss_kb": 256 * 1024,
                 "swap_kb": 64 * 1024,
                 "start_ticks": 100,
+                "cgroup": f"/user.slice/user-1000.slice/app.slice/worker-{pid}.service",
             }
             for pid in (10, 11)
         ]
-        self.proc_root, _ = build_tree(self.root, self.specs)
+        self.proc_root, self.cgroup_root = build_tree(self.root, self.specs)
         self.procs = scan_processes(self.proc_root)
         self.finding = Finding(
             key="idle-clones:/app.slice/app.scope:('bun', '/opt/context-mode/start.mjs')",
@@ -133,6 +134,7 @@ class ActionsTest(unittest.TestCase):
             finding or self.finding,
             config or Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=force,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
@@ -196,6 +198,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -249,6 +252,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -273,6 +277,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=3),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
@@ -300,6 +305,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=3),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -327,6 +333,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=20),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
@@ -361,6 +368,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -394,6 +402,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -461,6 +470,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=open_then_reuse_10,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -494,6 +504,33 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(11, signal.SIGTERM)])
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_cgroup_marked_oomd_spared_between_scan_and_stop_is_skipped(self) -> None:
+        spared_dir = self.cgroup_root / self.specs[0]["cgroup"].lstrip("/")
+
+        for attr in ("user.oomd_omit", "user.oomd_avoid"):
+            with self.subTest(attr=attr):
+                for spec in self.specs:
+                    write_proc(self.proc_root, spec)
+                self.signals.clear()
+                self.opened_tokens.clear()
+                self.closed_tokens.clear()
+
+                def fake_getxattr(path: str | Path, name: str, attr: str = attr) -> bytes:
+                    if Path(path) == spared_dir and name == attr:
+                        return b"1"
+                    raise OSError(errno.ENODATA, "No data available")
+
+                with patch(
+                    "ramcleaner.procscan.os.getxattr", side_effect=fake_getxattr
+                ):
+                    result = self.stop(config=Config(term_timeout=1))
+
+                self.assertEqual(result.stopped, (11,))
+                self.assertEqual(result.still_alive, ())
+                self.assertEqual(result.skipped, ((10, "protected"),))
+                self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+                self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
     def test_pid_gone_after_pidfd_open_is_skipped(self) -> None:
         def open_then_exit_10(pid: int) -> int:
             token = self.fake_pidfd_open(pid)
@@ -505,6 +542,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=open_then_exit_10,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -527,6 +565,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=deny_10,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -604,6 +643,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=20, stop_rules=(("start\\.mjs", "codex stop"),)),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -660,6 +700,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1, stop_rules=(("start\\.mjs", "no-such-stopper"),)),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -679,6 +720,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1, stop_rules=(("start\\.mjs", "hung-stopper"),)),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -705,6 +747,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1, stop_rules=(("start\\.mjs", "codex stop"),)),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
@@ -734,6 +777,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1, stop_rules=(("start\\.mjs", "codex stop"),)),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -762,6 +806,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=self.fake_pidfd_open,
             send_signal=denied_for_11,
             close=self.fake_close,
@@ -781,6 +826,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             pidfd_open=unavailable,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -842,6 +888,7 @@ class ActionsTest(unittest.TestCase):
                 self.finding,
                 Config(term_timeout=1),
                 proc_root=self.proc_root,
+                cgroup_root=self.cgroup_root,
                 pidfd_open=self.fake_pidfd_open,
                 send_signal=failing_send_signal,
                 close=self.fake_close,
@@ -876,6 +923,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=False,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -901,6 +949,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -935,6 +984,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -965,6 +1015,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -999,6 +1050,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -1033,6 +1085,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -1080,6 +1133,7 @@ class ActionsTest(unittest.TestCase):
                     self.finding,
                     Config(term_timeout=1),
                     proc_root=self.proc_root,
+                    cgroup_root=self.cgroup_root,
                     force=True,
                     pidfd_open=self.fake_pidfd_open,
                     send_signal=self.fake_send_signal,
@@ -1108,6 +1162,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -1179,6 +1234,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,
@@ -1261,6 +1317,7 @@ class ActionsTest(unittest.TestCase):
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
+            cgroup_root=self.cgroup_root,
             force=True,
             pidfd_open=self.fake_pidfd_open,
             send_signal=send,

@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import errno
 import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
 from ramcleaner.config import Config
@@ -17,7 +19,7 @@ from ramcleaner.detect import (
     is_protected,
     job_key,
 )
-from ramcleaner.procscan import scan_processes
+from ramcleaner.procscan import oomd_spared, scan_processes
 from ramcleaner.watch import format_finding
 from tests.fakeproc import build_tree
 
@@ -27,7 +29,7 @@ class DetectFixture(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.cgroup = "/app.slice/app-org.kde.yakuake-1.scope/tab(850422).scope"
-        proc_root, _ = build_tree(
+        proc_root, cgroup_root = build_tree(
             temporary.name,
             [
                 {"pid": pid, "ppid": 20, "comm": "bun",
@@ -38,6 +40,7 @@ class DetectFixture(unittest.TestCase):
                 for pid in range(10, 15)
             ],
         )
+        self.cgroup_root = cgroup_root
         self.procs = scan_processes(proc_root)
         for target, value in (
             ("ramcleaner.detect.os.getpid", 9000),
@@ -48,12 +51,22 @@ class DetectFixture(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def findings(self, *, first=None, second=None, config=None, history=None, boot_id=None):
+    def findings(
+        self,
+        *,
+        first=None,
+        second=None,
+        config=None,
+        history=None,
+        boot_id=None,
+        cgroup_root=None,
+    ):
         return detect(
             self.procs if first is None else first,
             self.procs if second is None else second,
             config or Config(), 100000, 100, history or [],
             boot_id=boot_id,
+            cgroup_root=self.cgroup_root if cgroup_root is None else cgroup_root,
         )
 
     def growth_history(self, sizes=(100, 200, 300, 612)):
@@ -719,6 +732,100 @@ class DetectTest(DetectFixture):
                 previous = [{"time": 999900, "procs": {}, "zombies": ["11:100"]}]
                 self.assertEqual(self.findings(second={**samples, 11: zombie},
                                                config=config, history=previous), [])
+
+    def test_oomd_spared_cgroup_subtree_is_protected(self) -> None:
+        spared_tab = "/app.slice/app-org.kde.yakuake-1.scope/tab(850422).scope"
+        sibling_tab = "/app.slice/app-org.kde.yakuake-1.scope/tab(999999).scope"
+        siblings = {
+            pid + 100: replace(
+                proc,
+                pid=pid + 100,
+                cgroup=f"{sibling_tab}/child-{pid + 100}.scope",
+            )
+            for pid, proc in self.procs.items()
+        }
+        both = {**self.procs, **siblings}
+
+        xattrs: dict[tuple[Path, str], bytes | Exception] = {}
+
+        def fake_getxattr(path: str | Path, attr: str) -> bytes:
+            value = xattrs.get((Path(path), attr))
+            if isinstance(value, Exception):
+                raise value
+            if value is None:
+                raise OSError(errno.ENODATA, "No data available")
+            return value
+
+        for attr in ("user.oomd_omit", "user.oomd_avoid"):
+            with self.subTest(attr=attr):
+                xattrs.clear()
+                xattrs[(self.cgroup_root / spared_tab.lstrip("/"), attr)] = b"1"
+                self.assertTrue(
+                    oomd_spared(
+                        self.cgroup_root,
+                        self.procs[10].cgroup,
+                        getxattr=fake_getxattr,
+                    )
+                )
+                self.assertFalse(
+                    oomd_spared(
+                        self.cgroup_root,
+                        siblings[110].cgroup,
+                        getxattr=fake_getxattr,
+                    )
+                )
+                self.assertTrue(
+                    is_protected(
+                        self.procs[10],
+                        Config(),
+                        spared=lambda cg: oomd_spared(
+                            self.cgroup_root, cg, getxattr=fake_getxattr
+                        ),
+                    )
+                )
+                self.assertFalse(
+                    is_protected(
+                        siblings[110],
+                        Config(),
+                        spared=lambda cg: oomd_spared(
+                            self.cgroup_root, cg, getxattr=fake_getxattr
+                        ),
+                    )
+                )
+                with patch(
+                    "ramcleaner.procscan.os.getxattr", side_effect=fake_getxattr
+                ):
+                    self.assertEqual(self.findings(), [])
+                    finding, = self.findings(first=both, second=both)
+                self.assertEqual(finding.rule, "idle-clones")
+                self.assertEqual(finding.pids, (110, 111, 112, 113, 114))
+
+        # Values other than 1 and filesystem errors (ENOTSUP, missing path) are unmarked.
+        for value in (
+            b"0",
+            b"",
+            OSError(errno.ENOTSUP, "Operation not supported"),
+            FileNotFoundError(errno.ENOENT, "No such file or directory"),
+        ):
+            with self.subTest(value=value):
+                xattrs.clear()
+                for attr in ("user.oomd_omit", "user.oomd_avoid"):
+                    xattrs[(self.cgroup_root / spared_tab.lstrip("/"), attr)] = value
+                self.assertFalse(
+                    oomd_spared(
+                        self.cgroup_root,
+                        self.procs[10].cgroup,
+                        getxattr=fake_getxattr,
+                    )
+                )
+                with patch(
+                    "ramcleaner.procscan.os.getxattr", side_effect=fake_getxattr
+                ):
+                    findings = self.findings(first=both, second=both)
+                self.assertEqual(
+                    sorted(finding.pids for finding in findings),
+                    [(10, 11, 12, 13, 14), (110, 111, 112, 113, 114)],
+                )
 
     def test_findings_sort_by_combined_memory(self) -> None:
         # The clones hold 1280 MB RSS + 320 MB swap: the parent trails them on RSS

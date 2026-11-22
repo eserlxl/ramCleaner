@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import pairwise
+from pathlib import Path
 
 from ramcleaner.config import Config
 from ramcleaner.owner import _escape_unprintable, resolve_owner
-from ramcleaner.procscan import Proc
+from ramcleaner.procscan import Proc, oomd_spared
 
 GROWTH_MIN_RECORDED_SCANS = 4
 
@@ -44,12 +46,17 @@ _BROWSER_CHILD_TYPES = frozenset({
 })
 
 
-def is_protected(proc: Proc, config: Config) -> bool:
+def is_protected(
+    proc: Proc,
+    config: Config,
+    spared: Callable[[str], bool] = lambda _: False,
+) -> bool:
     return (
         proc.pid in (1, os.getpid(), os.getppid())
         or proc.comm in _PROTECTED_COMMS
         or proc.comm in config.protected
         or any(proc.cmdline[:len(prefix)] == prefix for prefix in config.protected_commands)
+        or spared(proc.cgroup)
     )
 
 
@@ -149,10 +156,20 @@ def detect(
     history: list[dict],
     now: float | None = None,
     boot_id: str | None = None,
+    cgroup_root: str | Path = "/sys/fs/cgroup",
 ) -> list[Finding]:
+    spared_cache: dict[str, bool] = {}
+
+    def spared(cgroup: str) -> bool:
+        result = spared_cache.get(cgroup)
+        if result is None:
+            result = oomd_spared(cgroup_root, cgroup)
+            spared_cache[cgroup] = result
+        return result
+
     eligible = {
         pid: proc for pid, proc in second.items()
-        if not is_protected(proc, config)
+        if not is_protected(proc, config, spared=spared)
     }
     findings: list[Finding] = []
     clones: dict[tuple[str, str, tuple[str, ...]], list[Proc]] = {}

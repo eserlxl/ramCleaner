@@ -127,7 +127,10 @@ Hyprland, COSMIC and Pantheon (`kwin_wayland`, `kwin_x11`, `Xwayland`, `Xorg`, `
 `xfce4-session`, `marco`, `mate-session`, `lxqt-session`, `sway`, `Hyprland`, `cosmic-comp`,
 `cosmic-session`, `gala`), the session message bus (`dbus-daemon`, `dbus-broker`,
 `dbus-broker-lau`), ramCleaner itself,
-and ramCleaner's parent process. The config extends the list by `comm` name (`protected`)
+and ramCleaner's parent process, as well as any process in a cgroup subtree where a directory up to
+`cgroup_root` has the `user.oomd_omit` or `user.oomd_avoid` extended attribute set to `1` (set by
+systemd for `ManagedOOMPreference=omit` or `avoid`; missing attributes or filesystems that do not
+support xattrs are treated as unmarked). The config extends the list by `comm` name (`protected`)
 and by exact argv prefix (`protected_commands`).
 
 ## Stopping

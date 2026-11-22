@@ -572,6 +572,7 @@ def _scan_and_detect(
         clock_ticks(),
         history,
         boot_id=boot_id,
+        cgroup_root=args.cgroup_root,
     )
     return procs, others, findings, same_boot_history(history, boot_id)
 
@@ -755,6 +756,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         finding,
                         config,
                         proc_root=args.proc_root,
+                        cgroup_root=args.cgroup_root,
                         force=args.force,
                     )
                     print(format_stop_result(result))

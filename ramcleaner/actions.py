@@ -14,7 +14,14 @@ from typing import Any
 
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, is_protected
-from ramcleaner.procscan import Proc, _parse_cmdline, _parse_stat, _parse_status
+from ramcleaner.procscan import (
+    Proc,
+    _parse_cgroup,
+    _parse_cmdline,
+    _parse_stat,
+    _parse_status,
+    oomd_spared,
+)
 
 
 @dataclass(frozen=True)
@@ -36,6 +43,10 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
     except (OSError, ValueError, IndexError):
         return None
     try:
+        cgroup = _parse_cgroup((entry / "cgroup").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        cgroup = ""
+    try:
         parsed_uid, rss_kb, swap_kb, _ = _parse_status(status_text)
     except (ValueError, IndexError):
         parsed_uid, rss_kb, swap_kb = None, 0, 0
@@ -52,7 +63,7 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
         swap_kb=swap_kb,
         cpu_ticks=cpu_ticks,
         start_ticks=start_ticks,
-        cgroup="",
+        cgroup=cgroup,
     )
 
 
@@ -92,6 +103,7 @@ def stop_finding(
     config: Config,
     *,
     proc_root: str | Path = "/proc",
+    cgroup_root: str | Path = "/sys/fs/cgroup",
     force: bool = False,
     pidfd_open: Callable[[int], int] = os.pidfd_open,
     send_signal: Callable[[int, int], Any] = signal.pidfd_send_signal,
@@ -106,6 +118,9 @@ def stop_finding(
     skipped: list[tuple[int, str]] = []
     targets: list[Proc] = []
     pidfds: dict[int, int] = {}
+
+    def spared(cgroup: str) -> bool:
+        return oomd_spared(cgroup_root, cgroup)
 
     try:
         for pid in finding.pids:
@@ -149,7 +164,10 @@ def stop_finding(
                 close(pidfds.pop(pid))
                 skipped.append((pid, "not permitted"))
                 continue
-            if is_protected(current, config) or is_protected(scanned, config):
+            if (
+                is_protected(current, config, spared=spared)
+                or is_protected(scanned, config, spared=spared)
+            ):
                 close(pidfds.pop(pid))
                 skipped.append((pid, "protected"))
                 continue
@@ -217,7 +235,10 @@ def stop_finding(
                         skipped.append((pid, "not permitted"))
                         dropped.add(pid)
                         continue
-                    if is_protected(current, config) or is_protected(scanned, config):
+                    if (
+                        is_protected(current, config, spared=spared)
+                        or is_protected(scanned, config, spared=spared)
+                    ):
                         skipped.append((pid, "protected"))
                         dropped.add(pid)
                         continue

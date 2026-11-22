@@ -925,7 +925,7 @@ class CleanRuleFilterTest(unittest.TestCase):
     def test_clean_rule_zombie_prompts_once_and_stops_only_zombie_parent(self) -> None:
         recorded_keys: list[str] = []
 
-        def fake_stop(finding, config, proc_root="/proc", force=False):
+        def fake_stop(finding, config, proc_root="/proc", cgroup_root="/sys/fs/cgroup", force=False):
             recorded_keys.append(finding.key)
             return StopResult(
                 finding_key=finding.key,

@@ -269,6 +269,7 @@ def run_watch(
             history,
             now=stamp,
             boot_id=boot_id,
+            cgroup_root=args_like.cgroup_root,
         )
 
         entry = {
@@ -380,7 +381,15 @@ def run_watch(
             # Information warnings are never stopped.
             if answers.get(finding.key, "") != "stop" or finding.rule == "other-user":
                 continue
-            result = stopper(finding, config, proc_root=args_like.proc_root)
+            try:
+                result = stopper(
+                    finding,
+                    config,
+                    proc_root=args_like.proc_root,
+                    cgroup_root=args_like.cgroup_root,
+                )
+            except TypeError:
+                result = stopper(finding, config, proc_root=args_like.proc_root)
             # Journal captures stdout; the notification is transient.
             failed = bool(result.still_alive) or result.method.startswith("rule failed")
             level = _LOG_ERR if failed else _LOG_INFO
