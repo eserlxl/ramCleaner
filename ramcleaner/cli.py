@@ -76,6 +76,16 @@ def _add_scan_options(
     )
 
 
+def _positive_int(text: str) -> int:
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid positive integer: {text!r}") from None
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"must be a positive integer: {text!r}")
+    return value
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ramcleaner",
@@ -160,7 +170,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
     ignored_p = subparsers.add_parser(
         "ignored",
-        help="List or clear active watch suppressions.",
+        help="List, add or clear active watch suppressions.",
     )
     ignored_p.add_argument(
         "--history-file",
@@ -178,6 +188,23 @@ def _build_parser() -> argparse.ArgumentParser:
         "--clear-key",
         metavar="KEY",
         help="Clear one suppressed finding by its stored key.",
+    )
+    clear.add_argument(
+        "--hide-key",
+        metavar="KEY",
+        help="Hide one finding key from watch notifications (never stops a process).",
+    )
+    duration = ignored_p.add_mutually_exclusive_group()
+    duration.add_argument(
+        "--hours",
+        type=_positive_int,
+        metavar="N",
+        help="With --hide-key, hide for N hours (default: ignore_for_hours).",
+    )
+    duration.add_argument(
+        "--until-reboot",
+        action="store_true",
+        help="With --hide-key, hide until the next reboot.",
     )
 
     subparsers.add_parser(
@@ -527,6 +554,19 @@ def _hide_from_clean(
     if config.ignore_for_hours == 0:
         print("not hidden (ignore_for_hours = 0)")
         return
+    until = time.time() + config.ignore_for_hours * 3600
+    if not _record_hide(history_file, finding.ignore_key, until, proc_root):
+        print("another watch is running; not hidden")
+
+
+def _record_hide(
+    history_file: str | Path,
+    key: str,
+    value: float | dict[str, str],
+    proc_root: str | Path,
+) -> bool:
+    # Records one suppression under watch.lock; False means another watch holds the lock
+    # and nothing was written. Hiding only silences notifications, never stops a process.
     history_path = Path(history_file)
     state_dir = history_path.parent
     ignored_path = state_dir / "ignored.json"
@@ -536,19 +576,56 @@ def _hide_from_clean(
         try:
             fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            print("another watch is running; not hidden")
-            return
+            return False
         ignored = load_ignored(ignored_path)
-        now = time.time()
-        until = now + config.ignore_for_hours * 3600
-        ignored[finding.ignore_key] = until
+        ignored[key] = value
         save_ignored(
             ignored_path,
             ignored,
-            now,
+            time.time(),
             read_boot_id(proc_root),
         )
-    print(f"hidden from watch until {_format_until(until)}")
+    print(f"hidden from watch until {_format_until(value)}")
+    return True
+
+
+def _hide_key(
+    parser: argparse.ArgumentParser,
+    args: argparse.Namespace,
+) -> int:
+    key = args.hide_key
+    if not key or _escape_unprintable(key) != key:
+        print(
+            f"invalid key: {_escape_unprintable(key)} "
+            "(empty or contains control characters)",
+            file=sys.stderr,
+        )
+        return 2
+    value: float | dict[str, str]
+    if args.until_reboot:
+        boot_id = read_boot_id(args.proc_root)
+        if boot_id is None:
+            print("no boot id; not hidden", file=sys.stderr)
+            return 1
+        value = {"boot_id": boot_id}
+    else:
+        hours = args.hours
+        if hours is None:
+            try:
+                hours = load_config().ignore_for_hours
+            except (ConfigError, OSError) as exc:
+                parser.error(str(exc))
+            if hours == 0:
+                print(
+                    "not hidden (ignore_for_hours = 0); pass --hours N or --until-reboot",
+                    file=sys.stderr,
+                )
+                return 1
+        value = time.time() + hours * 3600
+    if not _record_hide(args.history_file, key, value, args.proc_root):
+        print("another watch is running", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _scan_and_detect(
@@ -596,6 +673,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         history_path = Path(args.history_file)
         state_dir = history_path.parent
         ignored_path = state_dir / "ignored.json"
+        if args.hide_key is None and (args.hours is not None or args.until_reboot):
+            parser.error("--hours and --until-reboot need --hide-key")
+        if args.hide_key is not None:
+            return _hide_key(parser, args)
         if args.clear or args.clear_key is not None:
             state_dir.mkdir(parents=True, exist_ok=True)
             lock_path = state_dir / "watch.lock"

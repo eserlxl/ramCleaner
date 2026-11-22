@@ -857,6 +857,142 @@ class CleanHideTest(unittest.TestCase):
         self.assertIn("another watch is running; not hidden\n", stdout.getvalue())
 
 
+class IgnoredHideKeyTest(unittest.TestCase):
+    KEY = "idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs',))"
+
+    # Same fake tree and XDG directories as clean's hide tests, without re-running them.
+    setUp = CleanHideTest.setUp
+
+    def _ignored(self, *extra: str, now: float = 1_700_000_000.0) -> tuple[int, str, str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            rc = main(["--proc-root", str(self.proc_root), "ignored", *extra])
+        return rc, stdout.getvalue(), stderr.getvalue()
+
+    def test_hours_stores_expiry_and_lists_back(self) -> None:
+        now = 1_700_000_000.0
+        until = now + 6 * 3600
+        iso = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+        rc, out, err = self._ignored("--hide-key", self.KEY, "--hours", "6", now=now)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out, f"hidden from watch until {iso}\n")
+        self.assertEqual(load_ignored(self.ignored_file), {self.KEY: until})
+        rc, out, _ = self._ignored(now=now)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, f"{self.KEY}  until {iso}\n")
+
+    def test_default_hours_come_from_ignore_for_hours(self) -> None:
+        config_path = self.root / "config" / "ramcleaner" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("ignore_for_hours = 3\n", encoding="utf-8")
+        now = 1_700_000_000.0
+        rc, _, _ = self._ignored("--hide-key", self.KEY, now=now)
+        self.assertEqual(rc, 0)
+        self.assertEqual(load_ignored(self.ignored_file), {self.KEY: now + 3 * 3600})
+
+    def test_default_with_ignore_for_hours_zero_writes_nothing(self) -> None:
+        config_path = self.root / "config" / "ramcleaner" / "config.toml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text("ignore_for_hours = 0\n", encoding="utf-8")
+        rc, out, err = self._ignored("--hide-key", self.KEY)
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("ignore_for_hours = 0", err)
+        self.assertFalse(self.ignored_file.exists())
+
+    def test_until_reboot_stores_boot_id_and_lists_back(self) -> None:
+        rc, out, _ = self._ignored("--hide-key", self.KEY, "--until-reboot")
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, "hidden from watch until reboot\n")
+        self.assertEqual(
+            load_ignored(self.ignored_file), {self.KEY: {"boot_id": "boot-fixture"}}
+        )
+        rc, out, _ = self._ignored()
+        self.assertEqual(out, f"{self.KEY}  until reboot\n")
+
+    def test_until_reboot_without_boot_id_fails(self) -> None:
+        (self.proc_root / "sys/kernel/random/boot_id").unlink()
+        rc, out, err = self._ignored("--hide-key", self.KEY, "--until-reboot")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("no boot id", err)
+        self.assertFalse(self.ignored_file.exists())
+
+    def test_keeps_other_entries(self) -> None:
+        now = 1_700_000_000.0
+        self.state_dir.mkdir(parents=True)
+        self.ignored_file.write_text(
+            json.dumps({"zombie:other": now + 60, "zombie:old": now - 60}), encoding="utf-8"
+        )
+        rc, _, _ = self._ignored("--hide-key", self.KEY, "--hours", "1", now=now)
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            load_ignored(self.ignored_file),
+            {"zombie:other": now + 60, self.KEY: now + 3600},
+        )
+
+    def test_held_lock_exits_1_and_writes_nothing(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        with (self.state_dir / "watch.lock").open("w", encoding="utf-8") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            rc, out, err = self._ignored("--hide-key", self.KEY, "--hours", "6")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(err, "another watch is running\n")
+        self.assertFalse(self.ignored_file.exists())
+
+    def test_control_characters_in_key_exit_2(self) -> None:
+        for key in ("zombie:a\nb", "zombie:\x1b[31m", ""):
+            with self.subTest(key=key):
+                rc, out, err = self._ignored("--hide-key", key, "--hours", "1")
+                self.assertEqual(rc, 2)
+                self.assertEqual(out, "")
+                self.assertIn("invalid key", err)
+                self.assertFalse(self.ignored_file.exists())
+
+    def test_usage_errors(self) -> None:
+        for extra in (
+            ("--hide-key", self.KEY, "--clear"),
+            ("--hide-key", self.KEY, "--clear-key", self.KEY),
+            ("--hide-key", self.KEY, "--hours", "1", "--until-reboot"),
+            ("--hide-key", self.KEY, "--hours", "0"),
+            ("--hide-key", self.KEY, "--hours", "-2"),
+            ("--hide-key", self.KEY, "--hours", "x"),
+            ("--hours", "1"),
+            ("--until-reboot",),
+            ("--clear", "--hours", "1"),
+        ):
+            with self.subTest(extra=extra):
+                with self.assertRaises(SystemExit) as error:
+                    self._ignored(*extra)
+                self.assertEqual(error.exception.code, 2)
+                self.assertFalse(self.ignored_file.exists())
+
+    def test_report_marks_finding_hidden_by_hide_key(self) -> None:
+        rc, _, _ = self._ignored("--hide-key", self.KEY, "--until-reboot")
+        self.assertEqual(rc, 0)
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main(
+                [
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "report",
+                    "--interval",
+                    "0",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertIn("  hidden by watch until reboot\n", stdout.getvalue())
+
+
 class CleanRuleFilterTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
