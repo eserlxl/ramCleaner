@@ -96,7 +96,10 @@ def _build_parser() -> argparse.ArgumentParser:
         "report",
         help="Print memory usage grouped by owning application or unit.",
     )
-    _add_scan_options(report_p)
+    _add_scan_options(
+        report_p,
+        "History file to read; ignored.json beside it marks findings watch is hiding (default: XDG state directory).",
+    )
     report_p.add_argument(
         "--top",
         type=int,

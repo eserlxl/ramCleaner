@@ -450,7 +450,10 @@ class ReportTest(unittest.TestCase):
         docs = " ".join((Path(__file__).resolve().parents[1] / "docs" / "cli-reference.md")
                         .read_text(encoding="utf-8").split())
         for command, phrase in (
-            ("report", "History file to read (default: XDG state directory)."),
+            (
+                "report",
+                "History file to read; ignored.json beside it marks findings watch is hiding (default: XDG state directory).",
+            ),
             ("watch", "History file to read and append each scan to"),
             ("ignored", "History file whose directory holds ignored.json and watch.lock"),
         ):
