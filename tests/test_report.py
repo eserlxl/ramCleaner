@@ -851,6 +851,44 @@ class ReportTest(unittest.TestCase):
             ],
         )
 
+        # Watch keys other-user dismissals by owner cgroup; report marks them read-only.
+        plain = text.splitlines()
+        journald_at = plain.index(f"{service_name}  systemd-journald.service  1.5 GB")
+        until = int(time.time()) + 3600
+        until_text = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+        ignored_path = self.history.parent / "ignored.json"
+        ignored_path.parent.mkdir(parents=True)
+        for name, value, marker in (
+            ("timed", until, f"  hidden by watch until {until_text}"),
+            ("reboot", {"boot_id": "boot-fixture"}, "  hidden by watch until reboot"),
+            ("expired", 1.0, None),
+            ("other boot", {"boot_id": "previous-boot"}, None),
+        ):
+            with self.subTest(name):
+                ignored_path.write_text(
+                    json.dumps({
+                        f"other-user:{journald}": value,
+                        "other-user:/system.slice/absent.service": until,
+                    }),
+                    encoding="utf-8",
+                )
+                contents = ignored_path.read_bytes()
+                before = ignored_path.stat()
+                lines = run().splitlines()
+                expected = (
+                    plain
+                    if marker is None
+                    else [*plain[: journald_at + 1], marker, *plain[journald_at + 1 :]]
+                )
+                self.assertEqual(lines, expected)
+                self.assertEqual(ignored_path.read_bytes(), contents)
+                after = ignored_path.stat()
+                self.assertEqual(
+                    (after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns),
+                )
+                self.assertEqual(set(ignored_path.parent.iterdir()), {ignored_path})
+        ignored_path.unlink()
+
         config_file = self.root / "config" / "ramcleaner" / "config.toml"
         config_file.parent.mkdir(parents=True)
         config_file.write_text("other_users_min_mb = 513\n", encoding="utf-8")

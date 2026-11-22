@@ -596,18 +596,21 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             for usage in usages[: max(args.top, 0)]:
                 print(_format_row(usage))
             other_groups = other_user_groups(others, config.other_users_min_mb)
+            # Read-only: watch's suppressions are shown, never written back or pruned.
+            ignored = (
+                load_ignored(Path(args.history_file).parent / "ignored.json")
+                if findings or other_groups
+                else {}
+            )
+            boot_id = read_boot_id(args.proc_root) if ignored else None
             if other_groups:
                 print("Other users (information only):")
                 for group in other_groups:
                     print(f"{group.names}  {group.label}  {format_size(group.total_kb)}")
+                    hidden = ignored.get(f"other-user:{group.owner_cg}")
+                    if hidden is not None and _active(hidden, now, boot_id):
+                        print(f"  hidden by watch until {_format_until(hidden)}")
             print("Findings:" if findings else "Findings: none")
-            # Read-only: watch's suppressions are shown, never written back or pruned.
-            ignored = (
-                load_ignored(Path(args.history_file).parent / "ignored.json")
-                if findings
-                else {}
-            )
-            boot_id = read_boot_id(args.proc_root) if ignored else None
             for finding in findings:
                 print(format_finding(finding))
                 hidden = ignored.get(finding.ignore_key)
