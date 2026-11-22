@@ -11,6 +11,8 @@ from ramcleaner.procscan import Proc, read_cgroup_memory
 _APP_SCOPE_RE = re.compile(r"^app-(.+)-([^-]+)\.scope$")
 _APP_SERVICE_RE = re.compile(r"^app-(.+)@([^@]*)\.service$")
 _TAB_SCOPE_RE = re.compile(r"^tab\(([^)]+)\)\.scope$")
+_VTE_TAB_SCOPE_RE = re.compile(r"^vte-spawn-(.+)\.scope$")
+_APP_SLICE_RE = re.compile(r"^app-(.+)\.slice$")
 
 
 def _escape_unprintable(text: str) -> str:
@@ -116,6 +118,16 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
                 owner_end = idx + 1
         owner_cg = "/" + "/".join(parts[:owner_end])
         return Owner(app=app_name, unit=None, tab=tab), owner_cg
+
+    if len(parts) >= 2:
+        vm = _VTE_TAB_SCOPE_RE.match(parts[-1])
+        sm = _APP_SLICE_RE.match(parts[-2])
+        if vm is not None and sm is not None:
+            owner_cg = "/" + "/".join(parts)
+            return (
+                Owner(app=_decode_escaped(sm.group(1)), unit=None, tab=vm.group(1)),
+                owner_cg,
+            )
 
     slice_idx: int | None = None
     for idx, part in enumerate(parts):

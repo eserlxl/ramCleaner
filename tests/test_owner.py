@@ -504,6 +504,35 @@ class OwnerTest(unittest.TestCase):
             (Owner(unit="inner"), inner_service),
         )
 
+    def test_vte_spawn_scope_is_a_tab_of_its_app_slice(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        gnome_terminal_tab = f"{base}/app-org.gnome.Terminal.slice/vte-spawn-0e9b3c1a.scope"
+        owner, owner_cg = resolve_owner(gnome_terminal_tab)
+        self.assertEqual(owner_cg, gnome_terminal_tab)
+        self.assertEqual(
+            owner,
+            Owner(app="org.gnome.Terminal", unit=None, tab="0e9b3c1a"),
+        )
+        self.assertEqual(owner.label, "org.gnome.Terminal tab 0e9b3c1a")
+
+        server = f"{base}/app-org.gnome.Terminal.slice/gnome-terminal-server.service"
+        server_owner, server_cg = resolve_owner(server)
+        self.assertEqual(server_cg, server)
+        self.assertEqual(server_owner.unit, "gnome-terminal-server")
+        self.assertEqual(
+            server_owner,
+            Owner(app=None, unit="gnome-terminal-server", tab=None),
+        )
+
+        bare_vte = f"{base}/vte-spawn-0e9b3c1a.scope"
+        bare_owner, bare_cg = resolve_owner(bare_vte)
+        self.assertEqual(bare_cg, bare_vte)
+        self.assertEqual(bare_owner.label, "vte-spawn-0e9b3c1a.scope")
+        self.assertEqual(
+            bare_owner,
+            Owner(app=None, unit="vte-spawn-0e9b3c1a.scope", tab=None),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
