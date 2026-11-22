@@ -1846,6 +1846,7 @@ class CheckConfigValuesTest(unittest.TestCase):
         self.root = Path(temporary.name)
         self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
         environment = patch.dict(os.environ, {
+            "HOME": str(self.root / "home"),
             "XDG_CONFIG_HOME": str(self.root / "config"),
             "XDG_STATE_HOME": str(self.root / "state"),
         })
@@ -1865,7 +1866,7 @@ class CheckConfigValuesTest(unittest.TestCase):
 
         stdout = io.StringIO()
         with redirect_stdout(stdout):
-            rc = _check_setup(run=run, which=which)
+            rc = _check_setup(run=run, which=which, proc_root=str(self.root / "proc"))
         out = stdout.getvalue()
         values = [
             line
@@ -1931,6 +1932,7 @@ class CheckHistoryTest(unittest.TestCase):
             self.root, [], boot_id=self.boot_id
         )
         environment = patch.dict(os.environ, {
+            "HOME": str(self.root / "home"),
             "XDG_CONFIG_HOME": str(self.root / "config"),
             "XDG_STATE_HOME": str(self.root / "state"),
         })
@@ -2673,6 +2675,7 @@ class CheckExampleConfigTest(unittest.TestCase):
         self.example_file.parent.mkdir(parents=True, exist_ok=True)
         self.example_file.write_text("# example config\n", encoding="utf-8")
         environment = patch.dict(os.environ, {
+            "HOME": str(self.root / "home"),
             "XDG_CONFIG_HOME": str(self.root / "config"),
             "XDG_STATE_HOME": str(self.root / "state"),
         })
@@ -2696,6 +2699,7 @@ class CheckExampleConfigTest(unittest.TestCase):
             rc = _check_setup(
                 run=run,
                 which=which,
+                proc_root=str(self.root / "proc"),
                 example_paths=example_paths,
             )
         return rc, stdout.getvalue()
