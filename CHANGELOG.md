@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner check` prints the elapsed time of an activating `ramcleaner-watch.service` run (`service: ramcleaner-watch.service running for <age>`), and adds a warning `(warning: longer than ask_timeout_minutes allows; a stuck run blocks later timer runs, see journalctl --user -u ramcleaner-watch.service)` once the run exceeds the ask budget plus 10 minutes (`ask_timeout_minutes * 60 + 600` seconds), so a run stuck on a hung read is visible instead of silently blocking later timer runs; a missing or unparsable start timestamp falls back to plain `running`, and the exit status is unchanged.
+
 - `ramcleaner watch` keeps an unparsable `history.json` or `ignored.json` (invalid JSON or an entry that fails validation) as `<name>.corrupt` beside it, replacing an older copy, before it writes fresh state, and the `Warning: cannot read ...` line names the kept path (`; kept as <path>`), so a corrupt file no longer takes every hide and growth sample with it without a trace; if the rename fails, watch warns and carries on. Missing and unreadable files behave as before, and `report`, `clean`, `check` and `ignored` never move a state file.
 
 - Answering `?` or `help` at `ramcleaner clean`'s `Stop it? [y/N/d/h/?] ` prompt prints `y stop it, N skip (default), d show processes, h hide from watch for <ignore_for_hours> h` (or `h hide unavailable (ignore_for_hours = 0)` when `ignore_for_hours` is 0) and re-prompts without stopping or hiding anything.

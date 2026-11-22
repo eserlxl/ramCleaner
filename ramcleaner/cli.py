@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -25,6 +25,7 @@ from ramcleaner.detect import (
     command_key,
     command_label,
     detect,
+    format_age,
     format_size,
     same_boot_history,
 )
@@ -359,6 +360,7 @@ def _check_setup(
     which=shutil.which,
     proc_root: str | Path = "/proc",
     example_paths: Sequence[Path | str] | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
 ) -> int:
     failed = False
     config_path = _default_config_path()
@@ -488,7 +490,8 @@ def _check_setup(
                     f"timer: ramcleaner-watch.timer {_escape_unprintable(state)} "
                     "(warning: watch does not run periodically)"
                 )
-        _print_service_state(run)
+        budget_s = (config.ask_timeout_minutes * 60 + 600) if config is not None else None
+        _print_service_state(run, budget_s=budget_s, monotonic=monotonic)
     return 1 if failed else 0
 
 
@@ -593,7 +596,12 @@ def _check_session_executables(
             )
 
 
-def _print_service_state(run) -> None:
+def _print_service_state(
+    run,
+    *,
+    budget_s: float | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> None:
     # An active timer can still start a service that fails every run.
     try:
         completed = run(
@@ -601,6 +609,7 @@ def _print_service_state(run) -> None:
                 "systemctl", "--user", "show", "ramcleaner-watch.service",
                 "-p", "ActiveState", "-p", "Result",
                 "-p", "ExecMainStatus", "-p", "ExecMainExitTimestamp",
+                "-p", "ExecMainStartTimestampMonotonic",
             ],
             capture_output=True,
             text=True,
@@ -623,7 +632,28 @@ def _print_service_state(run) -> None:
         return
     name = "service: ramcleaner-watch.service"
     if fields["ActiveState"] == "activating":
-        print(f"{name} running")
+        start_value = fields.get("ExecMainStartTimestampMonotonic")
+        start_us: int | None = None
+        if start_value is not None:
+            try:
+                val = int(start_value)
+                # 0 means systemd recorded no start yet.
+                if val > 0:
+                    start_us = val
+            except ValueError:
+                pass
+        if start_us is not None:
+            age_s = max(0.0, monotonic() - start_us / 1_000_000)
+            warning = ""
+            if budget_s is not None and age_s > budget_s:
+                warning = (
+                    " (warning: longer than ask_timeout_minutes allows; "
+                    "a stuck run blocks later timer runs, see journalctl --user -u "
+                    "ramcleaner-watch.service)"
+                )
+            print(f"{name} running for {format_age(age_s)}{warning}")
+        else:
+            print(f"{name} running")
     elif fields["Result"] != "success":
         # Checked before the exit timestamp: a unit that failed before its main
         # process ran has none. Exit status 1 is a partial stop or an unhandled

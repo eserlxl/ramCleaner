@@ -12,6 +12,7 @@ import tempfile
 import time
 import tomllib
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
@@ -22,7 +23,12 @@ import ramcleaner
 import ramcleaner.actions as actions_module
 import ramcleaner.cli as cli_module
 import ramcleaner.detect as detect_module
-from ramcleaner.cli import _check_setup, _example_config_candidates, main
+from ramcleaner.cli import (
+    _check_setup,
+    _example_config_candidates,
+    _print_service_state,
+    main,
+)
 from ramcleaner.config import load_config
 from ramcleaner.detect import format_size, is_protected
 from ramcleaner.procscan import scan_processes
@@ -34,6 +40,10 @@ class ReportTest(unittest.TestCase):
         parameters = inspect.signature(_check_setup).parameters
         self.assertIs(parameters["run"].default, subprocess.run)
         self.assertIs(parameters["which"].default, shutil.which)
+        self.assertIs(parameters["monotonic"].default, time.monotonic)
+        service_parameters = inspect.signature(_print_service_state).parameters
+        self.assertIs(service_parameters["monotonic"].default, time.monotonic)
+        self.assertIsNone(service_parameters["budget_s"].default)
 
     def test_cli_uses_stop_finding_binding(self) -> None:
         self.assertIs(cli_module.stop_finding, actions_module.stop_finding)
@@ -1149,11 +1159,15 @@ def _service_show(
     result: str = "success",
     status: str = "0",
     exited: str = "Thu 2026-10-22 18:00:00 +03",
+    started_monotonic: str | int | None = None,
 ) -> str:
-    return (
+    body = (
         f"ActiveState={active}\nResult={result}\nExecMainStatus={status}\n"
         f"ExecMainExitTimestamp={exited}\n"
     )
+    if started_monotonic is not None:
+        body += f"ExecMainStartTimestampMonotonic={started_monotonic}\n"
+    return body
 
 
 SERVICE_FINISHED = _service_show()
@@ -1186,6 +1200,7 @@ class CheckTest(unittest.TestCase):
         notify_help: str | Exception = "-A, --action=",
         timer_enabled: str | Exception = "enabled",
         enabled: str | Exception | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> tuple[int, str]:
         if enabled is not None:
             timer_enabled = enabled
@@ -1252,7 +1267,7 @@ class CheckTest(unittest.TestCase):
 
         stdout = io.StringIO()
         with redirect_stdout(stdout), patch("ramcleaner.cli.scan_processes") as scan:
-            rc = _check_setup(run=run, which=which)
+            rc = _check_setup(run=run, which=which, monotonic=monotonic)
         scan.assert_not_called()
         self.assertFalse((self.root / "state").exists())
         return rc, stdout.getvalue()
@@ -1282,6 +1297,7 @@ class CheckTest(unittest.TestCase):
                     "systemctl", "--user", "show", "ramcleaner-watch.service",
                     "-p", "ActiveState", "-p", "Result",
                     "-p", "ExecMainStatus", "-p", "ExecMainExitTimestamp",
+                    "-p", "ExecMainStartTimestampMonotonic",
                 ],
             ],
         )
@@ -1507,6 +1523,10 @@ class CheckTest(unittest.TestCase):
                 "service: ramcleaner-watch.service running\n",
             ),
             (
+                _service_show(active="activating", exited="", started_monotonic="unparsable"),
+                "service: ramcleaner-watch.service running\n",
+            ),
+            (
                 _service_show(exited=""),
                 "service: ramcleaner-watch.service not run yet\n",
             ),
@@ -1545,6 +1565,82 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("service: unknown (warning: systemctl show exited 1)\n", out)
         self.assertNotIn("last run finished", out)
+
+    def test_check_warns_on_watch_run_past_ask_budget(self) -> None:
+        service_text = _service_show(
+            active="activating",
+            exited="",
+            started_monotonic="1000000000",
+        )
+
+        def fake_monotonic() -> float:
+            # 1000s + 21 min (1260s) = 2260.0s; ask budget is 10 min * 60 + 600s = 1200s
+            return 2260.0
+
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            self.calls.append(argv)
+            if len(argv) > 1 and argv[1] == "--help":
+                return subprocess.CompletedProcess(argv, 0, stdout="-A, --action=", stderr="")
+            if argv[2] == "show-environment":
+                return subprocess.CompletedProcess(argv, 0, stdout="DISPLAY=:0\n", stderr="")
+            if argv[2] == "show":
+                return subprocess.CompletedProcess(argv, 0, stdout=service_text, stderr="")
+            if argv[2] == "is-enabled":
+                return subprocess.CompletedProcess(argv, 0, stdout="enabled\n", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="active\n", stderr="")
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), patch("ramcleaner.cli.scan_processes") as scan:
+            rc = _check_setup(
+                run=fake_run,
+                which=lambda name, path=None: f"/usr/bin/{name}",
+                monotonic=fake_monotonic,
+            )
+        scan.assert_not_called()
+        self.assertEqual(rc, 0)
+        out = stdout.getvalue()
+        self.assertIn(
+            "service: ramcleaner-watch.service running for 21 min "
+            "(warning: longer than ask_timeout_minutes allows; a stuck run blocks "
+            "later timer runs, see journalctl --user -u ramcleaner-watch.service)\n",
+            out,
+        )
+
+    def test_check_running_within_budget_has_no_warning(self) -> None:
+        service_text = _service_show(
+            active="activating",
+            exited="",
+            started_monotonic="1000000000",
+        )
+
+        def fake_monotonic() -> float:
+            # 1000s + 5 min (300s) = 1300.0s; ask budget is 10 min * 60 + 600s = 1200s
+            return 1300.0
+
+        def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+            self.calls.append(argv)
+            if len(argv) > 1 and argv[1] == "--help":
+                return subprocess.CompletedProcess(argv, 0, stdout="-A, --action=", stderr="")
+            if argv[2] == "show-environment":
+                return subprocess.CompletedProcess(argv, 0, stdout="DISPLAY=:0\n", stderr="")
+            if argv[2] == "show":
+                return subprocess.CompletedProcess(argv, 0, stdout=service_text, stderr="")
+            if argv[2] == "is-enabled":
+                return subprocess.CompletedProcess(argv, 0, stdout="enabled\n", stderr="")
+            return subprocess.CompletedProcess(argv, 0, stdout="active\n", stderr="")
+
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), patch("ramcleaner.cli.scan_processes") as scan:
+            rc = _check_setup(
+                run=fake_run,
+                which=lambda name, path=None: f"/usr/bin/{name}",
+                monotonic=fake_monotonic,
+            )
+        scan.assert_not_called()
+        self.assertEqual(rc, 0)
+        out = stdout.getvalue()
+        self.assertIn("service: ramcleaner-watch.service running for 5 min\n", out)
+        self.assertNotIn("warning: longer than ask_timeout_minutes allows", out)
 
     def test_missing_notify_send_fails(self) -> None:
         rc, out = self._check(missing=("notify-send",))
