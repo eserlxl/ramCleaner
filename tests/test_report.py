@@ -1043,7 +1043,11 @@ class CheckTest(unittest.TestCase):
         environment: str | Exception | None = None,
         environment_rc: int = 0,
         notify_help: str | Exception = "-A, --action=",
+        timer_enabled: str | Exception = "enabled",
+        enabled: str | Exception | None = None,
     ) -> tuple[int, str]:
+        if enabled is not None:
+            timer_enabled = enabled
         if environment is None:
             environment = (
                 "DISPLAY=:0\n"
@@ -1078,6 +1082,15 @@ class CheckTest(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     argv, service_rc, stdout=service, stderr=""
                 )
+            if argv[2] == "is-enabled":
+                if isinstance(timer_enabled, Exception):
+                    raise timer_enabled
+                return subprocess.CompletedProcess(
+                    argv,
+                    0 if timer_enabled == "enabled" else 1,
+                    stdout=f"{timer_enabled}\n",
+                    stderr="",
+                )
             if isinstance(timer, Exception):
                 raise timer
             return subprocess.CompletedProcess(
@@ -1108,6 +1121,7 @@ class CheckTest(unittest.TestCase):
                 ["/usr/bin/notify-send", "--help"],
                 ["systemctl", "--user", "show-environment"],
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
+                ["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"],
                 [
                     "systemctl", "--user", "show", "ramcleaner-watch.service",
                     "-p", "ActiveState", "-p", "Result",
@@ -1139,6 +1153,37 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertIn("timer: unknown (warning: systemctl failed: ", out)
                 self.assertIn("service: ramcleaner-watch.service last run finished\n", out)
+
+    def test_timer_enabled_and_disabled(self) -> None:
+        for timer_enabled, expected in (
+            (
+                "disabled",
+                (
+                    "timer: ramcleaner-watch.timer active, disabled "
+                    "(warning: not started at next login; run systemctl --user enable "
+                    "ramcleaner-watch.timer)\n"
+                ),
+            ),
+            ("enabled", "timer: ramcleaner-watch.timer active\n"),
+            (OSError("unavailable"), "timer: ramcleaner-watch.timer active\n"),
+            (subprocess.TimeoutExpired("systemctl", 5), "timer: ramcleaner-watch.timer active\n"),
+        ):
+            with self.subTest(timer_enabled=timer_enabled):
+                rc, out = self._check(timer_enabled=timer_enabled)
+                self.assertEqual(rc, 0)
+                self.assertIn(expected, out)
+                if timer_enabled == "disabled":
+                    self.assertIn("warning: not started at next login", out)
+                else:
+                    self.assertNotIn("warning: not started at next login", out)
+
+        rc, out = self._check(enabled="disabled")
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "timer: ramcleaner-watch.timer active, disabled "
+            "(warning: not started at next login; run systemctl --user enable ramcleaner-watch.timer)\n",
+            out,
+        )
 
     def test_service_reply_missing_one_field_is_unknown(self) -> None:
         for key in ("ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestamp"):

@@ -289,7 +289,30 @@ def _check_setup(run=subprocess.run, which=shutil.which) -> int:
         else:
             state = completed.stdout.strip() or f"exit status {completed.returncode}"
             if completed.returncode == 0:
-                print(f"timer: ramcleaner-watch.timer {state}")
+                timer_line = f"timer: ramcleaner-watch.timer {state}"
+                try:
+                    enabled = run(
+                        ["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"],
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
+                        timeout=5,
+                        check=False,
+                    )
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    print(timer_line)
+                else:
+                    enabled_state = (
+                        enabled.stdout.strip() or f"exit status {enabled.returncode}"
+                    )
+                    if enabled.stdout.strip() != "enabled":
+                        print(
+                            f"timer: ramcleaner-watch.timer active, "
+                            f"{_escape_unprintable(enabled_state)} "
+                            "(warning: not started at next login; run systemctl --user enable ramcleaner-watch.timer)"
+                        )
+                    else:
+                        print(timer_line)
             else:
                 print(
                     f"timer: ramcleaner-watch.timer {_escape_unprintable(state)} "
