@@ -724,7 +724,8 @@ def _record_hide(
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 return "another watch is running"
-            ignored = load_ignored(ignored_path)
+            # This write overwrites the file, so keep an unparsable one aside first.
+            ignored = load_ignored(ignored_path, keep_corrupt=True)
             ignored[key] = value
             save_ignored(
                 ignored_path,

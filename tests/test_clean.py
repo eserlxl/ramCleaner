@@ -1049,6 +1049,16 @@ class IgnoredHideKeyTest(unittest.TestCase):
             rc = main(["--proc-root", str(self.proc_root), "ignored", *extra])
         return rc, stdout.getvalue(), stderr.getvalue()
 
+    def test_hide_key_keeps_corrupt_ignored_aside(self) -> None:
+        self.ignored_file.parent.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_text("{bad", encoding="utf-8")
+        rc, _, err = self._ignored("--hide-key", self.KEY, "--hours", "1")
+        self.assertEqual(rc, 0)
+        corrupt = self.ignored_file.with_name("ignored.json.corrupt")
+        self.assertEqual(corrupt.read_text(encoding="utf-8"), "{bad")
+        self.assertEqual(set(load_ignored(self.ignored_file)), {self.KEY})
+        self.assertIn(f"; kept as {corrupt}", err)
+
     def test_hours_stores_expiry_and_lists_back(self) -> None:
         now = 1_700_000_000.0
         until = now + 6 * 3600

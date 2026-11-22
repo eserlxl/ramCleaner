@@ -269,7 +269,8 @@ Stopping is per finding and only after approval.
   (a fresh file is written on the next run that saves state), and the `Warning: cannot read ...` line on stderr ends with `; kept as <path>`. If the
   rename fails, the warning ends with `; cannot keep a copy at <path>: <exc>` and watch carries on.
   A missing file loads as empty without a warning; an unreadable file (`OSError`) is only warned
-  about and never moved. `report`, `clean`, `check` and `ignored` never move a state file.
+  about and never moved. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` and
+  `ignored --hide-key` keep an unparsable `ignored.json` aside before they rewrite it.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
   journal), each line watch prints to stdout starts with a syslog priority prefix that journald
   strips (`SyslogLevelPrefix=yes`, the default): `<5>` (notice) for findings, other-user
