@@ -842,6 +842,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         print("another watch is running", file=sys.stderr)
                         return 1
                     if args.clear:
+                        # This write overwrites the file, so keep an unparsable one aside first.
+                        load_ignored(ignored_path, keep_corrupt=True)
                         save_ignored(ignored_path, {}, 0.0)
                         return 0
                     ignored = load_ignored(ignored_path)

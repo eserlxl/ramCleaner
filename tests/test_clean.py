@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import errno
 import fcntl
 import io
 import json
@@ -1156,6 +1157,48 @@ class IgnoredHideKeyTest(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertEqual(err, "cannot update ignored.json: [Errno 28] No space left on device\n")
         self.assertNotIn("Traceback", err)
+
+    def test_clear_keeps_corrupt_ignored_aside(self) -> None:
+        corrupt = self.ignored_file.with_name("ignored.json.corrupt")
+        for content in ("{bad", '["not", "a", "dict"]'):
+            with self.subTest(content=content):
+                self.ignored_file.parent.mkdir(parents=True, exist_ok=True)
+                self.ignored_file.write_text(content, encoding="utf-8")
+                corrupt.unlink(missing_ok=True)
+                rc, _, err = self._ignored("--clear")
+                self.assertEqual(rc, 0)
+                self.assertEqual(corrupt.read_text(encoding="utf-8"), content)
+                self.assertEqual(load_ignored(self.ignored_file), {})
+                self.assertEqual(
+                    json.loads(self.ignored_file.read_text(encoding="utf-8")), {}
+                )
+                self.assertIn("Warning: cannot read ignored", err)
+                self.assertIn(f"; kept as {corrupt}", err)
+
+    def test_clear_key_leaves_corrupt_ignored_in_place(self) -> None:
+        self.ignored_file.parent.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_text("{bad", encoding="utf-8")
+        rc, _, err = self._ignored("--clear-key", self.KEY)
+        self.assertEqual(rc, 1)
+        self.assertIn("Warning: cannot read ignored", err)
+        self.assertIn("no such suppression:", err)
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), "{bad")
+        self.assertFalse(self.ignored_file.with_name("ignored.json.corrupt").exists())
+
+    def test_clear_with_corrupt_ignored_on_full_disk_keeps_corrupt_copy(self) -> None:
+        self.ignored_file.parent.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_text("{bad", encoding="utf-8")
+        with patch(
+            "ramcleaner.cli.save_ignored",
+            side_effect=OSError(errno.ENOSPC, "No space left on device"),
+        ):
+            rc, out, err = self._ignored("--clear")
+        self.assertEqual(rc, 1)
+        self.assertEqual(out, "")
+        self.assertIn("cannot update ignored.json:", err)
+        self.assertNotIn("Traceback", err)
+        corrupt = self.ignored_file.with_name("ignored.json.corrupt")
+        self.assertEqual(corrupt.read_text(encoding="utf-8"), "{bad")
 
     def test_control_characters_in_key_exit_2(self) -> None:
         for key in ("zombie:a\nb", "zombie:\x1b[31m", ""):
