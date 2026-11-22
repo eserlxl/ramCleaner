@@ -46,7 +46,7 @@ def _valid_entry(entry: object) -> bool:
 def keep_corrupt_note(path: str | Path) -> str:
     """Move an unparsable state file to <name>.corrupt and describe the outcome.
 
-    Called before a writer overwrites the file, so its bytes survive for inspection.
+    Called by watch when it reads the file, so its bytes survive for inspection.
     An older .corrupt copy is replaced. A failed rename is reported, never raised.
     """
     path = Path(path)
