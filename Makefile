@@ -10,7 +10,10 @@ PY_FILES := $(wildcard ramcleaner/*.py)
 
 .PHONY: install uninstall test check-package lint
 
+# BINDIR reaches the check through the environment so no character in it can break the shell quoting.
+install: export RAMCLEANER_CHECK_BINDIR = $(BINDIR)
 install:
+	@python3 -c 'import os, sys; b = os.environ["RAMCLEANER_CHECK_BINDIR"]; bad = any(c.isspace() or c in "\"\x27\\%" or ord(c) < 32 or ord(c) == 127 for c in b); sys.exit(f"Error: BINDIR ({b}) must not contain whitespace, quotes, backslash, % or control characters (systemd ExecStart)" if bad else 0)'
 	@python3 -c 'import os, sys; exp = os.path.normpath(os.path.join(sys.argv[1], "..", "lib", "ramcleaner")); act = os.path.normpath(sys.argv[2]); sys.exit(0 if act == exp else f"Error: LIBDIR ({act}) must be {exp} relative to BINDIR ({sys.argv[1]})")' "$(BINDIR)" "$(LIBDIR)"
 	install -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(LIBDIR)/ramcleaner" "$(DESTDIR)$(USERUNITDIR)" "$(DESTDIR)$(PREFIX)/share/ramcleaner"
 	install -m 644 $(PY_FILES) "$(DESTDIR)$(LIBDIR)/ramcleaner/"

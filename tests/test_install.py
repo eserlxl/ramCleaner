@@ -121,7 +121,7 @@ class InstallTest(unittest.TestCase):
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
     def test_install_substitutes_bindir_with_sed_metacharacters(self) -> None:
-        prefix = "/opt/a&b|c\\d"
+        prefix = "/opt/a&b|c"
         with tempfile.TemporaryDirectory() as tmp:
             destdir = Path(tmp) / "stage"
             install_res = subprocess.run(
@@ -141,6 +141,26 @@ class InstallTest(unittest.TestCase):
             self.assertNotIn("@BINDIR@", service_text)
             timer_text = (unit_dir / "ramcleaner-watch.timer").read_text(encoding="utf-8")
             self.assertNotIn("@BINDIR@", timer_text)
+
+    def test_install_rejects_prefix_systemd_cannot_take_verbatim(self) -> None:
+        for prefix in ("/opt/my apps", "/opt/a\\b"):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as tmp:
+                destdir = Path(tmp) / "stage"
+                install_res = subprocess.run(
+                    ["make", "install", f"DESTDIR={destdir}", f"PREFIX={prefix}"],
+                    cwd=REPO_ROOT,
+                    env=self._clean_env(),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(install_res.returncode, 0, install_res.stdout)
+                self.assertIn(
+                    f"Error: BINDIR ({prefix}/bin) must not contain whitespace, quotes, "
+                    "backslash, % or control characters (systemd ExecStart)",
+                    install_res.stderr,
+                )
+                self.assertFalse(destdir.exists())
 
     def test_per_user_prefix_installs_units_where_systemd_looks(self) -> None:
         home = "/home/someone"
