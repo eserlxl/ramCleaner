@@ -203,6 +203,7 @@ def stop_finding(
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
         else:
             method_prefix = ""
+            gone_on_kill: set[int] = set()
             if finding.rule == "zombie" and finding.zombies:
                 chld_denied: set[int] = set()
                 for proc in targets:
@@ -238,10 +239,40 @@ def stop_finding(
                             skipped=tuple(skipped),
                         )
                     method_prefix = "SIGCHLD+"
+                    rechecked: list[Proc] = []
+                    for proc in targets:
+                        pid = proc.pid
+                        scanned = scanned_by_pid[pid]
+                        current = _read_proc(root, pid)
+                        if current is None or (
+                            current.state == "Z"
+                            and current.start_ticks == scanned.start_ticks
+                        ):
+                            gone_on_kill.add(pid)
+                            rechecked.append(proc)
+                            continue
+                        if (
+                            current.start_ticks != scanned.start_ticks
+                            or current.cmdline != scanned.cmdline
+                        ):
+                            skipped.append((pid, "pid reused"))
+                            continue
+                        if current.uid != caller_uid:
+                            skipped.append((pid, "not permitted"))
+                            continue
+                        if (
+                            is_protected(current, config, spared=spared)
+                            or is_protected(scanned, config, spared=spared)
+                        ):
+                            skipped.append((pid, "protected"))
+                            continue
+                        rechecked.append(current)
+                    targets = rechecked
             method = f"{method_prefix}SIGTERM"
-            gone_on_kill: set[int] = set()
             denied: set[int] = set()
             for proc in targets:
+                if proc.pid in gone_on_kill:
+                    continue
                 try:
                     send_signal(pidfds[proc.pid], signal.SIGTERM)
                 except ProcessLookupError:

@@ -1653,6 +1653,250 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(20, signal.SIGCHLD), (20, signal.SIGTERM)])
         self._assert_stop_partition(result2)
 
+    def _reset_stop_tracking(self) -> None:
+        self.signals.clear()
+        self.sleeps.clear()
+        self.opened_tokens.clear()
+        self.closed_tokens.clear()
+        self.token_to_pid.clear()
+        self.ignore_sigterm.clear()
+        self.now = 0.0
+
+    def test_zombie_parent_exiting_during_sigchld_wait_gets_no_sigterm(self) -> None:
+        parent_cgroup = "/user.slice/user-1000.slice/app.slice/daemon.service"
+        for kind in ("gone", "zombie"):
+            for force in (False, True):
+                with self.subTest(kind=kind, force=force):
+                    self._reset_stop_tracking()
+                    finding = self._zombie_finding((30,))
+
+                    def sleep_once(seconds: float, kind: str = kind) -> None:
+                        self.fake_sleep(seconds)
+                        if len(self.sleeps) == 1:
+                            if kind == "gone":
+                                shutil.rmtree(self.proc_root / "20")
+                            else:
+                                write_proc(
+                                    self.proc_root,
+                                    {
+                                        "pid": 20,
+                                        "ppid": 1,
+                                        "comm": "daemon",
+                                        "cmdline": (),
+                                        "state": "Z",
+                                        "rss_kb": 0,
+                                        "swap_kb": 0,
+                                        "start_ticks": 50,
+                                        "cgroup": parent_cgroup,
+                                    },
+                                )
+
+                    result = stop_finding(
+                        finding,
+                        Config(term_timeout=1),
+                        proc_root=self.proc_root,
+                        cgroup_root=self.cgroup_root,
+                        force=force,
+                        pidfd_open=self.fake_pidfd_open,
+                        send_signal=self.fake_send_signal,
+                        close=self.fake_close,
+                        run=self.fake_run,
+                        sleep=sleep_once,
+                        monotonic=self.fake_monotonic,
+                    )
+                    self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+                    self.assertEqual(result.stopped, (20,))
+                    self.assertEqual(result.still_alive, ())
+                    self.assertEqual(result.skipped, ())
+                    self._assert_stop_partition(result)
+                    self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
+    def test_zombie_parent_reused_during_sigchld_wait_is_skipped(self) -> None:
+        base_parent = {
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("/usr/bin/daemon", "--serve"),
+            "rss_kb": 64 * 1024,
+            "swap_kb": 0,
+            "start_ticks": 50,
+            "cgroup": "/user.slice/user-1000.slice/app.slice/daemon.service",
+        }
+        cases = (
+            ("start_ticks", {"start_ticks": 999}, Config(term_timeout=1)),
+            ("cmdline", {"cmdline": ("/usr/bin/other", "--run")}, Config(term_timeout=1)),
+            (
+                "protected_command_rewrite",
+                {"cmdline": ("/usr/bin/keep", "--safe", "--extra")},
+                Config(
+                    term_timeout=1,
+                    protected_commands=(("/usr/bin/keep", "--safe"),),
+                ),
+            ),
+        )
+        for label, override, config in cases:
+            for force in (False, True):
+                with self.subTest(case=label, force=force):
+                    self._reset_stop_tracking()
+                    finding = self._zombie_finding((30,))
+
+                    def sleep_once(
+                        seconds: float,
+                        override: dict[str, object] = override,
+                    ) -> None:
+                        self.fake_sleep(seconds)
+                        if len(self.sleeps) == 1:
+                            write_proc(self.proc_root, {**base_parent, **override})
+
+                    result = stop_finding(
+                        finding,
+                        config,
+                        proc_root=self.proc_root,
+                        cgroup_root=self.cgroup_root,
+                        force=force,
+                        pidfd_open=self.fake_pidfd_open,
+                        send_signal=self.fake_send_signal,
+                        close=self.fake_close,
+                        run=self.fake_run,
+                        sleep=sleep_once,
+                        monotonic=self.fake_monotonic,
+                    )
+                    self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+                    self.assertEqual(result.stopped, ())
+                    self.assertEqual(result.still_alive, ())
+                    self.assertEqual(result.skipped, ((20, "pid reused"),))
+                    self._assert_stop_partition(result)
+                    self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
+    def test_zombie_parent_uid_change_during_sigchld_wait_is_skipped(self) -> None:
+        foreign_uid = os.getuid() + 1000
+        base_parent = {
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("/usr/bin/daemon", "--serve"),
+            "rss_kb": 64 * 1024,
+            "swap_kb": 0,
+            "start_ticks": 50,
+            "cgroup": "/user.slice/user-1000.slice/app.slice/daemon.service",
+        }
+        for kind in ("foreign_uid", "missing_uid", "malformed_uid"):
+            for force in (False, True):
+                with self.subTest(kind=kind, force=force):
+                    self._reset_stop_tracking()
+                    finding = self._zombie_finding((30,))
+
+                    def sleep_once(seconds: float, kind: str = kind) -> None:
+                        self.fake_sleep(seconds)
+                        if len(self.sleeps) == 1:
+                            if kind == "foreign_uid":
+                                write_proc(self.proc_root, {**base_parent, "uid": foreign_uid})
+                            elif kind == "missing_uid":
+                                (self.proc_root / "20/status").write_text(
+                                    "Name:\tdaemon\nState:\tS\nPid:\t20\n",
+                                    encoding="utf-8",
+                                )
+                            else:
+                                (self.proc_root / "20/status").write_text(
+                                    "Name:\tdaemon\nUid:\tbad\n",
+                                    encoding="utf-8",
+                                )
+
+                    result = stop_finding(
+                        finding,
+                        Config(term_timeout=1),
+                        proc_root=self.proc_root,
+                        cgroup_root=self.cgroup_root,
+                        force=force,
+                        pidfd_open=self.fake_pidfd_open,
+                        send_signal=self.fake_send_signal,
+                        close=self.fake_close,
+                        run=self.fake_run,
+                        sleep=sleep_once,
+                        monotonic=self.fake_monotonic,
+                    )
+                    self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+                    self.assertEqual(result.stopped, ())
+                    self.assertEqual(result.still_alive, ())
+                    self.assertEqual(result.skipped, ((20, "not permitted"),))
+                    self._assert_stop_partition(result)
+                    self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
+    def test_zombie_parent_protected_during_sigchld_wait_is_skipped(self) -> None:
+        parent_cgroup = "/user.slice/user-1000.slice/app.slice/daemon.service"
+        base_parent = {
+            "pid": 20,
+            "ppid": 1,
+            "comm": "daemon",
+            "cmdline": ("/usr/bin/daemon", "--serve"),
+            "rss_kb": 64 * 1024,
+            "swap_kb": 0,
+            "start_ticks": 50,
+            "cgroup": parent_cgroup,
+        }
+        spared_dir = self.cgroup_root / parent_cgroup.lstrip("/")
+        cases = (
+            ("builtin_comm", "gnome-shell", Config(term_timeout=1), None),
+            (
+                "config_protected_comm",
+                "custom-guard",
+                Config(term_timeout=1, protected=("custom-guard",)),
+                None,
+            ),
+            ("oomd_omit", None, Config(term_timeout=1), "user.oomd_omit"),
+            ("oomd_avoid", None, Config(term_timeout=1), "user.oomd_avoid"),
+        )
+        for label, new_comm, config, xattr_name in cases:
+            for force in (False, True):
+                with self.subTest(case=label, force=force):
+                    self._reset_stop_tracking()
+                    finding = self._zombie_finding((30,))
+
+                    def sleep_once(
+                        seconds: float,
+                        new_comm: str | None = new_comm,
+                    ) -> None:
+                        self.fake_sleep(seconds)
+                        if len(self.sleeps) == 1 and new_comm is not None:
+                            write_proc(self.proc_root, {**base_parent, "comm": new_comm})
+
+                    def fake_getxattr(
+                        path: str | Path,
+                        name: str,
+                        xattr_name: str | None = xattr_name,
+                    ) -> bytes:
+                        if (
+                            self.sleeps
+                            and xattr_name is not None
+                            and Path(path) == spared_dir
+                            and name == xattr_name
+                        ):
+                            return b"1"
+                        raise OSError(errno.ENODATA, "No data available")
+
+                    with patch(
+                        "ramcleaner.procscan.os.getxattr", side_effect=fake_getxattr
+                    ):
+                        result = stop_finding(
+                            finding,
+                            config,
+                            proc_root=self.proc_root,
+                            cgroup_root=self.cgroup_root,
+                            force=force,
+                            pidfd_open=self.fake_pidfd_open,
+                            send_signal=self.fake_send_signal,
+                            close=self.fake_close,
+                            run=self.fake_run,
+                            sleep=sleep_once,
+                            monotonic=self.fake_monotonic,
+                        )
+                    self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+                    self.assertEqual(result.stopped, ())
+                    self.assertEqual(result.still_alive, ())
+                    self.assertEqual(result.skipped, ((20, "protected"),))
+                    self._assert_stop_partition(result)
+                    self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
+
 
 if __name__ == "__main__":
     unittest.main()

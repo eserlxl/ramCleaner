@@ -165,10 +165,11 @@ Stopping is per finding and only after approval.
 - Before sending any signal, a pidfd is opened for each pid and its `/proc/PID` entry is
   re-checked: same start time (`start_ticks`) and same cmdline as in the scan, caller UID match
   from `/proc/PID/status`, and not protected. Signals (`SIGCHLD`, `SIGTERM` and `--force` `SIGKILL`)
-  are sent through that pidfd. After the grace period the same identity, caller UID, and protection are read
-  again before SIGKILL; a `start_ticks` or cmdline mismatch is skipped as pid reuse, a UID mismatch
-  or unreadable/missing `Uid:` line in `/proc/PID/status` is skipped as not permitted, and a
-  protected comm is skipped as protected. A residual exec window remains between that re-read and
+  are sent through that pidfd. The same identity, caller UID, and protection are read again after
+  the 2 s `SIGCHLD` wait before `SIGTERM`, and again after the grace period before `SIGKILL`; a
+  `start_ticks` or cmdline mismatch is skipped as pid reuse, a UID mismatch or unreadable/missing
+  `Uid:` line in `/proc/PID/status` is skipped as not permitted, and a protected process is skipped
+  as protected. A residual exec window remains between that re-read and
   SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
   skipped.
