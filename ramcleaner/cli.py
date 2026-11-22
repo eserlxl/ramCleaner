@@ -311,6 +311,10 @@ def _print_finding_procs(
     command = match_stop_rule(list(finding.procs), config)
     if command is not None:
         print(f"  stop: rule {_escape_unprintable(command)}")
+    elif finding.rule == "zombie" and finding.zombies:
+        # stop_finding nudges the parent with SIGCHLD first; it keeps running if that reaps them.
+        suffix = ", then SIGKILL" if force else ""
+        print(f"  stop: SIGCHLD, then SIGTERM if zombies remain{suffix}")
     elif force:
         print("  stop: SIGTERM, then SIGKILL")
     else:

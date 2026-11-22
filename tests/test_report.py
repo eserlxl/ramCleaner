@@ -418,14 +418,14 @@ class ReportTest(unittest.TestCase):
             next(line for line in plain_lines if line.startswith("zombie ")),
         )
         self.assertNotIn(detail, plain_lines)
-        self.assertNotIn("  stop: SIGTERM", plain_lines)
+        self.assertNotIn("  stop: SIGCHLD, then SIGTERM if zombies remain", plain_lines)
         self.assertNotIn(key_line, plain_lines)
         self.assertEqual(
             flagged_lines,
             [
                 *plain_lines[: zombie_at + 1],
                 detail,
-                "  stop: SIGTERM",
+                "  stop: SIGCHLD, then SIGTERM if zombies remain",
                 key_line,
                 r'  protect: protected_commands = [["/usr/bin/daemon", "--name=ev\u001b[2J\u009bil"]]',
                 *plain_lines[zombie_at + 1 :],

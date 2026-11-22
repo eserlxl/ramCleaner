@@ -1233,6 +1233,44 @@ class CleanRuleFilterTest(unittest.TestCase):
             output.splitlines(),
         )
 
+    def test_details_zombie_finding_names_sigchld(self) -> None:
+        for extra, expected in (
+            ((), "  stop: SIGCHLD, then SIGTERM if zombies remain"),
+            (("--force",), "  stop: SIGCHLD, then SIGTERM if zombies remain, then SIGKILL"),
+        ):
+            with self.subTest(extra=extra):
+                stdout = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("builtins.input", side_effect=["d", "n"]),
+                    patch("ramcleaner.cli.stop_finding") as mock_stop,
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(
+                        [
+                            "clean",
+                            "--rule",
+                            "zombie",
+                            "--interval",
+                            "0",
+                            "--proc-root",
+                            str(self.proc_root),
+                            "--cgroup-root",
+                            str(self.cgroup_root),
+                            "--history-file",
+                            str(self.history_file),
+                            *extra,
+                        ]
+                    )
+                self.assertEqual(rc, 0)
+                mock_stop.assert_not_called()
+                lines = stdout.getvalue().splitlines()
+                self.assertTrue(any(line.startswith("zombie ") for line in lines))
+                self.assertIn(expected, lines)
+                stop_lines = [line for line in lines if line.startswith("  stop:")]
+                self.assertEqual(stop_lines, [expected])
+
     def test_clean_rule_growth_with_no_growth_finding_prints_findings_none(self) -> None:
         stdout = io.StringIO()
         with (
