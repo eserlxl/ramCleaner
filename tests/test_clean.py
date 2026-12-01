@@ -400,9 +400,9 @@ class CleanTest(unittest.TestCase):
     def test_rule_survivors_and_yes_send_sigterm_follow_up_to_survivors_only(self) -> None:
         procs = scan_processes(self.proc_root)
         finding = Finding(
-            "codex", "idle-clones", "codex owner", (10, 11, 12), 3 * 1024, 0, "idle",
+            "codex", "zombie", "codex owner", (10, 11, 12), 3 * 1024, 0, "unreaped children",
             procs=(procs[10], procs[11], procs[12]),
-            zombies=((30, 200),),
+            zombies=((30, 200), (31, 201), (32, 202)),
         )
         rule_result = StopResult(
             finding_key=finding.key,
@@ -456,9 +456,10 @@ class CleanTest(unittest.TestCase):
                     retried = second.args[0]
                     self.assertEqual(retried.pids, (11, 12))
                     self.assertEqual(retried.procs, finding.procs)
-                    self.assertEqual(retried.zombies, ())
+                    self.assertEqual(retried.zombies, finding.zombies)
                     self.assertEqual(retried.key, finding.key)
                     self.assertIs(second.kwargs["use_stop_rules"], False)
+                    self.assertIs(second.kwargs["nudge_zombie_parent"], False)
                     self.assertEqual(second.kwargs["force"], force)
                     self.assertEqual(second.kwargs["proc_root"], str(self.proc_root))
                     self.assertIn(rule_result.method, stdout.getvalue())

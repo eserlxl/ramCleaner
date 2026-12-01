@@ -9,6 +9,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -86,9 +87,28 @@ def _has_exited(proc_root: Path, pid: int, start_ticks: int) -> bool:
     )
 
 
-def _reaped(proc_root: str | Path, pid: int, start_ticks: int) -> bool:
-    current = _read_proc(Path(proc_root), pid)
-    return current is None or current.start_ticks != start_ticks
+def _zombie_child_state(root: Path, pid: int, start_ticks: int, parent_pid: int) -> str:
+    # Pin the directory so the thread count belongs to the child identified by stat.
+    try:
+        fd = os.open(root / str(pid), os.O_PATH | os.O_DIRECTORY)
+    except FileNotFoundError:
+        return "gone"
+    except OSError:
+        return "ineligible"
+    try:
+        opener = partial(os.open, dir_fd=fd)
+        with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
+            child_pid, _, state, ppid, _, ticks = _parse_stat(stat.read())
+        if (child_pid, ticks, ppid, state) == (pid, start_ticks, parent_pid, "Z"):
+            with open("status", "rb", opener=opener) as status:
+                for line in status:
+                    if line.startswith(b"Threads:"):
+                        return "reapable" if int(line.split()[1]) in (0, 1) else "ineligible"
+    except (OSError, ValueError, IndexError):
+        pass
+    finally:
+        os.close(fd)
+    return "ineligible"
 
 
 def _wait_for_exit(
@@ -121,6 +141,7 @@ def stop_finding(
     cgroup_root: str | Path = "/sys/fs/cgroup",
     force: bool = False,
     use_stop_rules: bool = True,
+    nudge_zombie_parent: bool = True,
     pidfd_open: Callable[[int], int] = _LIVE_PIDFD_OPEN,
     send_signal: Callable[[int, int], Any] = _LIVE_SEND_SIGNAL,
     close: Callable[[int], Any] = _LIVE_CLOSE,
@@ -149,53 +170,74 @@ def stop_finding(
     skipped: list[tuple[int, str]] = []
     targets: list[Proc] = []
     pidfds: dict[int, int] = {}
+    pending_children: dict[tuple[int, int], int] = {}
+    methods: list[str] = []
 
     def spared(cgroup: str) -> bool:
         return oomd_spared(cgroup_root, cgroup, strict=True)
 
-    def skip_reason(scanned: Proc, current: Proc) -> str | None:
+    def check_target(
+        scanned: Proc, current: Proc
+    ) -> tuple[str | None, tuple[tuple[int, int], ...]]:
+        """Return a skip reason or the child identities verified for this target."""
         if current.start_ticks != scanned.start_ticks or current.cmdline != scanned.cmdline:
-            return "pid reused"
+            return "pid reused", ()
         if scanned.uid != caller_uid or current.uid != caller_uid:
-            return "not permitted"
+            return "not permitted", ()
         # Block finding-wide stop rules even if is_protected would short-circuit.
         if _has_parent_component(current.cgroup) or _has_parent_component(scanned.cgroup):
-            return _PROTECTION_UNVERIFIED
+            return _PROTECTION_UNVERIFIED, ()
         try:
             if (
                 is_protected(current, config, spared=spared)
                 or is_protected(scanned, config, spared=spared)
             ):
-                return "protected"
+                return "protected", ()
         except (OSError, ValueError):
-            return _PROTECTION_UNVERIFIED
-        return None
+            return _PROTECTION_UNVERIFIED, ()
+        if finding.rule == "zombie":
+            if current.state in ("Z", "X", "x", "T", "t"):
+                return "parent cannot reap", ()
+            children = tuple(
+                (pid, ticks) for pid, ticks in finding.zombies
+                if _zombie_child_state(root, pid, ticks, current.pid) == "reapable"
+            )
+            if not children:
+                return "no reapable zombie children", ()
+            return None, children
+        return None, ()
 
     def signal_targets(
         candidates: list[tuple[int, int]], sig: signal.Signals
     ) -> list[tuple[int, int]]:
         pending: list[tuple[int, int]] = []
+        attempted = False
         for pid, start_ticks in candidates:
             current = _read_proc(root, pid)
             if current is None or (
                 current.state == "Z"
                 and (current.start_ticks == start_ticks or sig == signal.SIGKILL)
             ):
-                reason = "gone"
+                reason, children = "gone", ()
             else:
-                reason = skip_reason(scanned_by_pid[pid], current)
+                reason, children = check_target(scanned_by_pid[pid], current)
             if reason is None:
+                attempted = True
                 try:
                     send_signal(pidfds[pid], sig)
+                    if sig == signal.SIGCHLD:
+                        for child in children:
+                            pending_children[child] = pid
                 except ProcessLookupError:
                     reason = "gone"
                 except PermissionError:
                     reason = "not permitted"
-            # Even if the parent exited during the nudge, check whether its children were reaped.
             if reason is None or (sig == signal.SIGCHLD and reason == "gone"):
                 pending.append((pid, start_ticks))
             elif reason != "gone":
                 skipped.append((pid, reason))
+        if attempted or finding.rule != "zombie":
+            methods.append(sig.name)
         return pending
 
     try:
@@ -229,7 +271,7 @@ def stop_finding(
                 close(pidfds.pop(pid))
                 skipped.append((pid, "gone"))
                 continue
-            reason = skip_reason(scanned, current)
+            reason, _ = check_target(scanned, current)
             if reason is not None:
                 close(pidfds.pop(pid))
                 skipped.append((pid, reason))
@@ -250,7 +292,7 @@ def stop_finding(
         if not targets:
             return StopResult(
                 finding_key=finding.key,
-                method="SIGTERM",
+                method="skipped" if finding.rule == "zombie" else "SIGTERM",
                 stopped=(),
                 still_alive=(),
                 skipped=tuple(skipped),
@@ -260,7 +302,9 @@ def stop_finding(
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
         matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
-            if any(reason == _PROTECTION_UNVERIFIED for _, reason in skipped):
+            if (finding.rule == "zombie" and skipped) or any(
+                reason == _PROTECTION_UNVERIFIED for _, reason in skipped
+            ):
                 # The rule receives no PID list and could also stop the skipped member.
                 skipped.extend((proc.pid, "rule skipped for unverified member") for proc in targets)
                 return StopResult(
@@ -280,24 +324,24 @@ def stop_finding(
                 method = f"rule failed: {matched_command} ({exc})"
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
         else:
-            method_prefix = ""
-            if finding.rule == "zombie" and finding.zombies:
+            if finding.rule == "zombie" and nudge_zombie_parent:
                 active = signal_targets(active, signal.SIGCHLD)
-                if active:
+                if pending_children:
                     deadline = monotonic() + 2.0
-                    unreaped = [
-                        item
-                        for item in finding.zombies
-                        if not _reaped(root, item[0], item[1])
-                    ]
-                    while unreaped and monotonic() < deadline:
+                    reaped = 0
+                    while pending_children:
+                        for (pid, ticks), parent_pid in tuple(pending_children.items()):
+                            state = _zombie_child_state(root, pid, ticks, parent_pid)
+                            if state == "reapable":
+                                continue
+                            del pending_children[pid, ticks]
+                            if state == "gone":
+                                reaped += 1
+                        if not pending_children or monotonic() >= deadline:
+                            break
                         sleep(0.2)
-                        unreaped = [
-                            item
-                            for item in unreaped
-                            if not _reaped(root, item[0], item[1])
-                        ]
-                    if not unreaped:
+                    # The reap summary credits every child in the original finding.
+                    if reaped == len(finding.zombies):
                         reaped_pids = ", ".join(str(pid) for pid, _ in finding.zombies)
                         return StopResult(
                             finding_key=finding.key,
@@ -306,14 +350,12 @@ def stop_finding(
                             still_alive=(),
                             skipped=tuple(skipped),
                         )
-                    method_prefix = "SIGCHLD+"
-            method = f"{method_prefix}SIGTERM"
             active = signal_targets(active, signal.SIGTERM)
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
             if force and survivors:
-                method = f"{method_prefix}SIGTERM+SIGKILL"
                 active = signal_targets(survivors, signal.SIGKILL)
                 survivors = _wait_for_exit(root, active, 2.0, sleep, monotonic)
+            method = "+".join(methods) or "skipped"
 
         skipped_pids = {pid for pid, _ in skipped}
         alive_set = {pid for pid, _ in survivors}

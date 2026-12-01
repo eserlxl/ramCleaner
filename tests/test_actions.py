@@ -10,14 +10,13 @@ import subprocess
 import tempfile
 import time
 import unittest
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from ramcleaner.actions import (
     StopResult,
     _has_exited,
-    _reaped,
     match_stop_rule,
     stop_finding,
 )
@@ -228,8 +227,14 @@ class ActionsTest(unittest.TestCase):
         group = replace(
             self.finding, pids=(10, 11, 12), procs=tuple(scan_processes(self.proc_root).values())
         )
-        write_proc(self.proc_root, {"pid": 30, "ppid": 10, "state": "Z", "start_ticks": 200})
-        zombie_finding = replace(group, rule="zombie", zombies=((30, 200),))
+        zombies = []
+        for pid in group.pids:
+            child_pid = pid + 20
+            write_proc(
+                self.proc_root, {"pid": child_pid, "ppid": pid, "state": "Z", "start_ticks": 200}
+            )
+            zombies.append((child_pid, 200))
+        zombie_finding = replace(group, rule="zombie", zombies=tuple(zombies))
         for finding, stages in (
             (group, (signal.SIGTERM, signal.SIGKILL)),
             (zombie_finding, (signal.SIGCHLD, signal.SIGTERM, signal.SIGKILL)),
@@ -1659,11 +1664,72 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(len(zombie_findings), 1)
         return zombie_findings[0]
 
+    def test_resolved_zombie_skips_parent_actions(self) -> None:
+        for pid, change in (
+            (30, None),
+            (30, {"start_ticks": 999}),
+            (30, {"ppid": 1}),
+            (30, {"state": "S"}),
+            (30, {"threads": 2}),
+            (20, {"state": "T"}),
+            (20, {"state": "t"}),
+            (20, {"state": "X"}),
+            (20, {"state": "x"}),
+        ):
+            with self.subTest(pid=pid, change=change):
+                finding = self._zombie_finding()
+                if change is None:
+                    shutil.rmtree(self.proc_root / str(pid))
+                else:
+                    proc = scan_processes(self.proc_root)[pid]
+                    write_proc(self.proc_root, {**asdict(proc), **change})
+
+                reason = "no reapable zombie children" if pid == 30 else "parent cannot reap"
+                expected = StopResult(finding.key, "skipped", (), (), ((20, reason),))
+                for rules in ((), (("daemon", "daemonctl stop"),)):
+                    result = self.stop(finding, Config(stop_rules=rules), force=True)
+                    self.assertEqual(result, expected)
+                    self._assert_stop_partition(result)
+                self.assertEqual(self.signals, [])
+                self.assertEqual(self.runs, [])
+                self.assertTrue((self.proc_root / "20").is_dir())
+
+    def test_zombie_resolving_during_escalation_spares_parent(self) -> None:
+        for first_signal in (signal.SIGCHLD, signal.SIGTERM):
+            with self.subTest(first_signal=first_signal):
+                self._reset_stop_tracking()
+                finding = self._zombie_finding()
+                self.ignore_sigterm.add(20)
+
+                def send(token: int, sig: int) -> None:
+                    self.fake_send_signal(token, sig)
+                    if sig == signal.SIGCHLD:
+                        write_proc(
+                            self.proc_root, {"pid": 30, "ppid": 1, "state": "Z", "start_ticks": 200}
+                        )
+                    elif sig == signal.SIGTERM:
+                        shutil.rmtree(self.proc_root / "30")
+
+                result = stop_finding(
+                    finding, Config(term_timeout=1, stop_rules=(("daemon", "daemonctl stop"),)),
+                    proc_root=self.proc_root, cgroup_root=self.cgroup_root, force=True,
+                    use_stop_rules=False,
+                    nudge_zombie_parent=first_signal == signal.SIGCHLD,
+                    pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+                    run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+                )
+                self.assertEqual(self.signals, [(20, first_signal)])
+                self.assertEqual(
+                    result,
+                    StopResult(
+                        finding.key, first_signal.name, (), (), ((20, "no reapable zombie children"),)
+                    ),
+                )
+                self._assert_stop_partition(result)
+
     def test_zombie_reaped_on_sigchld_leaves_parent_alive(self) -> None:
         finding = self._zombie_finding((30, 31))
         self.assertEqual(finding.zombies, ((30, 200), (31, 201)))
-        self.assertFalse(_reaped(self.proc_root, 30, 200))
-        self.assertTrue(_reaped(self.proc_root, 30, 999))
 
         def reap_on_sigchld(token: int, sig: int) -> None:
             self.fake_send_signal(token, sig)
@@ -1700,7 +1766,7 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
         self.assertEqual(self.sleeps, [0.2])
         self.assertTrue((self.proc_root / "20").exists())
-        self.assertTrue(_reaped(self.proc_root, 30, 200))
+        self.assertFalse((self.proc_root / "30").exists())
         self._assert_stop_partition(result)
 
     def test_zombie_staying_after_sigchld_falls_back_to_sigterm_and_force_sigkill(self) -> None:

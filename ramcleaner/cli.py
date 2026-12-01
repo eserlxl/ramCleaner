@@ -1049,13 +1049,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                             follow_up = ""
                         if follow_up.strip().lower() in ("y", "yes"):
                             result = stop_finding(
-                                # The follow-up sends SIGTERM; it never nudges a zombie parent.
-                                dataclasses.replace(finding, pids=result.still_alive, zombies=()),
+                                dataclasses.replace(finding, pids=result.still_alive),
                                 config,
                                 proc_root=args.proc_root,
                                 cgroup_root=args.cgroup_root,
                                 force=args.force,
                                 use_stop_rules=False,
+                                nudge_zombie_parent=False,
                             )
                             print(format_stop_result(result, finding))
                     if result.still_alive:
