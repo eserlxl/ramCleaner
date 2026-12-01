@@ -18,6 +18,7 @@ from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import (
     _UNKNOWN_CGROUP,
     Proc,
+    _has_parent_component,
     _parse_cgroup,
     _parse_cmdline,
     _parse_stat,
@@ -157,6 +158,9 @@ def stop_finding(
             return "pid reused"
         if scanned.uid != caller_uid or current.uid != caller_uid:
             return "not permitted"
+        # Block finding-wide stop rules even if is_protected would short-circuit.
+        if _has_parent_component(current.cgroup) or _has_parent_component(scanned.cgroup):
+            return _PROTECTION_UNVERIFIED
         try:
             if (
                 is_protected(current, config, spared=spared)

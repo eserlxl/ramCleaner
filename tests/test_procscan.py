@@ -39,6 +39,7 @@ class ProcscanTest(unittest.TestCase):
             (b"jobs\r", 30, False, r"jobs\x0d"),
             (b"jobs\xfe", 40, False, r"jobs\udcfe"),
             (b"jobs\xff", 50, True, r"jobs\udcff"),
+            (b"jobs..old", 60, True, "jobs..old"),
         )
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, cgroup_root = build_tree(
@@ -293,6 +294,21 @@ class ProcscanTest(unittest.TestCase):
                 with self.subTest(contents=contents):
                     (cg_dir / "memory.stat").write_text(contents, encoding="utf-8")
                     self.assertIsNone(read_cgroup_memory(cgroup_root, cg_path))
+
+    def test_parent_components_block_cgroup_lookups(self) -> None:
+        root = Path("fixture/cgroup")
+        with (
+            patch.object(Path, "read_text", autospec=True) as read_text,
+            patch("ramcleaner.procscan.os.getxattr", return_value=b"1") as getxattr,
+        ):
+            for cgroup in ("/../sibling", "/child/../sibling", "child/.."):
+                with self.subTest(cgroup=cgroup):
+                    self.assertIsNone(read_cgroup_memory(root, cgroup))
+                    self.assertFalse(oomd_spared(root, cgroup))
+                    with self.assertRaises(ValueError):
+                        oomd_spared(root, cgroup, strict=True)
+            read_text.assert_not_called()
+            getxattr.assert_not_called()
 
     def test_read_cgroup_memory_permission_denied_returns_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

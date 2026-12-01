@@ -147,12 +147,16 @@ def scan_processes(
     return (procs, others) if all_users else procs
 
 
+def _has_parent_component(cgroup_path: str) -> bool:
+    return ".." in cgroup_path.split("/")
+
+
 def read_cgroup_memory(
     cgroup_root: str | Path,
     cgroup_path: str,
 ) -> tuple[int, int, int] | None:
     rel = cgroup_path.strip("/")
-    if not rel:
+    if not rel or _has_parent_component(rel):
         return None
     cg_dir = Path(cgroup_root) / rel
     try:
@@ -178,6 +182,10 @@ def oomd_spared(
     """In strict mode, raise if cgroup protection cannot be verified."""
     if strict and cgroup_path == _UNKNOWN_CGROUP:
         raise ValueError("missing cgroup membership")
+    if _has_parent_component(cgroup_path):
+        if strict:
+            raise ValueError("parent component in cgroup path")
+        return False
     # Resolved per call so tests can patch os.getxattr.
     getxattr = os.getxattr if getxattr is None else getxattr
     root = Path(cgroup_root)

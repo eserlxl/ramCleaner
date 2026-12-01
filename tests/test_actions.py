@@ -700,6 +700,34 @@ class ActionsTest(unittest.TestCase):
                 self.assertEqual(self.signals, [(11, signal.SIGTERM)])
                 self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_unmappable_cgroup_blocks_stop(self) -> None:
+        proc = self.procs[10]
+        unmappable = "/../sibling"
+        finding = replace(
+            self.finding, procs=(replace(proc, cgroup=unmappable), self.procs[11]),
+        )
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        spared_dir = self.cgroup_root / proc.cgroup.lstrip("/")
+
+        def getxattr(path: str | Path, name: str) -> bytes:
+            self.assertNotIn("..", Path(path).parts)
+            return b"1" if Path(path) == spared_dir and name == "user.oomd_omit" else b"0"
+
+        with patch("ramcleaner.procscan.os.getxattr", getxattr):
+            mixed = self.stop(finding, config, force=True)
+            self.assertEqual(
+                mixed.skipped,
+                ((10, "protection unverified"), (11, "rule skipped for unverified member")),
+            )
+            self.assertEqual(self.runs, [])
+            self.assertEqual(self.signals, [])
+
+            (self.proc_root / "10/cgroup").write_text(f"0::{unmappable}\n", encoding="utf-8")
+            direct = self.stop(force=True)
+        self.assertEqual(direct.skipped, ((10, "protection unverified"),))
+        self.assertEqual(direct.stopped, (11,))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+
     def test_unverified_protection_blocks_stop(self) -> None:
         config = Config(min_growth_mb=255)
         rule_config = replace(config, stop_rules=(("bun", "fixture-stop"),))
