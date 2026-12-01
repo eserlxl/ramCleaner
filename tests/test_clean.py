@@ -11,11 +11,12 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from functools import partial
 from pathlib import Path
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import ramcleaner.detect as detect_module
-from ramcleaner.actions import StopResult
+from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.cli import main
 from ramcleaner.detect import Finding, format_size
 from ramcleaner.procscan import scan_processes
@@ -396,6 +397,53 @@ class CleanTest(unittest.TestCase):
             "--cgroup-root",
             str(self.cgroup_root),
         ]
+
+    def test_pidfd_exhaustion_fails_cleanup(self) -> None:
+        exhausted = OSError(errno.EMFILE, "Too many open files")
+        for error, expected_rc, detail in (
+            (exhausted, 1, f"Errors: 10 (pidfd unavailable: {exhausted})"),
+            (ProcessLookupError(), 0, "Skipped: 10 (gone)"),
+        ):
+            with self.subTest(error=error):
+                stopper = partial(
+                    stop_finding, pidfd_open=Mock(side_effect=error),
+                    send_signal=Mock(), close=Mock(), run=Mock(),
+                )
+                stdout = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("builtins.input", return_value="y"),
+                    patch("ramcleaner.cli.stop_finding", stopper),
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(self._clean_argv())
+                self.assertEqual(rc, expected_rc)
+                self.assertIn(detail, stdout.getvalue())
+
+    def test_rule_follow_up_and_later_finding_preserve_stop_error(self) -> None:
+        first = Finding("first", "idle-clones", "first owner", (10, 11), 1024, 0, "idle")
+        second = Finding("second", "idle-clones", "second owner", (12,), 1024, 0, "idle")
+        rule_result = StopResult(
+            first.key, "rule: app stop", (), (11,), (), errors=((10, "pidfd unavailable"),),
+        )
+        results = (
+            rule_result,
+            StopResult(first.key, "SIGTERM", (11,), (), ()),
+            StopResult(second.key, "SIGTERM", (12,), (), ()),
+        )
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[first, second]),
+            patch("builtins.input", side_effect=["y", "y", "y"]),
+            patch("ramcleaner.cli.stop_finding", side_effect=results) as stop,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv())
+        self.assertEqual(rc, 1)
+        attempted = [invocation.args[0].pids for invocation in stop.call_args_list]
+        self.assertEqual(attempted, [(10, 11), (11,), (12,)])
 
     def test_rule_survivors_and_yes_send_sigterm_follow_up_to_survivors_only(self) -> None:
         procs = scan_processes(self.proc_root)

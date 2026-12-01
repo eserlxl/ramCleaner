@@ -553,6 +553,7 @@ class ActionsTest(unittest.TestCase):
             result_gone.skipped,
             ((10, "pid reused"), (11, "gone")),
         )
+        self.assertEqual(result_gone.errors, ())
         self.assertEqual(self.signals, [])
 
     def test_changed_arguments_after_scan_is_skipped_and_never_signaled(self) -> None:
@@ -850,6 +851,7 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, ())
         self.assertEqual(result.still_alive, ())
         self.assertEqual(result.skipped, ((10, "protected"), (11, "protected")))
+        self.assertEqual(result.errors, ())
         self.assertEqual(self.signals, [])
         self.assertEqual(self.runs, [])
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
@@ -1107,16 +1109,14 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.still_alive, ())
         self.assertEqual(result.skipped, ((11, "not permitted"),))
 
-    def test_pidfd_open_enosys_skips_as_unavailable_without_signaling(self) -> None:
-        def unavailable(pid: int) -> int:
-            raise OSError(errno.ENOSYS, "Function not implemented")
-
+    def test_pidfd_open_enosys_reports_errors_without_signaling(self) -> None:
+        error = OSError(errno.ENOSYS, "Function not implemented")
         result = stop_finding(
             self.finding,
             Config(term_timeout=1),
             proc_root=self.proc_root,
             cgroup_root=self.cgroup_root,
-            pidfd_open=unavailable,
+            pidfd_open=Mock(side_effect=error),
             send_signal=self.fake_send_signal,
             close=self.fake_close,
             run=self.fake_run,
@@ -1125,10 +1125,9 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(result.stopped, ())
         self.assertEqual(result.still_alive, ())
-        self.assertEqual(
-            result.skipped,
-            ((10, "pidfd unavailable"), (11, "pidfd unavailable")),
-        )
+        self.assertEqual(result.skipped, ())
+        reason = f"pidfd unavailable: {error}"
+        self.assertEqual(result.errors, ((10, reason), (11, reason)))
         self.assertEqual(self.signals, [])
         self.assertEqual(self.opened_tokens, [])
         self.assertEqual(self.closed_tokens, [])

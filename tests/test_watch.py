@@ -17,10 +17,11 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import ramcleaner.cli as cli_module
 import ramcleaner.detect as detect_module
@@ -1329,6 +1330,27 @@ class WatchTest(unittest.TestCase):
         self.ignored_file.unlink(missing_ok=True)
         self.history_file.unlink(missing_ok=True)
         return rc, out_path.read_text(encoding="utf-8")
+
+    def test_pidfd_exhaustion_fails_cleanup(self) -> None:
+        first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")
+        second = Finding("second", "idle-clones", "second owner", (11,), 1024, 0, "idle")
+        error = OSError(errno.EMFILE, "Too many open files")
+        stopper = partial(
+            stop_finding, pidfd_open=Mock(side_effect=[error, ProcessLookupError()]),
+            send_signal=Mock(), close=Mock(), run=Mock(),
+        )
+        with patch("ramcleaner.watch.detect", return_value=[first, second]):
+            rc, text = self._run_watch_to_file(stopper)
+        self.assertEqual(rc, 1)
+        self.assertIn(
+            "<3>first owner: 0 processes stopped. Method: SIGTERM. "
+            f"Errors: 10 (pidfd unavailable: {error}).",
+            text.splitlines(),
+        )
+        self.assertIn(
+            "<6>second owner: 0 processes stopped. Method: SIGTERM. Skipped: 11 (gone).",
+            text.splitlines(),
+        )
 
     def test_journal_stream_prefixes_lines_with_syslog_priorities(self) -> None:
         owner = "org.kde.yakuake tab 850422"

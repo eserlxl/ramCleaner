@@ -42,6 +42,7 @@ class StopResult:
     stopped: tuple[int, ...]
     still_alive: tuple[int, ...]
     skipped: tuple[tuple[int, str], ...]
+    errors: tuple[tuple[int, str], ...] = ()
 
 
 def _read_proc(proc_root: Path, pid: int) -> Proc | None:
@@ -189,6 +190,7 @@ def stop_finding(
     caller_uid = os.getuid()
     scanned_by_pid = {proc.pid: proc for proc in finding.procs}
     skipped: list[tuple[int, str]] = []
+    errors: list[tuple[int, str]] = []
     targets: list[Proc] = []
     pidfds: dict[int, int] = {}
     nudged_children: set[tuple[int, int]] = set()
@@ -272,8 +274,8 @@ def stop_finding(
             except PermissionError:
                 skipped.append((pid, "not permitted"))
                 continue
-            except OSError:
-                skipped.append((pid, "pidfd unavailable"))
+            except OSError as exc:
+                errors.append((pid, f"pidfd unavailable: {exc}"))
                 continue
             pidfds[pid] = fd
 
@@ -310,16 +312,17 @@ def stop_finding(
                 stopped=(),
                 still_alive=(),
                 skipped=tuple(skipped),
+                errors=tuple(errors),
             )
 
         active = [proc.pid for proc in targets]
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
         matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
-            if (finding.rule == "zombie" and skipped) or any(
+            if (finding.rule == "zombie" and (skipped or errors)) or any(
                 reason == _PROTECTION_UNVERIFIED for _, reason in skipped
             ):
-                # The rule receives no PID list and could also stop the skipped member.
+                # The rule receives no PID list and could also stop an excluded member.
                 skipped.extend((proc.pid, "rule skipped for unverified member") for proc in targets)
                 return StopResult(
                     finding_key=finding.key,
@@ -327,6 +330,7 @@ def stop_finding(
                     stopped=(),
                     still_alive=(),
                     skipped=tuple(skipped),
+                    errors=tuple(errors),
                 )
             method = f"rule: {matched_command}"
             try:
@@ -361,6 +365,7 @@ def stop_finding(
                             stopped=(),
                             still_alive=(),
                             skipped=tuple(skipped),
+                            errors=tuple(errors),
                         )
             active = signal_targets(active, signal.SIGTERM)
             survivors = _wait_for_exit(
@@ -384,6 +389,7 @@ def stop_finding(
             stopped=stopped,
             still_alive=still_alive,
             skipped=tuple(skipped),
+            errors=tuple(errors),
         )
     finally:
         for fd in pidfds.values():

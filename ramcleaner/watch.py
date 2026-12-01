@@ -57,6 +57,9 @@ def format_stop_result(result: StopResult, finding: Finding | None = None) -> st
     if result.skipped:
         skipped = ", ".join(f"{pid} ({reason})" for pid, reason in result.skipped)
         parts.append(f"Skipped: {skipped}.")
+    if result.errors:
+        errors = ", ".join(f"{pid} ({reason})" for pid, reason in result.errors)
+        parts.append(f"Errors: {errors}.")
     if finding is not None and result.stopped:
         # Sizes are the scan-time figures of the processes that actually exited.
         stopped_pids = set(result.stopped)
@@ -472,8 +475,8 @@ def run_watch(
                 print(f"{_journal_prefix(_LOG_ERR)}{finding.owner_label}: stop interrupted")
                 raise
             # Journal captures stdout; the notification is transient.
-            failed = bool(result.still_alive) or result.method.startswith("rule failed")
-            level = _LOG_ERR if failed else _LOG_INFO
+            failed = bool(result.still_alive or result.errors)
+            level = _LOG_ERR if failed or result.method.startswith("rule failed") else _LOG_INFO
             print(f"{_journal_prefix(level)}{finding.owner_label}: {format_stop_result(result, finding)}")
             if result.method.startswith("SIGCHLD ("):
                 reaped = len(finding.zombies)
@@ -484,7 +487,7 @@ def run_watch(
                 noun = "process" if count == 1 else "processes"
                 summary = f"{finding.owner_label}: stopped {count} {noun}"
             notifier.inform(summary, format_stop_result(result, finding))
-            if result.still_alive:
+            if failed:
                 exit_code = 1
 
         return exit_code

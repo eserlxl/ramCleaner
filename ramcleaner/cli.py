@@ -1048,6 +1048,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         except EOFError:
                             follow_up = ""
                         if follow_up.strip().lower() in ("y", "yes"):
+                            if result.errors:
+                                # The follow-up only retries the rule's confirmed survivors.
+                                exit_code = 1
                             result = stop_finding(
                                 dataclasses.replace(finding, pids=result.still_alive),
                                 config,
@@ -1058,7 +1061,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                                 nudge_zombie_parent=False,
                             )
                             print(format_stop_result(result, finding))
-                    if result.still_alive:
+                    if result.still_alive or result.errors:
                         exit_code = 1
                 break
         if note:
