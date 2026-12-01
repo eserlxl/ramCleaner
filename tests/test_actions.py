@@ -16,13 +16,13 @@ from unittest.mock import Mock, patch
 
 from ramcleaner.actions import (
     StopResult,
-    _has_exited,
+    _read_proc,
     match_stop_rule,
     stop_finding,
 )
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect
-from ramcleaner.procscan import scan_processes
+from ramcleaner.procscan import _parse_stat, _parse_status, scan_processes
 from tests.fakeproc import build_tree, write_proc
 
 
@@ -64,8 +64,10 @@ class ActionsTest(unittest.TestCase):
         self.zombie_on_sigterm: set[int] = set()
         self.next_token = 100
         self.token_to_pid: dict[int, int] = {}
+        self.token_start_ticks: dict[int, int] = {}
         self.opened_tokens: list[int] = []
         self.closed_tokens: list[int] = []
+        self.enterContext(patch("ramcleaner.actions._pidfd_ready", self.fake_pidfd_ready))
 
         for target, value in (
             ("ramcleaner.detect.os.getpid", 9000),
@@ -89,8 +91,24 @@ class ActionsTest(unittest.TestCase):
         token = self.next_token
         self.next_token += 1
         self.token_to_pid[token] = pid
+        stat = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace")
+        self.token_start_ticks[token] = _parse_stat(stat)[-1]
         self.opened_tokens.append(token)
         return token
+
+    def fake_pidfd_ready(self, token: int) -> bool:
+        self.assertNotIn(token, self.closed_tokens)
+        pid_dir = self.proc_root / str(self.token_to_pid[token])
+        if not pid_dir.is_dir():
+            return True
+        stat = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace")
+        _, _, state, _, _, ticks = _parse_stat(stat)
+        if ticks != self.token_start_ticks[token]:
+            return True
+        if state == "Z":
+            status = (pid_dir / "status").read_text(encoding="utf-8")
+            return _parse_status(status)[-1] in (0, 1)
+        return False
 
     def fake_send_signal(self, token: int, sig: int) -> None:
         self.assertIn(token, self.token_to_pid)
@@ -747,7 +765,6 @@ class ActionsTest(unittest.TestCase):
                 self._assert_stop_partition(result)
 
         (self.proc_root / "10/cgroup").unlink()
-        self.assertFalse(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
         assert_blocked()
 
         # A verified sibling also matches the same finding-wide rule.
@@ -1178,6 +1195,72 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.still_alive, ())
         self.assertEqual(result.skipped, ())
 
+    def test_exit_and_reap_require_positive_evidence(self) -> None:
+        def send(token: int, sig: int) -> None:
+            pid = self.token_to_pid[token]
+            self.signals.append((pid, sig))
+            if sig == signal.SIGTERM:
+                if pid == 10:
+                    (self.proc_root / "10/status").unlink()
+                else:
+                    write_proc(self.proc_root, {**self.specs[1], "state": "Z", "threads": 2})
+
+        def ready(token: int) -> bool:
+            self.assertNotIn(token, self.closed_tokens)
+            return (self.token_to_pid[token], signal.SIGKILL) in self.signals and self.now >= 0.2
+
+        for force in (False, True):
+            with self.subTest(force=force):
+                self._reset_stop_tracking()
+                for spec in self.specs:
+                    write_proc(self.proc_root, spec)
+                result = stop_finding(
+                    self.finding, Config(term_timeout=0), force=force,
+                    proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+                    pidfd_open=self.fake_pidfd_open, pidfd_ready=ready,
+                    send_signal=send, close=self.fake_close, run=self.fake_run,
+                    sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+                )
+                self.assertEqual(result.stopped, (11,) if force else ())
+                self.assertEqual(result.still_alive, () if force else (10, 11))
+                self.assertEqual(result.skipped, ((10, "protection unverified"),) if force else ())
+                self.assertEqual(self.sleeps, [0.2] if force else [])
+                self._assert_stop_partition(result)
+
+        self.assertEqual(
+            _read_proc(self.proc_root, 11), replace(self.procs[11], state="Z", threads=2)
+        )
+        self._reset_stop_tracking()
+        finding = self._zombie_finding()
+        child_stat = self.proc_root / "30/stat"
+
+        def replace_child(seconds: float) -> None:
+            self.fake_sleep(seconds)
+            if len(self.sleeps) == 1:
+                child_stat.unlink()
+            else:
+                write_proc(self.proc_root, {"pid": 30, "start_ticks": 999})
+
+        read_text = Path.read_text
+
+        def deny_child_stat(path: Path, *args, **kwargs) -> str:
+            if path == child_stat and (20, signal.SIGCHLD) in self.signals and not self.sleeps:
+                raise PermissionError(errno.EACCES, "Permission denied")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", deny_child_stat):
+            result = stop_finding(
+                finding, Config(term_timeout=1),
+                proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+                pidfd_open=self.fake_pidfd_open, pidfd_ready=self.fake_pidfd_ready,
+                send_signal=self.fake_send_signal, close=self.fake_close, run=self.fake_run,
+                sleep=replace_child, monotonic=self.fake_monotonic,
+            )
+        self.assertEqual(result, StopResult(finding.key, "SIGCHLD (zombies reaped: 30)", (), (), ()))
+        self.assertEqual(self.signals, [(20, signal.SIGCHLD)])
+        self.assertEqual(self.sleeps, [0.2, 0.2])
+        self._assert_stop_partition(result)
+
     def _assert_stop_partition(self, result: StopResult) -> None:
         skipped_pids = {pid for pid, _reason in result.skipped}
         self.assertTrue(set(result.stopped).isdisjoint(result.still_alive))
@@ -1551,9 +1634,6 @@ class ActionsTest(unittest.TestCase):
     def test_status_without_uid_or_malformed_uid_fails_closed_initial_and_force(self) -> None:
         (self.proc_root / "10/status").write_text("Name:\tbun\nState:\tS\nPid:\t10\n", encoding="utf-8")
         (self.proc_root / "11/status").write_text("Name:\tbun\nUid:\tabc\n", encoding="utf-8")
-        self.assertFalse(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
-        self.assertFalse(_has_exited(self.proc_root, 11, self.procs[11].start_ticks))
-
         initial = self.stop(config=Config(term_timeout=1))
         self.assertEqual(initial.stopped, ())
         self.assertEqual(initial.still_alive, ())
@@ -1604,20 +1684,17 @@ class ActionsTest(unittest.TestCase):
             forced.skipped,
             ((10, "not permitted"), (11, "not permitted")),
         )
-        self.assertFalse(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
-        self.assertFalse(_has_exited(self.proc_root, 11, self.procs[11].start_ticks))
         self.assertNotIn((10, signal.SIGKILL), self.signals)
         self.assertNotIn((11, signal.SIGKILL), self.signals)
         self._assert_stop_partition(forced)
 
-    def test_missing_status_file_counts_as_exited(self) -> None:
+    def test_missing_status_file_skips_unverified_target(self) -> None:
         (self.proc_root / "10/status").unlink()
-        self.assertTrue(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
 
         result = self.stop()
         self.assertEqual(result.stopped, (11,))
         self.assertEqual(result.still_alive, ())
-        self.assertEqual(result.skipped, ((10, "gone"),))
+        self.assertEqual(result.skipped, ((10, "protection unverified"),))
         self._assert_stop_partition(result)
 
     def _zombie_finding(self, child_pids: tuple[int, ...] = (30,)) -> Finding:
@@ -1959,6 +2036,7 @@ class ActionsTest(unittest.TestCase):
         self.opened_tokens.clear()
         self.closed_tokens.clear()
         self.token_to_pid.clear()
+        self.token_start_ticks.clear()
         self.ignore_sigterm.clear()
         self.now = 0.0
 

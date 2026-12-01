@@ -147,17 +147,19 @@ Stopping is per finding and only after approval.
   those survivors (`stop_finding(..., use_stop_rules=False)` on the finding with `pids` replaced),
   with the same pidfd re-verification and `SIGKILL` only under `--force`; anything but `y`/`yes`
   sends nothing. `watch` never falls back from a rule.
-- Without a rule: for a `zombie` finding with recorded zombie children, `SIGCHLD` is sent to the
-  parent through its pidfd first and `/proc/PID` for each zombie child is polled every 0.2 s up to
-  2 s until it is reaped (`/proc/PID` is gone or `start_ticks` changed; state `Z` still counts as
-  unreaped). If every zombie is reaped, the parent is left running with method
+- For a `zombie` finding without a stop rule, ramCleaner sends `SIGCHLD` to the parent through
+  its pidfd. It checks each child every 0.2 s for up to 2 s. Reaping is confirmed when the
+  child's `/proc/PID` directory disappears or its `stat` shows the same PID with a different
+  `start_ticks`. An unreadable or malformed `stat` leaves the child pending until the next check
+  or the deadline. If every zombie is reaped, the parent is left running with method
   `SIGCHLD (zombies reaped: <pids>)` (and `watch`'s follow-up notification summary says
-  `reaped N zombies`); otherwise stopping proceeds to `SIGTERM` with method `SIGCHLD+SIGTERM`
-  (`SIGCHLD+SIGTERM+SIGKILL` under `--force`). For other rules (or when zombies remain unreaped):
-  SIGTERM to the listed pids, then poll `/proc/PID` every 0.2 s up to
-  `term_timeout` (default 10 s) until each pid has exited (its `/proc/PID` directory is gone, its
-  `start_ticks` changed, or its state is `Z`) and report which pids are still alive. A `start_ticks`
-  change during that wait is an exit. With an explicit `--force`, post-grace re-check each survivor
+  `reaped N zombies`). If the parent still has a verified reapable child, stopping proceeds to
+  `SIGTERM` with method `SIGCHLD+SIGTERM` (`SIGCHLD+SIGTERM+SIGKILL` under `--force`).
+- For other findings without a stop rule, ramCleaner sends `SIGTERM` to the verified targets.
+  After a stop rule or `SIGTERM`, ramCleaner polls each target's open pidfd every 0.2 s for up to
+  `term_timeout` (default 10 s). The pidfd becomes readable when the last thread exits. A target
+  with a nonready pidfd counts as still alive even if its leader is a zombie or its `/proc/PID`
+  data becomes unreadable. With an explicit `--force`, post-grace re-check each `SIGTERM` survivor
   and send SIGKILL only when `start_ticks` and cmdline still match the scan and the process is not
   protected, then poll up to 2 s more. `PermissionError` on SIGCHLD, SIGTERM or SIGKILL skips that
   pid as not permitted and continues with the remaining pids; that pid is neither stopped nor still
@@ -169,7 +171,8 @@ Stopping is per finding and only after approval.
   the 2 s `SIGCHLD` wait before `SIGTERM`, and again after the grace period before `SIGKILL`; a
   `start_ticks` or cmdline mismatch is skipped as pid reuse, a UID mismatch or unreadable/missing
   `Uid:` line in `/proc/PID/status` is skipped as not permitted, and a protected process is skipped
-  as protected. A residual exec window remains between that re-read and
+  as protected. If the process details cannot be read and the pidfd is still nonready, the
+  target is skipped as `protection unverified`. A residual exec window remains between that re-read and
   SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
   skipped.
