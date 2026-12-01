@@ -6,6 +6,7 @@ import math
 import os
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 _OOMD_SPARED_XATTRS = ("user.oomd_omit", "user.oomd_avoid")
@@ -101,30 +102,29 @@ def scan_processes(
     for entry in entries:
         if not entry.name.isdigit():
             continue
+        # Pin the PID directory across the ownership check and the remaining reads.
         try:
-            status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
-        except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
+            pid_fd = os.open(entry, os.O_PATH | os.O_DIRECTORY)
+        except OSError:
             continue
 
         try:
-            real_uid, rss_kb, swap_kb, threads = _parse_status(status_text)
-        except (ValueError, IndexError):
-            continue
+            opener = partial(os.open, dir_fd=pid_fd)
+            with open("status", encoding="utf-8", errors="replace", opener=opener) as status:
+                real_uid, rss_kb, swap_kb, threads = _parse_status(status.read())
+            if real_uid is None or (real_uid != target_uid and not all_users):
+                continue
 
-        if real_uid is None or (real_uid != target_uid and not all_users):
+            with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
+                pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
+            with open("cmdline", "rb", opener=opener) as cmdline:
+                cmdline_raw = cmdline.read()
+            with open("cgroup", "rb", opener=opener) as cgroup:
+                cgroup_raw = cgroup.read()
+        except (OSError, ValueError, IndexError):
             continue
-
-        try:
-            stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-            cmdline_raw = (entry / "cmdline").read_bytes()
-            cgroup_raw = (entry / "cgroup").read_bytes()
-        except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
-            continue
-
-        try:
-            pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat_text)
-        except (ValueError, IndexError):
-            continue
+        finally:
+            os.close(pid_fd)
 
         proc = Proc(
             pid=pid,

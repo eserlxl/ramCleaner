@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import (
+    _parse_status,
     clock_ticks,
     oomd_spared,
     read_boot_id,
@@ -17,7 +18,7 @@ from ramcleaner.procscan import (
     read_uptime,
     scan_processes,
 )
-from tests.fakeproc import build_tree
+from tests.fakeproc import build_tree, write_proc
 
 
 class ProcscanTest(unittest.TestCase):
@@ -69,15 +70,19 @@ class ProcscanTest(unittest.TestCase):
                 tmp,
                 [{"pid": 10, "uid": 1000}, {"pid": 11, "uid": 1000}],
             )
-            denied = proc_root / "11/status"
-            read_text = Path.read_text
+            denied_inode = (proc_root / "11").stat().st_ino
+            original_open = os.open
 
-            def read(path: Path, *args: object, **kwargs: object) -> str:
-                if path == denied:
+            def open_file(path: str | Path, flags: int, *, dir_fd: int | None = None) -> int:
+                if (
+                    path == "status"
+                    and dir_fd is not None
+                    and os.fstat(dir_fd).st_ino == denied_inode
+                ):
                     raise PermissionError("denied")
-                return read_text(path, *args, **kwargs)
+                return original_open(path, flags, dir_fd=dir_fd)
 
-            with patch.object(Path, "read_text", autospec=True, side_effect=read):
+            with patch("ramcleaner.procscan.os.open", open_file):
                 self.assertEqual(set(scan_processes(proc_root=proc_root, uid=1000)), {10})
 
     def test_non_utf8_comm_and_cmdline_use_replacement_characters(self) -> None:
@@ -218,6 +223,37 @@ class ProcscanTest(unittest.TestCase):
                 (proc_root / f"11/{missing}").unlink()
                 procs = scan_processes(proc_root=proc_root, uid=1000)
                 self.assertEqual(set(procs.keys()), {10})
+
+    def test_pid_replacement_cannot_mix_snapshot_fields(self) -> None:
+        for new_uid in (1000, 1001):
+            with self.subTest(new_uid=new_uid), tempfile.TemporaryDirectory() as tmp:
+                proc_root = Path(tmp) / "proc"
+                pid_dir = write_proc(proc_root, {
+                    "pid": 42, "uid": 1000, "comm": "old", "rss_kb": 512,
+                    "start_ticks": 10, "cmdline": ("old",), "cgroup": "/old",
+                })
+                replacement = write_proc(Path(tmp) / "next", {
+                    "pid": 42, "uid": new_uid, "comm": "new", "rss_kb": 1024,
+                    "start_ticks": 20, "cmdline": ("new",), "cgroup": "/new",
+                })
+                before = scan_processes(proc_root, uid=1000)
+
+                def replace_after_status(
+                    text: str,
+                    pid_dir: Path = pid_dir,
+                    replacement: Path = replacement,
+                    proc_root: Path = proc_root,
+                ) -> tuple[int | None, int, int, int]:
+                    pid_dir.rename(proc_root / "retired")
+                    replacement.rename(pid_dir)
+                    return _parse_status(text)
+
+                with patch("ramcleaner.procscan._parse_status", replace_after_status):
+                    during = scan_processes(proc_root, uid=1000)
+
+                after = scan_processes(proc_root, uid=1000)
+                self.assertNotEqual(before, after)
+                self.assertIn(during, (before, after, {}))
 
     def test_uid_filter_and_kernel_thread_without_vmrss(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -418,33 +454,22 @@ class ProcscanTest(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(tmp, specs)
-            reads: list[tuple[str, str]] = []
-            orig_read_text = Path.read_text
-            orig_read_bytes = Path.read_bytes
+            own_inode = (proc_root / "10").stat().st_ino
+            foreign_inode = (proc_root / "20").stat().st_ino
+            reads: dict[int, list[str]] = {own_inode: [], foreign_inode: []}
+            original_open = os.open
 
-            def spy_text(self_path: Path, *args: object, **kwargs: object) -> str:
-                reads.append((self_path.parent.name, self_path.name))
-                return orig_read_text(self_path, *args, **kwargs)  # type: ignore[arg-type]
+            def spy_open(path: str | Path, flags: int, *, dir_fd: int | None = None) -> int:
+                if dir_fd is not None:
+                    reads[os.fstat(dir_fd).st_ino].append(os.fspath(path))
+                return original_open(path, flags, dir_fd=dir_fd)
 
-            def spy_bytes(self_path: Path) -> bytes:
-                reads.append((self_path.parent.name, self_path.name))
-                return orig_read_bytes(self_path)
-
-            with (
-                patch.object(Path, "read_text", spy_text),
-                patch.object(Path, "read_bytes", spy_bytes),
-            ):
+            with patch("ramcleaner.procscan.os.open", spy_open):
                 own = scan_processes(proc_root=proc_root, uid=1000)
 
             self.assertEqual(set(own), {10})
-            self.assertEqual(
-                [item for item in reads if item[0] == "20"],
-                [("20", "status")],
-            )
-            self.assertEqual(
-                sorted(item for item in reads if item[0] == "10"),
-                [("10", "cgroup"), ("10", "cmdline"), ("10", "stat"), ("10", "status")],
-            )
+            self.assertEqual(reads[foreign_inode], ["status"])
+            self.assertCountEqual(reads[own_inode], ["status", "stat", "cmdline", "cgroup"])
 
             own_all, others = scan_processes(proc_root=proc_root, uid=1000, all_users=True)
             self.assertEqual(set(own_all), {10})
