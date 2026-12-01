@@ -23,6 +23,11 @@ from ramcleaner.procscan import (
     oomd_spared,
 )
 
+_LIVE_PIDFD_OPEN = os.pidfd_open
+_LIVE_SEND_SIGNAL = signal.pidfd_send_signal
+_LIVE_CLOSE = os.close
+_LIVE_RUN = subprocess.run
+
 
 @dataclass(frozen=True)
 class StopResult:
@@ -111,14 +116,29 @@ def stop_finding(
     cgroup_root: str | Path = "/sys/fs/cgroup",
     force: bool = False,
     use_stop_rules: bool = True,
-    pidfd_open: Callable[[int], int] = os.pidfd_open,
-    send_signal: Callable[[int, int], Any] = signal.pidfd_send_signal,
-    close: Callable[[int], Any] = os.close,
-    run: Callable[..., Any] = subprocess.run,
+    pidfd_open: Callable[[int], int] = _LIVE_PIDFD_OPEN,
+    send_signal: Callable[[int, int], Any] = _LIVE_SEND_SIGNAL,
+    close: Callable[[int], Any] = _LIVE_CLOSE,
+    run: Callable[..., Any] = _LIVE_RUN,
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> StopResult:
     root = Path(proc_root)
+    # A live stop needs identity and protection data from the caller's namespace.
+    if (root != Path("/proc") or Path(cgroup_root) != Path("/sys/fs/cgroup")) and (
+        pidfd_open is _LIVE_PIDFD_OPEN
+        or send_signal is _LIVE_SEND_SIGNAL
+        or close is _LIVE_CLOSE
+        or run is _LIVE_RUN
+    ):
+        return StopResult(
+            finding_key=finding.key,
+            method="skipped",
+            stopped=(),
+            still_alive=(),
+            skipped=tuple((pid, "alternate scan roots") for pid in finding.pids),
+        )
+
     caller_uid = os.getuid()
     scanned_by_pid = {proc.pid: proc for proc in finding.procs}
     skipped: list[tuple[int, str]] = []

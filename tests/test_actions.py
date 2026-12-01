@@ -12,7 +12,7 @@ import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from ramcleaner.actions import (
     StopResult,
@@ -161,6 +161,48 @@ class ActionsTest(unittest.TestCase):
         self.assertIs(parameters["run"].default, subprocess.run)
         self.assertIs(parameters["sleep"].default, time.sleep)
         self.assertIs(parameters["monotonic"].default, time.monotonic)
+
+    def test_alternate_roots_block_live_stops(self) -> None:
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        fixture_ops = {
+            "pidfd_open": self.fake_pidfd_open,
+            "send_signal": self.fake_send_signal,
+            "close": self.fake_close,
+            "run": self.fake_run,
+        }
+        expected = StopResult(
+            finding_key=self.finding.key,
+            method="skipped",
+            stopped=(),
+            still_alive=(),
+            skipped=((10, "alternate scan roots"), (11, "alternate scan roots")),
+        )
+        live = Mock()
+        live_defaults = {name: getattr(live, name) for name in fixture_ops}
+        with (
+            patch.multiple(
+                "ramcleaner.actions",
+                _LIVE_PIDFD_OPEN=live.pidfd_open,
+                _LIVE_SEND_SIGNAL=live.send_signal,
+                _LIVE_CLOSE=live.close,
+                _LIVE_RUN=live.run,
+            ),
+            patch.dict(stop_finding.__kwdefaults__, live_defaults),
+        ):
+            for roots in ({"proc_root": self.proc_root}, {"cgroup_root": self.cgroup_root}):
+                with self.subTest(roots=roots):
+                    self.assertEqual(stop_finding(self.finding, config, **roots), expected)
+                for name in fixture_ops:
+                    with self.subTest(roots=roots, live_operation=name):
+                        operations = fixture_ops.copy()
+                        del operations[name]
+                        result = stop_finding(self.finding, config, **roots, **operations)
+                        self.assertEqual(result, expected)
+
+        self.assertEqual(live.mock_calls, [])
+        self.assertEqual(self.opened_tokens, [])
+        self.assertEqual(self.stop(config=config).stopped, self.finding.pids)
+        self.assertEqual(self.runs, [(["fixture-stop"], False, 60)])
 
     def test_sigterm_stops_processes(self) -> None:
         result = self.stop()
