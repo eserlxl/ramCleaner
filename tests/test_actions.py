@@ -241,7 +241,7 @@ class ActionsTest(unittest.TestCase):
                         write_proc(self.proc_root, spec)
                     self.ignore_sigterm.update(finding.pids)
 
-                    def send(token: int, sig: int) -> None:
+                    def send(token: int, sig: int, stage: int = stage) -> None:
                         self.fake_send_signal(token, sig)
                         if self.token_to_pid[token] == 10 and sig == stage:
                             write_proc(self.proc_root, {**self.specs[1], "comm": "gnome-shell"})
