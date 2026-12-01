@@ -76,10 +76,11 @@ def _parse_cmdline(raw: bytes) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def _parse_cgroup(text: str) -> str:
-    for line in text.splitlines():
-        if line.startswith("0::"):
-            return line[3:].strip()
+def _parse_cgroup(raw: bytes) -> str:
+    # Only LF terminates a record. Other whitespace can be part of the pathname.
+    for line in raw.split(b"\n"):
+        if line.startswith(b"0::"):
+            return os.fsdecode(line[3:])
     return _UNKNOWN_CGROUP
 
 
@@ -116,7 +117,7 @@ def scan_processes(
         try:
             stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
             cmdline_raw = (entry / "cmdline").read_bytes()
-            cgroup_text = (entry / "cgroup").read_text(encoding="utf-8", errors="replace")
+            cgroup_raw = (entry / "cgroup").read_bytes()
         except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
             continue
 
@@ -136,7 +137,7 @@ def scan_processes(
             swap_kb=swap_kb,
             cpu_ticks=cpu_ticks,
             start_ticks=start_ticks,
-            cgroup=_parse_cgroup(cgroup_text),
+            cgroup=_parse_cgroup(cgroup_raw),
             threads=threads,
         )
         if real_uid == target_uid:

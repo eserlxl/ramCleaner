@@ -671,12 +671,15 @@ class ActionsTest(unittest.TestCase):
                 self._assert_stop_partition(result)
 
     def test_cgroup_marked_oomd_spared_between_scan_and_stop_is_skipped(self) -> None:
-        spared_dir = self.cgroup_root / self.specs[0]["cgroup"].lstrip("/")
+        live_cgroup = os.fsencode(self.procs[10].cgroup) + b"/jobs\xff "
+        spared_dir = self.cgroup_root / os.fsdecode(live_cgroup.lstrip(b"/"))
+        spared_dir.mkdir()
 
         for attr in ("user.oomd_omit", "user.oomd_avoid"):
             with self.subTest(attr=attr):
                 for spec in self.specs:
                     write_proc(self.proc_root, spec)
+                (self.proc_root / "10/cgroup").write_bytes(b"0::" + live_cgroup + b"\n")
                 self.signals.clear()
                 self.opened_tokens.clear()
                 self.closed_tokens.clear()

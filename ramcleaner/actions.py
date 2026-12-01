@@ -51,7 +51,7 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
     except (OSError, ValueError, IndexError):
         return None
     try:
-        cgroup = _parse_cgroup((entry / "cgroup").read_text(encoding="utf-8", errors="replace"))
+        cgroup = _parse_cgroup((entry / "cgroup").read_bytes())
     except OSError:
         # Exit polling still needs the identity when cgroup membership is unreadable.
         cgroup = _UNKNOWN_CGROUP

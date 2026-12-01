@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import (
     clock_ticks,
+    oomd_spared,
     read_boot_id,
     read_cgroup_memory,
     read_memory_pressure,
@@ -18,7 +21,7 @@ from tests.fakeproc import build_tree
 
 
 class ProcscanTest(unittest.TestCase):
-    def test_non_utf8_status_and_cgroup_use_replacement_characters(self) -> None:
+    def test_non_utf8_status_is_readable_and_cgroup_bytes_are_preserved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(tmp, [{"pid": 42, "uid": 1000, "comm": "app"}])
             status = proc_root / "42/status"
@@ -27,7 +30,37 @@ class ProcscanTest(unittest.TestCase):
             procs = scan_processes(proc_root=proc_root, uid=1000)
             self.assertEqual(set(procs), {42})
             self.assertEqual(procs[42].uid, 1000)
-            self.assertEqual(procs[42].cgroup, "/app.slice/app-\ufffd.scope")
+            self.assertEqual(os.fsencode(procs[42].cgroup), b"/app.slice/app-\xff.scope")
+
+    def test_cgroup_path_round_trips_to_lookup(self) -> None:
+        groups = (
+            (b"jobs", 10, False, "jobs"),
+            (b"jobs ", 20, True, "jobs "),
+            (b"jobs\r", 30, False, r"jobs\x0d"),
+            (b"jobs\xfe", 40, False, r"jobs\udcfe"),
+            (b"jobs\xff", 50, True, r"jobs\udcff"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, cgroup_root = build_tree(
+                tmp,
+                [{"pid": 42, "uid": 1000}],
+                cgroups={os.fsdecode(name): (anon, 0) for name, anon, _, _ in groups},
+            )
+            spared_dirs = {
+                cgroup_root / os.fsdecode(name) for name, _, spared, _ in groups if spared
+            }
+
+            def getxattr(path: str | Path, attr: str) -> bytes:
+                return b"1" if Path(path) in spared_dirs and attr == "user.oomd_omit" else b"0"
+
+            for name, anon, spared, label in groups:
+                with self.subTest(name=name):
+                    (proc_root / "42/cgroup").write_bytes(b"0::/" + name + b"\n")
+                    cgroup = scan_processes(proc_root, uid=1000)[42].cgroup
+                    self.assertEqual(os.fsencode(cgroup), b"/" + name)
+                    self.assertEqual(read_cgroup_memory(cgroup_root, cgroup), (anon, 0, 0))
+                    self.assertEqual(oomd_spared(cgroup_root, cgroup, getxattr), spared)
+                    self.assertEqual(resolve_owner(cgroup)[0].label, label)
 
     def test_permission_denied_status_skips_only_that_pid(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
