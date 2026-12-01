@@ -149,6 +149,45 @@ def stop_finding(
     def spared(cgroup: str) -> bool:
         return oomd_spared(cgroup_root, cgroup)
 
+    def skip_reason(scanned: Proc, current: Proc) -> str | None:
+        if current.start_ticks != scanned.start_ticks or current.cmdline != scanned.cmdline:
+            return "pid reused"
+        if scanned.uid != caller_uid or current.uid != caller_uid:
+            return "not permitted"
+        if (
+            is_protected(current, config, spared=spared)
+            or is_protected(scanned, config, spared=spared)
+        ):
+            return "protected"
+        return None
+
+    def signal_targets(
+        candidates: list[tuple[int, int]], sig: signal.Signals
+    ) -> list[tuple[int, int]]:
+        pending: list[tuple[int, int]] = []
+        for pid, start_ticks in candidates:
+            current = _read_proc(root, pid)
+            if current is None or (
+                current.state == "Z"
+                and (current.start_ticks == start_ticks or sig == signal.SIGKILL)
+            ):
+                reason = "gone"
+            else:
+                reason = skip_reason(scanned_by_pid[pid], current)
+            if reason is None:
+                try:
+                    send_signal(pidfds[pid], sig)
+                except ProcessLookupError:
+                    reason = "gone"
+                except PermissionError:
+                    reason = "not permitted"
+            # Even if the parent exited during the nudge, check whether its children were reaped.
+            if reason is None or (sig == signal.SIGCHLD and reason == "gone"):
+                pending.append((pid, start_ticks))
+            elif reason != "gone":
+                skipped.append((pid, reason))
+        return pending
+
     try:
         for pid in finding.pids:
             # Open the pidfd before reading /proc so the fd pins the process the check verifies.
@@ -180,23 +219,10 @@ def stop_finding(
                 close(pidfds.pop(pid))
                 skipped.append((pid, "gone"))
                 continue
-            if (
-                current.start_ticks != scanned.start_ticks
-                or current.cmdline != scanned.cmdline
-            ):
+            reason = skip_reason(scanned, current)
+            if reason is not None:
                 close(pidfds.pop(pid))
-                skipped.append((pid, "pid reused"))
-                continue
-            if scanned.uid != caller_uid or current.uid != caller_uid:
-                close(pidfds.pop(pid))
-                skipped.append((pid, "not permitted"))
-                continue
-            if (
-                is_protected(current, config, spared=spared)
-                or is_protected(scanned, config, spared=spared)
-            ):
-                close(pidfds.pop(pid))
-                skipped.append((pid, "protected"))
+                skipped.append((pid, reason))
                 continue
             if finding.rule == "idle-clones" and (
                 not remained_idle(scanned, current)
@@ -220,6 +246,7 @@ def stop_finding(
                 skipped=tuple(skipped),
             )
 
+        active = [(proc.pid, proc.start_ticks) for proc in targets]
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
         matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
@@ -231,23 +258,12 @@ def stop_finding(
             except (OSError, ValueError, subprocess.SubprocessError) as exc:
                 # A missing or hung stop command must not abort the remaining findings.
                 method = f"rule failed: {matched_command} ({exc})"
-            active = [(proc.pid, proc.start_ticks) for proc in targets]
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
         else:
             method_prefix = ""
-            gone_on_kill: set[int] = set()
             if finding.rule == "zombie" and finding.zombies:
-                chld_denied: set[int] = set()
-                for proc in targets:
-                    try:
-                        send_signal(pidfds[proc.pid], signal.SIGCHLD)
-                    except ProcessLookupError:
-                        pass
-                    except PermissionError:
-                        chld_denied.add(proc.pid)
-                        skipped.append((proc.pid, "not permitted"))
-                targets = [proc for proc in targets if proc.pid not in chld_denied]
-                if targets:
+                active = signal_targets(active, signal.SIGCHLD)
+                if active:
                     deadline = monotonic() + 2.0
                     unreaped = [
                         item
@@ -271,97 +287,20 @@ def stop_finding(
                             skipped=tuple(skipped),
                         )
                     method_prefix = "SIGCHLD+"
-                    rechecked: list[Proc] = []
-                    for proc in targets:
-                        pid = proc.pid
-                        scanned = scanned_by_pid[pid]
-                        current = _read_proc(root, pid)
-                        if current is None or (
-                            current.state == "Z"
-                            and current.start_ticks == scanned.start_ticks
-                        ):
-                            gone_on_kill.add(pid)
-                            rechecked.append(proc)
-                            continue
-                        if (
-                            current.start_ticks != scanned.start_ticks
-                            or current.cmdline != scanned.cmdline
-                        ):
-                            skipped.append((pid, "pid reused"))
-                            continue
-                        if current.uid != caller_uid:
-                            skipped.append((pid, "not permitted"))
-                            continue
-                        if (
-                            is_protected(current, config, spared=spared)
-                            or is_protected(scanned, config, spared=spared)
-                        ):
-                            skipped.append((pid, "protected"))
-                            continue
-                        rechecked.append(current)
-                    targets = rechecked
             method = f"{method_prefix}SIGTERM"
-            denied: set[int] = set()
-            for proc in targets:
-                if proc.pid in gone_on_kill:
-                    continue
-                try:
-                    send_signal(pidfds[proc.pid], signal.SIGTERM)
-                except ProcessLookupError:
-                    gone_on_kill.add(proc.pid)
-                except PermissionError:
-                    denied.add(proc.pid)
-                    skipped.append((proc.pid, "not permitted"))
-            targets = [proc for proc in targets if proc.pid not in denied]
-            active = [
-                (proc.pid, proc.start_ticks)
-                for proc in targets
-                if proc.pid not in gone_on_kill
-            ]
+            active = signal_targets(active, signal.SIGTERM)
             survivors = _wait_for_exit(root, active, config.term_timeout, sleep, monotonic)
             if force and survivors:
                 method = f"{method_prefix}SIGTERM+SIGKILL"
-                still_active: list[tuple[int, int]] = []
-                # Dropped here so a post-grace skip is neither stopped nor still alive.
-                # The pidfd stays in pidfds for the finally close.
-                dropped: set[int] = set()
-                for pid, start_ticks in survivors:
-                    current = _read_proc(root, pid)
-                    if current is None or current.state == "Z":
-                        continue
-                    scanned = scanned_by_pid[pid]
-                    if (
-                        current.start_ticks != scanned.start_ticks
-                        or current.cmdline != scanned.cmdline
-                    ):
-                        skipped.append((pid, "pid reused"))
-                        dropped.add(pid)
-                        continue
-                    if current.uid != caller_uid:
-                        skipped.append((pid, "not permitted"))
-                        dropped.add(pid)
-                        continue
-                    if (
-                        is_protected(current, config, spared=spared)
-                        or is_protected(scanned, config, spared=spared)
-                    ):
-                        skipped.append((pid, "protected"))
-                        dropped.add(pid)
-                        continue
-                    try:
-                        send_signal(pidfds[pid], signal.SIGKILL)
-                    except ProcessLookupError:
-                        continue
-                    except PermissionError:
-                        skipped.append((pid, "not permitted"))
-                        dropped.add(pid)
-                        continue
-                    still_active.append((pid, start_ticks))
-                targets = [proc for proc in targets if proc.pid not in dropped]
-                survivors = _wait_for_exit(root, still_active, 2.0, sleep, monotonic)
+                active = signal_targets(survivors, signal.SIGKILL)
+                survivors = _wait_for_exit(root, active, 2.0, sleep, monotonic)
 
+        skipped_pids = {pid for pid, _ in skipped}
         alive_set = {pid for pid, _ in survivors}
-        stopped = tuple(proc.pid for proc in targets if proc.pid not in alive_set)
+        stopped = tuple(
+            proc.pid for proc in targets
+            if proc.pid not in alive_set and proc.pid not in skipped_pids
+        )
         still_alive = tuple(proc.pid for proc in targets if proc.pid in alive_set)
         return StopResult(
             finding_key=finding.key,

@@ -222,6 +222,54 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.runs, [])
 
+    def test_protection_is_checked_at_each_signal(self) -> None:
+        last_sibling = {**self.specs[0], "pid": 12}
+        write_proc(self.proc_root, last_sibling)
+        group = replace(
+            self.finding, pids=(10, 11, 12), procs=tuple(scan_processes(self.proc_root).values())
+        )
+        write_proc(self.proc_root, {"pid": 30, "ppid": 10, "state": "Z", "start_ticks": 200})
+        zombie_finding = replace(group, rule="zombie", zombies=((30, 200),))
+        for finding, stages in (
+            (group, (signal.SIGTERM, signal.SIGKILL)),
+            (zombie_finding, (signal.SIGCHLD, signal.SIGTERM, signal.SIGKILL)),
+        ):
+            for index, stage in enumerate(stages):
+                with self.subTest(rule=finding.rule, stage=stage):
+                    self._reset_stop_tracking()
+                    for spec in (*self.specs, last_sibling):
+                        write_proc(self.proc_root, spec)
+                    self.ignore_sigterm.update(finding.pids)
+
+                    def send(token: int, sig: int) -> None:
+                        self.fake_send_signal(token, sig)
+                        if self.token_to_pid[token] == 10 and sig == stage:
+                            write_proc(self.proc_root, {**self.specs[1], "comm": "gnome-shell"})
+
+                    result = stop_finding(
+                        finding,
+                        Config(term_timeout=1),
+                        proc_root=self.proc_root,
+                        cgroup_root=self.cgroup_root,
+                        force=True,
+                        pidfd_open=self.fake_pidfd_open,
+                        send_signal=send,
+                        close=self.fake_close,
+                        run=self.fake_run,
+                        sleep=self.fake_sleep,
+                        monotonic=self.fake_monotonic,
+                    )
+
+                    expected = []
+                    for step, sig in enumerate(stages):
+                        eligible = finding.pids if step < index else (10, 12)
+                        expected.extend((pid, sig) for pid in eligible)
+                    self.assertEqual(self.signals, expected)
+                    self.assertEqual(result.skipped, ((11, "protected"),))
+                    self.assertEqual(result.stopped, (10, 12))
+                    self.assertEqual(result.still_alive, ())
+                    self._assert_stop_partition(result)
+
     def test_non_utf8_comm_and_cmdline_target_is_stopped(self) -> None:
         stat = self.proc_root / "10/stat"
         stat.write_bytes(stat.read_bytes().replace(b"(bun)", b"(bun\xff)"))
