@@ -13,7 +13,8 @@ from pathlib import Path
 from typing import Any
 
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding, is_protected
+from ramcleaner.detect import Finding, is_growing, is_protected, remained_idle
+from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import (
     Proc,
     _parse_cgroup,
@@ -196,6 +197,17 @@ def stop_finding(
             ):
                 close(pidfds.pop(pid))
                 skipped.append((pid, "protected"))
+                continue
+            if finding.rule == "idle-clones" and (
+                not remained_idle(scanned, current)
+                or resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
+            ):
+                close(pidfds.pop(pid))
+                skipped.append((pid, "no longer an idle clone"))
+                continue
+            if finding.rule == "growth" and not is_growing(current, finding.samples, config):
+                close(pidfds.pop(pid))
+                skipped.append((pid, "growth subsided"))
                 continue
             targets.append(current)
 

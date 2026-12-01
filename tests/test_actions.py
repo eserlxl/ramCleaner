@@ -498,6 +498,55 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(11, signal.SIGTERM)])
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def _growth_finding(self, config: Config) -> Finding:
+        history = [
+            {"time": stamp, "procs": {"10:100": size_mb * 1024}, "zombies": []}
+            for stamp, size_mb in enumerate((64, 128, 256, 319))
+        ]
+        finding, = detect(
+            {}, self.procs, config, 100000.0, 100, history, now=4.0,
+            cgroup_root=self.cgroup_root,
+        )
+        return finding
+
+    def test_resolved_idle_and_growth_findings_skip_stop(self) -> None:
+        first, second = self.specs
+        write_proc(self.proc_root, {**first, "cpu_ticks": 1})
+        write_proc(self.proc_root, {**second, "state": "I", "cgroup": second["cgroup"] + "/pool"})
+
+        result = self.stop()
+
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(result.skipped, ((10, "no longer an idle clone"),))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+        self._assert_stop_partition(result)
+        self.signals.clear()
+
+        rule_config = Config(stop_rules=(("bun", "fixture-stop"),), min_growth_mb=64)
+        write_proc(self.proc_root, {**first, "cgroup": "/other.slice/app.slice/worker-10.service"})
+        write_proc(self.proc_root, {**second, "state": "R"})
+        result = self.stop(config=rule_config)
+
+        self.assertEqual(
+            result.skipped, ((10, "no longer an idle clone"), (11, "no longer an idle clone")),
+        )
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [])
+        self._assert_stop_partition(result)
+
+        # Cross the command's growth threshold by 1 kB, or shrink by over 1% while above it.
+        for limit_mb, swap_kb in ((255, 63 * 1024 - 1), (128, 60 * 1024)):
+            with self.subTest(limit_mb=limit_mb):
+                config = replace(rule_config, growth_limits=((("/usr/bin/bun",), limit_mb),))
+                finding = self._growth_finding(config)
+                write_proc(self.proc_root, {**first, "swap_kb": swap_kb})
+                result = self.stop(finding, config)
+
+                self.assertEqual(result.skipped, ((10, "growth subsided"),))
+                self.assertEqual(self.signals, [])
+                self.assertEqual(self.runs, [])
+                self._assert_stop_partition(result)
+
     def test_unreaped_exit_is_gone_not_pid_reused(self) -> None:
         write_proc(self.proc_root, {**self.specs[0], "state": "Z", "cmdline": ()})
         result = self.stop()
@@ -1611,21 +1660,21 @@ class ActionsTest(unittest.TestCase):
                 self._assert_stop_partition(result)
 
     def test_idle_clones_and_growth_findings_never_get_sigchld(self) -> None:
-        for rule in ("idle-clones", "growth"):
-            with self.subTest(rule=rule):
+        config = Config(term_timeout=1, min_growth_mb=255)
+        for finding in (self.finding, self._growth_finding(config)):
+            with self.subTest(rule=finding.rule):
                 for spec in self.specs:
                     write_proc(self.proc_root, spec)
                 self.signals.clear()
                 self.sleeps.clear()
                 self.opened_tokens.clear()
                 self.closed_tokens.clear()
-                finding = replace(self.finding, rule=rule, zombies=((30, 200),))
-                result = self.stop(finding, Config(term_timeout=1))
+                result = self.stop(replace(finding, zombies=((30, 200),)), config)
                 self.assertEqual(result.method, "SIGTERM")
-                self.assertEqual(result.stopped, (10, 11))
+                self.assertEqual(result.stopped, finding.pids)
                 self.assertEqual(
                     self.signals,
-                    [(10, signal.SIGTERM), (11, signal.SIGTERM)],
+                    [(pid, signal.SIGTERM) for pid in finding.pids],
                 )
                 self._assert_stop_partition(result)
 

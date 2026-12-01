@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -148,6 +148,31 @@ def _command_limit(
     )
 
 
+def remained_idle(previous: Proc, current: Proc) -> bool:
+    return (
+        previous.cpu_ticks == current.cpu_ticks
+        and previous.state in ("S", "I")
+        and current.state in ("S", "I")
+    )
+
+
+def is_growing(proc: Proc, samples: Sequence[tuple[float, int]], config: Config) -> bool:
+    """Use the process's current RSS + swap as the next size after the supplied samples."""
+    if len(samples) < GROWTH_MIN_RECORDED_SCANS:
+        return False
+    sizes = [size for _, size in samples]
+    sizes.append(proc.rss_kb + proc.swap_kb)
+    min_growth_mb = _command_limit(
+        config.growth_limits, (_executable(proc), *proc.cmdline[1:]), config.min_growth_mb,
+    )
+    return (
+        # A single fresh sample can be a transient spike.
+        min(sizes[-2], sizes[-1]) - sizes[0] >= max(min_growth_mb * 1024, 1)
+        and all(after * 100 >= before * 99 for before, after in pairwise(sizes))
+        and not _is_browser_child(proc)
+    )
+
+
 def detect(
     first: dict[int, Proc],
     second: dict[int, Proc],
@@ -179,9 +204,7 @@ def detect(
         if (
             previous is not None
             and previous.start_ticks == proc.start_ticks
-            and previous.cpu_ticks == proc.cpu_ticks
-            and previous.state in ("S", "I")
-            and proc.state in ("S", "I")
+            and remained_idle(previous, proc)
             and uptime_s - proc.start_ticks / clk_tck > config.min_age_hours * 3600
             and not _is_browser_child(proc)
         ):
@@ -274,20 +297,8 @@ def detect(
             for entry in recent
             if identity in entry["procs"]
         ]
-        live_kb = proc.rss_kb + proc.swap_kb
-        sizes = [size for _, size in recorded]
-        sizes.append(live_kb)
-        if (
-            len(recorded) >= GROWTH_MIN_RECORDED_SCANS
-            and all(after * 100 >= before * 99 for before, after in pairwise(sizes))
-            # A single fresh sample can be a transient spike.
-            and min(sizes[-2], sizes[-1]) - sizes[0] >= max(_command_limit(
-                config.growth_limits,
-                (_executable(proc), *proc.cmdline[1:]),
-                config.min_growth_mb,
-            ) * 1024, 1)
-            and not _is_browser_child(proc)
-        ):
+        if is_growing(proc, recorded, config):
+            live_kb = proc.rss_kb + proc.swap_kb
             owner, _ = resolve_owner(proc.cgroup)
             if boot_id is None:
                 growth_key = f"growth:{identity}"
@@ -300,8 +311,8 @@ def detect(
                 pids=(proc.pid,),
                 rss_kb=proc.rss_kb,
                 swap_kb=proc.swap_kb,
-                reason=f"RSS + swap grew by {(sizes[-1] - sizes[0]) / 1024:.1f} MB "
-                       f"across {len(sizes)} scans in {format_age(now - recorded[0][0])}",
+                reason=f"RSS + swap grew by {(live_kb - recorded[0][1]) / 1024:.1f} MB "
+                       f"across {len(recorded) + 1} scans in {format_age(now - recorded[0][0])}",
                 procs=(proc,),
                 samples=(*recorded, (now, live_kb)),
                 job=job_key("growth", proc),
