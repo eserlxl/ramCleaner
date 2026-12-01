@@ -67,6 +67,7 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
 
     raw_cmd = ("\x00".join(cmdline) + "\x00").encode("utf-8") if cmdline else b""
     (pid_dir / "cmdline").write_bytes(raw_cmd)
+    (root.parent / "cgroup" / cgroup.lstrip("/")).mkdir(parents=True, exist_ok=True)
     (pid_dir / "cgroup").write_text(f"0::{cgroup}\n", encoding="utf-8")
     return pid_dir
 

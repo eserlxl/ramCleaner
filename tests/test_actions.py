@@ -697,6 +697,50 @@ class ActionsTest(unittest.TestCase):
                 self.assertEqual(self.signals, [(11, signal.SIGTERM)])
                 self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_unverified_protection_blocks_stop(self) -> None:
+        config = Config(min_growth_mb=255)
+        rule_config = replace(config, stop_rules=(("bun", "fixture-stop"),))
+        finding = self._growth_finding(config)
+
+        def assert_blocked() -> None:
+            for stop_config in (config, rule_config):
+                result = self.stop(finding, stop_config, force=True)
+                self.assertEqual(result.skipped, ((10, "protection unverified"),))
+                self.assertEqual(self.signals, [])
+                self.assertEqual(self.runs, [])
+                self._assert_stop_partition(result)
+
+        (self.proc_root / "10/cgroup").unlink()
+        self.assertFalse(_has_exited(self.proc_root, 10, self.procs[10].start_ticks))
+        assert_blocked()
+
+        # A verified sibling also matches the same finding-wide rule.
+        mixed = self.stop(config=rule_config)
+        self.assertEqual(
+            mixed.skipped,
+            ((10, "protection unverified"), (11, "rule skipped for unverified member")),
+        )
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+        self._assert_stop_partition(mixed)
+
+        ancestor = (self.cgroup_root / self.procs[10].cgroup.lstrip("/")).parent
+        for error in (errno.EACCES, errno.EIO, errno.ENOENT, errno.ENODATA, errno.EOPNOTSUPP):
+            def getxattr(path: str | Path, name: str, error: int = error) -> bytes:
+                if Path(path) == ancestor and name == "user.oomd_avoid":
+                    raise OSError(error, os.strerror(error))
+                raise OSError(errno.ENODATA, "No data available")
+
+            with self.subTest(errno=error), patch("ramcleaner.procscan.os.getxattr", getxattr):
+                write_proc(self.proc_root, self.specs[0])
+                if error in (errno.EACCES, errno.EIO, errno.ENOENT):
+                    assert_blocked()
+                else:
+                    result = self.stop(finding, config)
+                    self.assertEqual(result.stopped, (10,))
+                    self.assertEqual(self.signals, [(10, signal.SIGTERM)])
+                    self.signals.clear()
+
     def test_pid_gone_after_pidfd_open_is_skipped(self) -> None:
         def open_then_exit_10(pid: int) -> int:
             token = self.fake_pidfd_open(pid)

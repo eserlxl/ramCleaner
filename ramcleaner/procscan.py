@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import errno
 import math
 import os
 from collections.abc import Callable
@@ -8,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _OOMD_SPARED_XATTRS = ("user.oomd_omit", "user.oomd_avoid")
+_UNKNOWN_CGROUP = ""
 
 
 @dataclass(frozen=True)
@@ -78,7 +80,7 @@ def _parse_cgroup(text: str) -> str:
     for line in text.splitlines():
         if line.startswith("0::"):
             return line[3:].strip()
-    return ""
+    return _UNKNOWN_CGROUP
 
 
 def scan_processes(
@@ -169,7 +171,12 @@ def oomd_spared(
     cgroup_root: str | Path,
     cgroup_path: str,
     getxattr: Callable[[str | Path, str], bytes] | None = None,
+    *,
+    strict: bool = False,
 ) -> bool:
+    """In strict mode, raise if cgroup protection cannot be verified."""
+    if strict and cgroup_path == _UNKNOWN_CGROUP:
+        raise ValueError("missing cgroup membership")
     # Resolved per call so tests can patch os.getxattr.
     getxattr = os.getxattr if getxattr is None else getxattr
     root = Path(cgroup_root)
@@ -180,8 +187,9 @@ def oomd_spared(
             try:
                 if getxattr(cg_dir, attr).rstrip(b"\x00").strip() == b"1":
                     return True
-            except OSError:
-                continue
+            except OSError as exc:
+                if strict and exc.errno not in (errno.ENODATA, errno.ENOTSUP):
+                    raise
         if cg_dir == root or cg_dir.parent == cg_dir:
             return False
         cg_dir = cg_dir.parent

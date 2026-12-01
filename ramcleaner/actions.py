@@ -16,6 +16,7 @@ from ramcleaner.config import Config
 from ramcleaner.detect import Finding, is_growing, is_protected, remained_idle
 from ramcleaner.owner import resolve_owner
 from ramcleaner.procscan import (
+    _UNKNOWN_CGROUP,
     Proc,
     _parse_cgroup,
     _parse_cmdline,
@@ -28,6 +29,7 @@ _LIVE_PIDFD_OPEN = os.pidfd_open
 _LIVE_SEND_SIGNAL = signal.pidfd_send_signal
 _LIVE_CLOSE = os.close
 _LIVE_RUN = subprocess.run
+_PROTECTION_UNVERIFIED = "protection unverified"
 
 
 @dataclass(frozen=True)
@@ -51,7 +53,8 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
     try:
         cgroup = _parse_cgroup((entry / "cgroup").read_text(encoding="utf-8", errors="replace"))
     except OSError:
-        cgroup = ""
+        # Exit polling still needs the identity when cgroup membership is unreadable.
+        cgroup = _UNKNOWN_CGROUP
     try:
         parsed_uid, rss_kb, swap_kb, _ = _parse_status(status_text)
     except (ValueError, IndexError):
@@ -147,18 +150,21 @@ def stop_finding(
     pidfds: dict[int, int] = {}
 
     def spared(cgroup: str) -> bool:
-        return oomd_spared(cgroup_root, cgroup)
+        return oomd_spared(cgroup_root, cgroup, strict=True)
 
     def skip_reason(scanned: Proc, current: Proc) -> str | None:
         if current.start_ticks != scanned.start_ticks or current.cmdline != scanned.cmdline:
             return "pid reused"
         if scanned.uid != caller_uid or current.uid != caller_uid:
             return "not permitted"
-        if (
-            is_protected(current, config, spared=spared)
-            or is_protected(scanned, config, spared=spared)
-        ):
-            return "protected"
+        try:
+            if (
+                is_protected(current, config, spared=spared)
+                or is_protected(scanned, config, spared=spared)
+            ):
+                return "protected"
+        except (OSError, ValueError):
+            return _PROTECTION_UNVERIFIED
         return None
 
     def signal_targets(
@@ -250,6 +256,16 @@ def stop_finding(
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
         matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
+            if any(reason == _PROTECTION_UNVERIFIED for _, reason in skipped):
+                # The rule receives no PID list and could also stop the skipped member.
+                skipped.extend((proc.pid, "rule skipped for unverified member") for proc in targets)
+                return StopResult(
+                    finding_key=finding.key,
+                    method="skipped",
+                    stopped=(),
+                    still_alive=(),
+                    skipped=tuple(skipped),
+                )
             method = f"rule: {matched_command}"
             try:
                 completed = run(shlex.split(matched_command), check=False, timeout=60)
