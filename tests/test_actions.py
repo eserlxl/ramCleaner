@@ -1656,7 +1656,8 @@ class ActionsTest(unittest.TestCase):
             Config(),
             100000.0,
             100,
-            [{"time": 900.0, "procs": {}, "zombies": history_zombies}],
+            [{"time": 900.0, "procs": {}, "zombies": history_zombies,
+              "zombie_parents": dict.fromkeys(history_zombies, "20:50")}],
             now=1000.0,
             cgroup_root=self.cgroup_root,
         )

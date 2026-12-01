@@ -76,6 +76,9 @@ class DetectFixture(unittest.TestCase):
             for index, size in enumerate(sizes)
         ]
 
+    def zombie_entry(self, parents: dict[str, str], stamp: float = 999900) -> dict:
+        return {"time": stamp, "procs": {}, "zombies": list(parents), "zombie_parents": parents}
+
 
 class DetectTest(DetectFixture):
     def test_command_key(self) -> None:
@@ -481,7 +484,7 @@ class DetectTest(DetectFixture):
         )
         second = {20: parent, 10: replace(self.procs[10], state="Z"),
                   11: replace(self.procs[11], state="Z")}
-        history = [{"time": 999900, "procs": {}, "zombies": ["10:100", "11:100"]}]
+        history = [self.zombie_entry({"10:100": "20:100", "11:100": "20:100"})]
         finding, = self.findings(second=second, history=history)
         self.assertEqual(finding.rule, "zombie")
         self.assertEqual(finding.owner_label, "org.example.daemon")
@@ -493,7 +496,7 @@ class DetectTest(DetectFixture):
 
     def test_zombie_leader_with_live_threads_is_not_reported(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="daemon")
-        history = [{"time": 999900, "procs": {}, "zombies": ["10:100"]}]
+        history = [self.zombie_entry({"10:100": "20:100"})]
         for threads, expected_rules in ((1, ["zombie"]), (2, [])):
             with self.subTest(threads=threads):
                 second = {20: parent, 10: replace(self.procs[10], state="Z", threads=threads)}
@@ -505,7 +508,7 @@ class DetectTest(DetectFixture):
     def test_zombie_reason_escapes_parent_name(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="ev\x1b[2J\x9bil")
         second = {20: parent, 10: replace(self.procs[10], state="Z")}
-        history = [{"time": 999900, "procs": {}, "zombies": ["10:100"]}]
+        history = [self.zombie_entry({"10:100": "20:100"})]
         finding, = self.findings(second=second, history=history)
         self.assertEqual(
             finding.reason,
@@ -519,10 +522,10 @@ class DetectTest(DetectFixture):
     def test_zombie_needs_previous_scan_and_live_parent(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="daemon")
         zombie = replace(self.procs[10], state="Z")
-        entry = {"time": 999900, "procs": {}, "zombies": ["10:100"]}
+        entry = self.zombie_entry({"10:100": "20:100"})
         cases = (
             ({10: zombie, 20: parent}, []),
-            ({10: zombie, 20: parent}, [entry, {**entry, "zombies": []}]),
+            ({10: zombie, 20: parent}, [entry, self.zombie_entry({})]),
             ({10: replace(zombie, start_ticks=101), 20: parent}, [entry]),
             ({10: zombie}, [entry]),
             ({10: zombie, 20: replace(parent, state="Z")}, [entry]),
@@ -533,11 +536,27 @@ class DetectTest(DetectFixture):
             with self.subTest(second=second, history=history):
                 self.assertEqual(self.findings(second=second, history=history), [])
 
+    def test_adopted_zombie_needs_same_parent_twice(self) -> None:
+        parent = replace(self.procs[10], pid=21, start_ticks=90)
+        zombie = replace(self.procs[10], state="Z", ppid=21)
+        second = {10: zombie, 21: parent}
+        baseline = self.zombie_entry({"10:100": "21:90"}, stamp=999950)
+        for previous in (
+            self.zombie_entry({"10:100": "20:90", "11:100": "21:90"}),
+            self.zombie_entry({"10:100": "21:80"}),
+            {"time": 999900, "procs": {"10:100": 0, "21:90": 42}, "zombies": ["10:100"]},
+        ):
+            with self.subTest(previous=previous):
+                self.assertEqual(self.findings(second=second, history=[previous]), [])
+                finding, = self.findings(second=second, history=[previous, baseline])
+                self.assertEqual(finding.procs, (parent,))
+                self.assertEqual(finding.zombies, ((10, 100),))
+
     def test_zombie_ignores_future_dated_entry(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="daemon")
         zombie = replace(self.procs[10], state="Z")
         history = [
-            {"time": 999900, "procs": {}, "zombies": ["10:100"]},
+            self.zombie_entry({"10:100": "20:100"}),
             {"time": 1000000 + 3 * 3600, "procs": {}, "zombies": []},
         ]
         finding, = self.findings(second={10: zombie, 20: parent}, history=history)
@@ -547,14 +566,14 @@ class DetectTest(DetectFixture):
         parent = replace(self.procs[10], pid=20, comm="daemon")
         zombie = replace(self.procs[10], state="Z")
         out_of_order = [
-            {"time": 999900, "procs": {}, "zombies": ["10:100"]},
+            self.zombie_entry({"10:100": "20:100"}),
             {"time": 999800, "procs": {}, "zombies": []},
         ]
         finding, = self.findings(second={10: zombie, 20: parent}, history=out_of_order)
         self.assertEqual(finding.rule, "zombie")
         cleared_newer = [
             {"time": 999900, "procs": {}, "zombies": []},
-            {"time": 999800, "procs": {}, "zombies": ["10:100"]},
+            self.zombie_entry({"10:100": "20:100"}, stamp=999800),
         ]
         self.assertEqual(
             self.findings(second={10: zombie, 20: parent}, history=cleared_newer),
@@ -731,7 +750,7 @@ class DetectTest(DetectFixture):
                 self.assertEqual(self.findings(first=samples, second=samples,
                                                config=config, history=history), [])
                 zombie = replace(self.procs[11], state="Z", ppid=proc.pid)
-                previous = [{"time": 999900, "procs": {}, "zombies": ["11:100"]}]
+                previous = [self.zombie_entry({"11:100": f"{proc.pid}:{proc.start_ticks}"})]
                 self.assertEqual(self.findings(second={**samples, 11: zombie},
                                                config=config, history=previous), [])
 
@@ -835,7 +854,7 @@ class DetectTest(DetectFixture):
         parent = replace(self.procs[10], pid=20, comm="daemon",
                          rss_kb=1200 * 1024, swap_kb=500 * 1024)
         zombie = replace(self.procs[10], pid=30, state="Z")
-        history = [{"time": 999900, "procs": {}, "zombies": ["30:100"]}]
+        history = [self.zombie_entry({"30:100": "20:100"})]
         for swap_kb, order in ((500 * 1024, ["zombie", "idle-clones"]),
                                (0, ["idle-clones", "zombie"])):
             with self.subTest(swap_kb=swap_kb):
@@ -849,7 +868,7 @@ class DetectTest(DetectFixture):
         grown = {10: proc}
         zombies = {20: parent, 10: replace(self.procs[10], state="Z")}
         growth = self.growth_history()
-        previous = [{"time": 999900, "procs": {}, "zombies": ["10:100"]}]
+        previous = [self.zombie_entry({"10:100": "20:100"})]
 
         def tagged(entries, token):
             return [{**entry, "boot_id": token} for entry in entries]
@@ -877,7 +896,7 @@ class DetectTest(DetectFixture):
             (previous, zombies),
             ([
                 {"time": 999800, "procs": {}, "zombies": [], "boot_id": "boot-fixture"},
-                {"time": 999900, "procs": {}, "zombies": ["10:100"], "boot_id": "other-boot"},
+                {**previous[0], "boot_id": "other-boot"},
             ], zombies),
         )
         for entries, second in ignored:
@@ -899,13 +918,12 @@ class DetectTest(DetectFixture):
         zombies = {20: parent, 10: replace(self.procs[10], state="Z")}
         growth_keys = {}
         zombie_keys = {}
+        zombie_scan = self.zombie_entry({"10:100": "20:100"})
         for boot_id in ("boot-a", "boot-b"):
             growth = [{**entry, "boot_id": boot_id} for entry in self.growth_history()]
             finding, = self.findings(second=grown, history=growth, boot_id=boot_id)
             growth_keys[boot_id] = finding.key
-            previous = [{
-                "time": 999900, "procs": {}, "zombies": ["10:100"], "boot_id": boot_id,
-            }]
+            previous = [{**zombie_scan, "boot_id": boot_id}]
             finding, = self.findings(second=zombies, history=previous, boot_id=boot_id)
             zombie_keys[boot_id] = finding.key
         self.assertEqual(growth_keys["boot-a"], "growth:boot-a:10:100")
@@ -918,7 +936,7 @@ class DetectTest(DetectFixture):
         self.assertEqual(finding.key, "growth:10:100")
         finding, = self.findings(
             second=zombies,
-            history=[{"time": 999900, "procs": {}, "zombies": ["10:100"]}],
+            history=[zombie_scan],
             boot_id=None,
         )
         self.assertEqual(finding.key, "zombie:20:100")
@@ -944,7 +962,8 @@ class DetectTest(DetectFixture):
             ]
             parent = replace(procs[pid], pid=20 + shift)
             zombies = {parent.pid: parent, pid: replace(procs[pid], state="Z")}
-            previous = [{"time": 999900, "procs": {}, "zombies": [identity], "boot_id": "b"}]
+            entry = self.zombie_entry({identity: f"{parent.pid}:{parent.start_ticks}"})
+            previous = [{**entry, "boot_id": "b"}]
             findings = [
                 *self.findings(first=procs, second=procs, boot_id="b"),
                 *self.findings(second=grown, history=growth, boot_id="b"),

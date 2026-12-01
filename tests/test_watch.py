@@ -683,9 +683,11 @@ class WatchTest(unittest.TestCase):
         self.assertEqual([entry["time"] for entry in history], [1000.0, 1900.0])
         self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
         self.assertEqual(history[0]["zombies"], ["30:200"])
+        self.assertEqual(history[0]["zombie_parents"], {})
 
     def test_history_records_second_scan_sizes_and_zombies(self) -> None:
         def change_processes(_interval: float) -> None:
+            write_proc(self.proc_root, {"pid": 20, "start_ticks": 50})
             write_proc(
                 self.proc_root,
                 {
@@ -724,6 +726,7 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["procs"]["10:100"], 448 * 1024)
         self.assertEqual(history[0]["zombies"], ["11:100", "30:200"])
+        self.assertEqual(history[0]["zombie_parents"], {"11:100": "20:50", "30:200": "20:50"})
 
     def test_history_keeps_entries_within_configured_hours(self) -> None:
         stamp = 200000.0
@@ -774,6 +777,7 @@ class WatchTest(unittest.TestCase):
             "time": 900,
             "procs": {},
             "zombies": ["30:200"],
+            "zombie_parents": {"30:200": "20:100"},
             "boot_id": "boot-fixture",
         }]), encoding="utf-8")
         notifier = _FakeNotifier()
@@ -829,6 +833,7 @@ class WatchTest(unittest.TestCase):
             "time": 900,
             "procs": {},
             "zombies": ["30:200"],
+            "zombie_parents": {"30:200": "20:100"},
             "boot_id": "previous-boot",
         }]), encoding="utf-8")
         notifier = _FakeNotifier()
@@ -987,6 +992,7 @@ class WatchTest(unittest.TestCase):
             "time": 900.0,
             "procs": {},
             "zombies": ["51:501", "52:502"],
+            "zombie_parents": {"51:501": "41:400", "52:502": "42:400"},
             "boot_id": "boot-fixture",
         }])
         cases = (
@@ -1460,6 +1466,7 @@ class WatchTest(unittest.TestCase):
                     "time": 900.0,
                     "procs": {},
                     "zombies": ["30:200"],
+                    "zombie_parents": {"30:200": "20:50"},
                     "boot_id": "boot-fixture",
                 }
             ]),

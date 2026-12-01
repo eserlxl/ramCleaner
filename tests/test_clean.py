@@ -1309,6 +1309,7 @@ class CleanRuleFilterTest(unittest.TestCase):
                     "time": 1000,
                     "procs": {},
                     "zombies": ["30:100"],
+                    "zombie_parents": {"30:100": "20:50"},
                     "boot_id": "boot-fixture",
                 }
             ]),

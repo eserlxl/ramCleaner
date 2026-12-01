@@ -16,29 +16,31 @@ def default_history_path() -> Path:
     return base / "ramcleaner" / "history.json"
 
 
+def _valid_identity(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9]+:[0-9]+", value) is not None
+
+
 def _valid_entry(entry: object) -> bool:
     if not isinstance(entry, dict):
         return False
     stamp = entry.get("time")
     procs = entry.get("procs")
     zombies = entry.get("zombies")
+    zombie_parents = entry.get("zombie_parents", {})
     boot_id = entry.get("boot_id")
     return (
         type(stamp) in (int, float)
         and math.isfinite(stamp)
         and isinstance(procs, dict)
         and all(
-            isinstance(key, str)
-            and re.fullmatch(r"[0-9]+:[0-9]+", key) is not None
-            and type(value) is int
-            and value >= 0
+            _valid_identity(key) and type(value) is int and value >= 0
             for key, value in procs.items()
         )
         and isinstance(zombies, list)
-        and all(
-            isinstance(key, str) and re.fullmatch(r"[0-9]+:[0-9]+", key) is not None
-            for key in zombies
-        )
+        and all(_valid_identity(key) for key in zombies)
+        and isinstance(zombie_parents, dict)
+        and zombie_parents.keys() <= set(zombies)
+        and all(_valid_identity(parent) for parent in zombie_parents.values())
         and (boot_id is None or (isinstance(boot_id, str) and boot_id != ""))
     )
 

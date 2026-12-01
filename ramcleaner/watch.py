@@ -327,18 +327,23 @@ def run_watch(
             cgroup_root=args_like.cgroup_root,
         )
 
+        # A zombie leader with live threads cannot be reaped yet.
+        zombie_parents = {
+            f"{proc.pid}:{proc.start_ticks}": procs.get(proc.ppid)
+            for proc in procs.values()
+            if proc.state == "Z" and proc.threads <= 1
+        }
         entry = {
             "time": stamp,
             "procs": {
                 f"{proc.pid}:{proc.start_ticks}": proc.rss_kb + proc.swap_kb
                 for proc in procs.values()
             },
-            "zombies": sorted(
-                f"{proc.pid}:{proc.start_ticks}"
-                for proc in procs.values()
-                # Match detect's zombie rule: a leader with live threads is not reapable yet.
-                if proc.state == "Z" and proc.threads <= 1
-            ),
+            "zombies": sorted(zombie_parents),
+            "zombie_parents": {
+                child: f"{parent.pid}:{parent.start_ticks}"
+                for child, parent in zombie_parents.items() if parent is not None
+            },
         }
         exit_code = 0
         if boot_id is not None:

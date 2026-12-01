@@ -245,21 +245,19 @@ def detect(
     usable = same_boot_history(history, boot_id)
     # A stamp ahead of now (the clock stepped back) must not hide the latest real scan.
     comparable = [entry for entry in usable if entry["time"] <= now]
-    previous_zombies = (
-        set(max(reversed(comparable), key=lambda entry: entry["time"])["zombies"])
-        if comparable
-        else set()
-    )
+    latest = max(reversed(comparable), key=lambda entry: entry["time"], default={})
+    previous_parents = latest.get("zombie_parents", {})
     zombies: dict[int, list[tuple[int, int]]] = {}
     for proc in eligible.values():
+        if proc.state != "Z" or proc.threads > 1:
+            continue
         parent = eligible.get(proc.ppid)
+        child_identity = f"{proc.pid}:{proc.start_ticks}"
         if (
-            proc.state == "Z"
-            and proc.threads <= 1
-            and f"{proc.pid}:{proc.start_ticks}" in previous_zombies
-            and parent is not None
+            parent is not None
             # A stopped or traced parent cannot reap until it is resumed.
             and parent.state not in ("Z", "X", "x", "T", "t")
+            and previous_parents.get(child_identity) == f"{parent.pid}:{parent.start_ticks}"
         ):
             zombies.setdefault(parent.pid, []).append((proc.pid, proc.start_ticks))
     for parent_pid, children in zombies.items():

@@ -229,7 +229,8 @@ class ReportTest(unittest.TestCase):
         )
         history = self.root / "history.json"
         contents = json.dumps([
-            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "boot-fixture"},
+            {"time": 1000, "procs": {}, "zombies": ["10:100"],
+             "zombie_parents": {"10:100": "20:100"}, "boot_id": "boot-fixture"},
         ])
         history.write_text(contents, encoding="utf-8")
         before = history.stat()
@@ -257,7 +258,8 @@ class ReportTest(unittest.TestCase):
         state_dir.mkdir()
         history = state_dir / "history.json"
         history.write_text(json.dumps([
-            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "boot-fixture"},
+            {"time": 1000, "procs": {}, "zombies": ["10:100"],
+             "zombie_parents": {"10:100": "20:100"}, "boot_id": "boot-fixture"},
         ]), encoding="utf-8")
         ignored_path = state_dir / "ignored.json"
         job = detect_module.job_key("zombie", scan_processes(proc_root=proc_root)[20])
@@ -314,7 +316,8 @@ class ReportTest(unittest.TestCase):
         )
         history = self.root / "history.json"
         history.write_text(json.dumps([
-            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "previous-boot"},
+            {"time": 1000, "procs": {}, "zombies": ["10:100"],
+             "zombie_parents": {"10:100": "20:100"}, "boot_id": "previous-boot"},
         ]), encoding="utf-8")
         stdout = io.StringIO()
         with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
@@ -400,7 +403,8 @@ class ReportTest(unittest.TestCase):
         )
         history = self.root / "history.json"
         history.write_text(json.dumps([
-            {"time": 1000, "procs": {}, "zombies": ["10:100"], "boot_id": "boot-fixture"},
+            {"time": 1000, "procs": {}, "zombies": ["10:100"],
+             "zombie_parents": {"10:100": "20:100"}, "boot_id": "boot-fixture"},
         ]), encoding="utf-8")
         argv = ["report", "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
                 "--interval", "0", "--history-file", str(history)]
@@ -2307,6 +2311,7 @@ class DetailsStopMethodTest(unittest.TestCase):
                     "time": 1000,
                     "procs": {},
                     "zombies": ["30:100"],
+                    "zombie_parents": {"30:100": "20:50"},
                     "boot_id": "boot-fixture",
                 }
             ]),

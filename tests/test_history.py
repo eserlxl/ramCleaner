@@ -26,7 +26,8 @@ class HistoryTest(unittest.TestCase):
             old = {"time": 1000, "procs": {"10:100": 50}, "zombies": []}
             stale = {"time": 6399, "procs": {"10:100": 90}, "zombies": []}
             boundary = {"time": 6400, "procs": {"10:100": 100}, "zombies": ["11:101"]}
-            current = {"time": 10000, "procs": {"10:100": 200}, "zombies": ["11:101"]}
+            current = {"time": 10000, "procs": {"10:100": 200}, "zombies": ["11:101"],
+                       "zombie_parents": {"11:101": "10:100"}}
             future = {"time": 10000 + 3 * 3600, "procs": {"12:100": 1}, "zombies": []}
             append_scan(path, old, keep_hours=1, now=1000)
             append_scan(path, stale, keep_hours=24, now=6399)
@@ -67,6 +68,9 @@ class HistoryTest(unittest.TestCase):
             '[{"time": 1, "procs": {"10:100": "bad"}, "zombies": []}]',
             '[{"time": NaN, "procs": {}, "zombies": []}]',
             '[{"time": 1, "procs": {}, "zombies": [null]}]',
+            '[{"time": 1, "procs": {}, "zombies": [], "zombie_parents": null}]',
+            '[{"time": 1, "procs": {}, "zombies": [], "zombie_parents": {"1:2": "3:4"}}]',
+            '[{"time": 1, "procs": {}, "zombies": ["1:2"], "zombie_parents": {"1:2": "3"}}]',
         )
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "history.json"
