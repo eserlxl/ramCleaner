@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import select
@@ -9,13 +10,15 @@ import signal
 import subprocess
 import time
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, is_growing, is_protected, remained_idle
+from ramcleaner.history import default_history_path
 from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
     _UNKNOWN_CGROUP,
@@ -43,6 +46,48 @@ class StopResult:
     still_alive: tuple[int, ...]
     skipped: tuple[tuple[int, str], ...]
     errors: tuple[tuple[int, str], ...] = ()
+
+
+def open_watch_lock(path: Path) -> TextIO:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path.open("a", encoding="utf-8")
+    except OSError as append_error:
+        # An existing lock file can still be flocked on a read-only filesystem.
+        try:
+            return path.open("r", encoding="utf-8")
+        except OSError:
+            raise append_error
+
+
+def _holds_lock(held_lock: TextIO | None, path: Path) -> bool:
+    try:
+        return held_lock is not None and os.path.samefile(held_lock.fileno(), path)
+    except FileNotFoundError:
+        return False
+
+
+def run_approved_stop(
+    stopper: Callable[..., StopResult],
+    finding: Finding,
+    config: Config,
+    *,
+    held_lock: TextIO | None = None,
+    **options: Any,
+) -> StopResult:
+    """Serialize target revalidation and execution across all of the user's histories."""
+    path = default_history_path().with_name("watch.lock")
+    with ExitStack() as stack:
+        try:
+            if not _holds_lock(held_lock, path):
+                lock_file = stack.enter_context(open_watch_lock(path))
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        except OSError as exc:
+            return StopResult(
+                finding.key, "skipped", (), (), (),
+                errors=tuple((pid, f"stop lock unavailable: {exc}") for pid in finding.pids),
+            )
+        return stopper(finding, config, **options)
 
 
 def _read_proc(proc_root: Path, pid: int) -> Proc | None:

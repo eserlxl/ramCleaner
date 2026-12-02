@@ -15,10 +15,12 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -1321,6 +1323,78 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(load_ignored(self.ignored_file), {})
         self.assertIn("Warning: cannot read ignored", stderr.getvalue())
         self.assertIn("denied", stderr.getvalue())
+
+    def test_overlapping_reviewers_run_one_stop_rule(self) -> None:
+        config = Config(stop_rules=(("context-mode/start", "fixture-stop"),), term_timeout=0)
+        rule_started = Event()
+        clean_waiting = Event()
+        exited = Event()
+        real_flock = fcntl.flock
+
+        def observe_flock(fd, operation):
+            if operation == fcntl.LOCK_EX:
+                try:
+                    return real_flock(fd, operation | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    self.assertTrue(rule_started.is_set(), "watch tried to reacquire its own lock")
+                    clean_waiting.set()
+            return real_flock(fd, operation)
+
+        def run_rule(argv, **kwargs):
+            rule_started.set()
+            self.assertTrue(clean_waiting.wait(5), "clean did not wait for the running rule")
+            exited.set()
+            return subprocess.CompletedProcess(argv, 0)
+
+        def pidfd_open(pid):
+            if exited.is_set():
+                raise ProcessLookupError(pid)
+            return pid
+
+        runner = Mock(side_effect=run_rule)
+        stopper = partial(
+            stop_finding,
+            pidfd_open=pidfd_open,
+            pidfd_ready=lambda fd: exited.is_set(),
+            send_signal=Mock(side_effect=AssertionError("unexpected signal")),
+            close=Mock(),
+            run=runner,
+        )
+        args = self._args()
+        histories = (
+            (self.root / "watch" / "history.json", self.root / "clean" / "history.json"),
+            (self.history_file, self.history_file),
+        )
+        with (
+            patch("fcntl.flock", observe_flock),
+            patch("ramcleaner.cli.os", wraps=os, getuid=lambda: 1000, geteuid=lambda: 1000),
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.load_config", return_value=config),
+            patch("ramcleaner.cli.stop_finding", stopper),
+            patch("builtins.input", return_value="y"),
+            redirect_stderr(io.StringIO()),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            for watch_history, clean_history in histories:
+                with self.subTest(watch_history=watch_history), redirect_stdout(io.StringIO()) as out:
+                    rule_started.clear()
+                    clean_waiting.clear()
+                    exited.clear()
+                    runner.reset_mock()
+                    args.history_file = watch_history
+                    watch = pool.submit(
+                        run_watch, args, config, notifier=_FakeNotifier("stop"), stopper=stopper,
+                    )
+                    self.assertTrue(rule_started.wait(5), "watch did not launch the rule")
+                    rc = main([
+                        "clean", "--interval", "0", "--proc-root", str(self.proc_root),
+                        "--cgroup-root", str(self.cgroup_root), "--history-file", str(clean_history),
+                    ])
+                    self.assertEqual(watch.result(timeout=5), 0)
+                    self.assertEqual(rc, 0)
+                    runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+                    skipped = ", ".join(f"{pid} (gone)" for pid in range(10, 15))
+                    self.assertIn(f"Skipped: {skipped}.", out.getvalue())
 
     def test_stop_action_calls_stopper_and_informs_and_reports_survivors(self) -> None:
         config = Config(term_timeout=7)

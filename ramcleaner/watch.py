@@ -15,7 +15,12 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from ramcleaner.actions import StopResult, stop_finding
+from ramcleaner.actions import (
+    StopResult,
+    open_watch_lock,
+    run_approved_stop,
+    stop_finding,
+)
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect, format_size
 from ramcleaner.history import (
@@ -331,16 +336,10 @@ def run_watch(
     state_dir = history_path.parent
     lock_path = state_dir / "watch.lock"
     try:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        lock_file = lock_path.open("a", encoding="utf-8")
-    except OSError as append_error:
-        # flock works on a read-only fd, so an unwritable state directory that already holds
-        # watch.lock still excludes concurrent runs; the state writes below report their failures.
-        try:
-            lock_file = lock_path.open("r", encoding="utf-8")
-        except OSError:
-            print(f"{_journal_prefix(_LOG_ERR)}cannot open watch.lock: {append_error}")
-            return 1
+        lock_file = open_watch_lock(lock_path)
+    except OSError as exc:
+        print(f"{_journal_prefix(_LOG_ERR)}cannot open watch.lock: {exc}")
+        return 1
 
     with lock_file:
         try:
@@ -523,9 +522,11 @@ def run_watch(
             if answers.get(finding.key, "") != "stop" or finding.rule == "other-user":
                 continue
             try:
-                result = stopper(
+                result = run_approved_stop(
+                    stopper,
                     finding,
                     config,
+                    held_lock=lock_file,
                     proc_root=args_like.proc_root,
                     cgroup_root=args_like.cgroup_root,
                 )

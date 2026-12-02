@@ -453,16 +453,29 @@ class CleanTest(unittest.TestCase):
         rule_result = StopResult(
             first.key, "rule: app stop", (), (11,), (), errors=((10, "pidfd unavailable"),),
         )
-        results = (
+        results = iter((
             rule_result,
             StopResult(first.key, "SIGTERM", (11,), (), ()),
             StopResult(second.key, "SIGTERM", (12,), (), ()),
-        )
+        ))
+        lock = self.root / "state" / "ramcleaner" / "watch.lock"
+
+        def approve(prompt: str) -> str:
+            if prompt.startswith("Send "):
+                with lock.open() as probe:
+                    fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return "y"
+
+        def stop_while_locked(*args, **kwargs):
+            with lock.open() as probe, self.assertRaises(BlockingIOError):
+                fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return next(results)
+
         with (
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
             patch("ramcleaner.cli.detect", return_value=[first, second]),
-            patch("builtins.input", side_effect=["y", "y", "y"]),
-            patch("ramcleaner.cli.stop_finding", side_effect=results) as stop,
+            patch("builtins.input", side_effect=approve),
+            patch("ramcleaner.cli.stop_finding", side_effect=stop_while_locked) as stop,
             redirect_stdout(io.StringIO()),
             redirect_stderr(io.StringIO()),
         ):

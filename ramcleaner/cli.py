@@ -16,7 +16,12 @@ from datetime import datetime
 from pathlib import Path
 
 from ramcleaner import __version__
-from ramcleaner.actions import match_stop_rule, stop_finding, stop_rule_preview
+from ramcleaner.actions import (
+    match_stop_rule,
+    run_approved_stop,
+    stop_finding,
+    stop_rule_preview,
+)
 from ramcleaner.config import (
     MAX_DURATION_HOURS,
     MAX_DURATION_SECONDS,
@@ -1046,7 +1051,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         ignored[finding.ignore_key] = outcome
                     break
                 if choice in ("y", "yes"):
-                    result = stop_finding(
+                    result = run_approved_stop(
+                        stop_finding,
                         finding,
                         config,
                         proc_root=args.proc_root,
@@ -1073,7 +1079,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                             if result.errors:
                                 # The follow-up only retries the rule's confirmed survivors.
                                 exit_code = 1
-                            result = stop_finding(
+                            result = run_approved_stop(
+                                stop_finding,
                                 dataclasses.replace(finding, pids=result.still_alive),
                                 config,
                                 proc_root=args.proc_root,
