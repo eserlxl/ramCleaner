@@ -867,9 +867,17 @@ class WatchTest(unittest.TestCase):
 
     def test_boot_id_omitted_when_unavailable(self) -> None:
         boot = self.proc_root / "sys/kernel/random/boot_id"
+        write_proc(self.proc_root, {"pid": 20, "comm": "daemon"})
+        previous = [
+            {"time": stamp, "boot_id": "boot-fixture", "procs": {"10:100": size_mb * 1024},
+             "exe_ids": {"10:100": exe_id(self.proc_root, 10)}, "zombies": ["30:200"],
+             "zombie_parents": {"30:200": "20:100"}}
+            for stamp, size_mb in ((600, 64), (700, 128), (800, 192), (900, 256))
+        ]
+        self.state_dir.mkdir(parents=True)
         for case in ("missing", "unreadable"):
             with self.subTest(case=case):
-                self.history_file.unlink(missing_ok=True)
+                self.history_file.write_text(json.dumps(previous), encoding="utf-8")
                 if boot.is_dir():
                     boot.rmdir()
                 elif boot.exists():
@@ -877,15 +885,17 @@ class WatchTest(unittest.TestCase):
                 if case == "unreadable":
                     boot.parent.mkdir(parents=True, exist_ok=True)
                     boot.mkdir()
-                notifier = _FakeNotifier("ignore")
+                notifier = _FakeNotifier("later")
                 with redirect_stdout(io.StringIO()):
                     rc = run_watch(
-                        self._args(), Config(), notifier=notifier, now=lambda: 1000.0
+                        self._args(), Config(min_growth_mb=128), notifier=notifier, now=lambda: 1000
                     )
                 self.assertEqual(rc, 0)
+                asked, = notifier.asked
+                self.assertEqual([finding.rule for finding in asked], ["idle-clones"])
                 history = load_history(self.history_file)
-                self.assertEqual(len(history), 1)
-                self.assertNotIn("boot_id", history[0])
+                self.assertEqual(len(history), len(previous) + 1)
+                self.assertNotIn("boot_id", history[-1])
 
     def test_suppression_window_and_expiry_pruning(self) -> None:
         config = Config(ignore_for_hours=2)

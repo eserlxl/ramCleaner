@@ -130,9 +130,9 @@ def _is_browser_child(proc: Proc) -> bool:
 
 
 def same_boot_history(history: list[dict], boot_id: str | None) -> list[dict]:
-    # Entries from another boot, or recorded before boot_id existed, must not supply samples.
+    # PIDs and start ticks can repeat across boots.
     if boot_id is None:
-        return history
+        return []
     return [entry for entry in history if entry.get("boot_id") == boot_id]
 
 
@@ -265,12 +265,8 @@ def detect(
         owner, _ = resolve_owner(parent.cgroup)
         ordered_children = tuple(sorted(children))
         # The key identifies the finding within one run.
-        if boot_id is None:
-            zombie_key = f"zombie:{parent.pid}:{parent.start_ticks}"
-        else:
-            zombie_key = f"zombie:{boot_id}:{parent.pid}:{parent.start_ticks}"
         findings.append(Finding(
-            key=zombie_key,
+            key=f"zombie:{boot_id}:{parent.pid}:{parent.start_ticks}",
             rule="zombie",
             owner_label=owner.label,
             pids=(parent.pid,),
@@ -304,12 +300,8 @@ def detect(
         if is_growing(proc, recorded, config):
             live_kb = proc.rss_kb + proc.swap_kb
             owner, _ = resolve_owner(proc.cgroup)
-            if boot_id is None:
-                growth_key = f"growth:{identity}"
-            else:
-                growth_key = f"growth:{boot_id}:{identity}"
             findings.append(Finding(
-                key=growth_key,
+                key=f"growth:{boot_id}:{identity}",
                 rule="growth",
                 owner_label=owner.label,
                 pids=(proc.pid,),

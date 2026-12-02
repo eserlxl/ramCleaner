@@ -572,12 +572,12 @@ class ActionsTest(unittest.TestCase):
 
     def _growth_finding(self, config: Config) -> Finding:
         history = [
-            {"time": stamp, "procs": {"10:100": size_mb * 1024},
+            {"time": stamp, "boot_id": "boot-fixture", "procs": {"10:100": size_mb * 1024},
              "exe_ids": {"10:100": self.procs[10].exe_id}, "zombies": []}
             for stamp, size_mb in enumerate((64, 128, 256, 319))
         ]
         finding, = detect(
-            {}, self.procs, config, 100000.0, 100, history, now=4.0,
+            {}, self.procs, config, 100000.0, 100, history, now=4.0, boot_id="boot-fixture",
             cgroup_root=self.cgroup_root,
         )
         return finding
@@ -1734,9 +1734,10 @@ class ActionsTest(unittest.TestCase):
             Config(),
             100000.0,
             100,
-            [{"time": 900.0, "procs": {}, "zombies": history_zombies,
+            [{"time": 900.0, "boot_id": "boot-fixture", "procs": {}, "zombies": history_zombies,
               "zombie_parents": dict.fromkeys(history_zombies, "20:50")}],
             now=1000.0,
+            boot_id="boot-fixture",
             cgroup_root=self.cgroup_root,
         )
         zombie_findings = [f for f in findings if f.rule == "zombie"]
