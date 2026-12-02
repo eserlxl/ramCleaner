@@ -331,6 +331,20 @@ class ConfigTest(unittest.TestCase):
                     ):
                         load_config(cfg_path)
 
+    def test_pressure_threshold_percentage_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value in (0, 100):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"min_memory_pressure = {value}\n", encoding="utf-8")
+                    self.assertEqual(load_config(cfg_path).min_memory_pressure, value)
+
+            cfg_path.write_text("min_memory_pressure = 101\n", encoding="utf-8")
+            with self.assertRaisesRegex(
+                ConfigError, "Expected integer <= 100 for key 'min_memory_pressure'"
+            ):
+                load_config(cfg_path)
+
     def test_duration_upper_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

@@ -455,6 +455,11 @@ class ProcscanTest(unittest.TestCase):
             )
             self.assertEqual(read_memory_pressure(proc_root), 12.75)
 
+            for value in (0.0, 100.0):
+                with self.subTest(value=value):
+                    pressure_file.write_text(f"some avg60={value:.2f}\n", encoding="utf-8")
+                    self.assertEqual(read_memory_pressure(proc_root), value)
+
             with patch.object(
                 Path, "read_text", autospec=True, side_effect=PermissionError("denied")
             ) as read_text:
@@ -470,6 +475,7 @@ class ProcscanTest(unittest.TestCase):
                 "some avg10=0.00 avg60=nan avg300=0.00 total=0\n",
                 "some avg10=0.00 avg60=inf avg300=0.00 total=0\n",
                 "some avg10=0.00 avg60=-1.00 avg300=0.00 total=0\n",
+                "some avg10=0.00 avg60=100.01 avg300=0.00 total=0\n",
             ):
                 with self.subTest(malformed=malformed):
                     pressure_file.write_text(malformed, encoding="utf-8")

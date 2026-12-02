@@ -37,6 +37,7 @@ _INT_MAXIMUMS = {
     "ignore_for_hours": MAX_DURATION_HOURS,
     # notify-send takes signed 32-bit milliseconds and the popup gets one extra minute.
     "ask_timeout_minutes": (2**31 - 1) // 60_000 - 1,
+    "min_memory_pressure": 100,
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify", "defer_when_idle"})

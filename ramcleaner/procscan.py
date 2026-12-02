@@ -254,9 +254,7 @@ def read_memory_pressure(proc_root: str | Path = "/proc") -> float | None:
                         value = float(token[6:])
                     except ValueError:
                         return None
-                    if not math.isfinite(value) or value < 0.0:
-                        return None
-                    return value
+                    return value if 0.0 <= value <= 100.0 else None
             return None
     return None
 
