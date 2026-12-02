@@ -83,6 +83,23 @@ def _parse_cmdline(raw: bytes) -> tuple[tuple[str, ...], tuple[bytes, ...]]:
     return tuple(part.decode("utf-8", errors="replace") for part in parts), tuple(parts)
 
 
+def _parse_comm(comm: str) -> tuple[str, bytes]:
+    raw = comm.encode("utf-8", errors="surrogateescape")
+    # Match text-mode stat reads when displaying the name.
+    display = raw.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return display.decode("utf-8", errors="replace"), raw
+
+
+def _fallback_exe_id(comm: bytes, cmdline: tuple[bytes, ...], state: str) -> str | None:
+    argv0 = cmdline[0] if cmdline else b""
+    # A dead process can retain its comm after releasing its executable and argv.
+    if not argv0 and (not comm or state in ("Z", "X", "x")):
+        return None
+    digest = hashlib.blake2b(comm + b"\0" + argv0, digest_size=16).digest()
+    # History accepts two decimal fields. A device number never has leading zeros.
+    return f"00:{int.from_bytes(digest, 'big')}"
+
+
 def _parse_cgroup(raw: bytes) -> str:
     # Only LF terminates a record. Other whitespace can be part of the pathname.
     for line in raw.split(b"\n"):
@@ -91,9 +108,9 @@ def _parse_cgroup(raw: bytes) -> str:
     return _UNKNOWN_CGROUP
 
 
-def _file_id(pid_fd: int, name: str) -> str | None:
+def _file_id(name: str | Path, *, dir_fd: int | None = None) -> str | None:
     try:
-        info = os.stat(name, dir_fd=pid_fd)
+        info = os.stat(name, dir_fd=dir_fd)
     except OSError:
         return None
     return f"{info.st_dev}:{info.st_ino}"
@@ -141,8 +158,8 @@ def scan_processes(
                 )
                 continue
 
-            exe_id = _file_id(pid_fd, "exe")
-            cwd_id = _file_id(pid_fd, "cwd")
+            exe_id = _file_id("exe", dir_fd=pid_fd)
+            cwd_id = _file_id("cwd", dir_fd=pid_fd)
             with open(
                 "stat", encoding="utf-8", errors="surrogateescape", newline="", opener=opener,
             ) as stat:
@@ -154,21 +171,14 @@ def scan_processes(
         finally:
             os.close(pid_fd)
 
-        comm_bytes = comm.encode("utf-8", errors="surrogateescape")
-        argv0 = cmdline_bytes[0] if cmdline_bytes else b""
-        # A dead process can retain its comm after releasing its executable and argv.
-        if exe_id is None and (argv0 or (comm_bytes and state not in ("Z", "X", "x"))):
-            digest = hashlib.blake2b(comm_bytes + b"\0" + argv0, digest_size=16).digest()
-            # History accepts two decimal fields. A device number never has leading zeros.
-            exe_id = f"00:{int.from_bytes(digest, 'big')}"
-
-        # Match text-mode stat reads when displaying the name.
-        display_comm = comm_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        comm, comm_bytes = _parse_comm(comm)
+        if exe_id is None:
+            exe_id = _fallback_exe_id(comm_bytes, cmdline_bytes, state)
         procs[pid] = Proc(
             pid=pid,
             ppid=ppid,
             state=state,
-            comm=display_comm.decode("utf-8", errors="replace"),
+            comm=comm,
             cmdline=cmdline,
             cmdline_bytes=cmdline_bytes,
             uid=real_uid,

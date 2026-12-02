@@ -23,9 +23,12 @@ from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
     _UNKNOWN_CGROUP,
     Proc,
+    _fallback_exe_id,
+    _file_id,
     _has_parent_component,
     _parse_cgroup,
     _parse_cmdline,
+    _parse_comm,
     _parse_stat,
     _parse_status,
     oomd_spared,
@@ -115,13 +118,13 @@ def run_approved_stop(
         return stopper(finding, config, **options)
 
 
-def _read_proc(proc_root: Path, pid: int) -> Proc | None:
+def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> Proc | None:
     entry = proc_root / str(pid)
     try:
-        stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
+        with (entry / "stat").open(encoding="utf-8", errors="surrogateescape", newline="") as stat:
+            pid_num, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
         cmdline, cmdline_bytes = _parse_cmdline((entry / "cmdline").read_bytes())
         status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
-        pid_num, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat_text)
     except (OSError, ValueError, IndexError):
         return None
     try:
@@ -133,6 +136,14 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
     except (ValueError, IndexError):
         parsed_uid, rss_kb, swap_kb, threads = None, 0, 0, -1
     uid = -1 if parsed_uid is None or parsed_uid < 0 else parsed_uid
+    comm, comm_bytes = _parse_comm(comm)
+    if scanned_exe_id is None:
+        exe_id = None
+    elif scanned_exe_id.startswith("00:"):
+        # Recheck the command bytes even if the executable link has become readable.
+        exe_id = _fallback_exe_id(comm_bytes, cmdline_bytes, state)
+    else:
+        exe_id = _file_id(entry / "exe")
     return Proc(
         pid=pid_num,
         ppid=ppid,
@@ -147,6 +158,7 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
         start_ticks=start_ticks,
         cgroup=cgroup,
         threads=threads,
+        exe_id=exe_id,
     )
 
 
@@ -302,14 +314,9 @@ def stop_finding(
             return "pid reused", ()
         if scanned.uid != caller_uid or current.uid != caller_uid:
             return "not permitted", ()
-        # The scanner prefixes command-derived identities with "00:".
-        if scanned.exe_id is not None and not scanned.exe_id.startswith("00:"):
-            try:
-                exe = (root / str(scanned.pid) / "exe").stat()
-            except OSError:
-                return _PROTECTION_UNVERIFIED, ()
-            if f"{exe.st_dev}:{exe.st_ino}" != scanned.exe_id:
-                return "pid reused", ()
+        if scanned.exe_id is not None and current.exe_id != scanned.exe_id:
+            reason = _PROTECTION_UNVERIFIED if current.exe_id is None else "pid reused"
+            return reason, ()
         # Report unmappable cgroups even if is_protected would short-circuit.
         if _has_parent_component(current.cgroup) or _has_parent_component(scanned.cgroup):
             return _PROTECTION_UNVERIFIED, ()
@@ -343,8 +350,9 @@ def stop_finding(
         pending: list[int] = []
         attempted = False
         for pid in candidates:
-            current = _read_proc(root, pid)
-            reason, children = check_target(scanned_by_pid[pid], current, sig)
+            scanned = scanned_by_pid[pid]
+            current = _read_proc(root, pid, scanned.exe_id)
+            reason, children = check_target(scanned, current, sig)
             if reason is None:
                 attempted = True
                 try:
@@ -385,7 +393,7 @@ def stop_finding(
                 close(pidfds.pop(pid))
                 skipped.append((pid, "not in scan"))
                 continue
-            current = _read_proc(root, pid)
+            current = _read_proc(root, pid, scanned.exe_id)
             reason, _ = check_target(scanned, current)
             if reason is not None:
                 close(pidfds.pop(pid))

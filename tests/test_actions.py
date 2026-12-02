@@ -638,6 +638,30 @@ class ActionsTest(unittest.TestCase):
         command_scan = replace(remaining, procs=(scan_processes(self.proc_root)[10],))
         self.assertEqual(self.stop(command_scan).stopped, (10,))
 
+    def test_changed_fallback_identity_blocks_stop(self) -> None:
+        for pid in self.finding.pids:
+            entry = self.proc_root / str(pid)
+            (entry / "exe").unlink()
+            stat = entry / "stat"
+            stat.write_bytes(stat.read_bytes().replace(b"(bun)", b"(bun\r\xff)"))
+        procs = scan_processes(self.proc_root)
+        finding = replace(self.finding, procs=(procs[10], procs[11]))
+        stat = self.proc_root / "10/stat"
+        stat.write_bytes(stat.read_bytes().replace(b"(bun\r\xff)", b"(bun\r\xfe)"))
+        self.assertEqual(procs[10].comm, scan_processes(self.proc_root)[10].comm)
+
+        blocked = self.stop(finding, Config(stop_rules=(("bun", "fixture-stop"),)))
+        self.assertEqual(
+            blocked.skipped, ((10, "pid reused"), (11, "rule skipped for unverified member")),
+        )
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+
+        direct = self.stop(finding)
+        self.assertEqual(direct.skipped, ((10, "pid reused"),))
+        self.assertEqual(direct.stopped, (11,))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+
     def _growth_finding(self, config: Config) -> Finding:
         history = [
             {"time": stamp, "boot_id": "boot-fixture", "procs": {"10:100": size_mb * 1024},
