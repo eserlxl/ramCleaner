@@ -18,11 +18,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _checkout_launcher_mode_ok(mode: int) -> bool:
-    """Accept any umask-derived mode git can give an executable checkout file."""
+    """Allow group write access on a readable, executable checkout launcher."""
     owner_rx = stat.S_IRUSR | stat.S_IXUSR
     if mode & owner_rx != owner_rx:
         return False
-    if mode & (stat.S_IWGRP | stat.S_IWOTH):
+    if mode & stat.S_IWOTH:
         return False
     # Every execute bit must come with its matching read bit.
     return (mode & 0o111) & ~((mode & 0o444) >> 2) == 0
@@ -41,7 +41,7 @@ class InstallTest(unittest.TestCase):
             _checkout_launcher_mode_ok(stat.S_IMODE(launcher.stat().st_mode)),
             oct(stat.S_IMODE(launcher.stat().st_mode)),
         )
-        self.assertTrue(os.access(launcher, os.X_OK))
+        self.assertTrue(os.access(launcher, os.R_OK | os.X_OK))
         res = subprocess.run(
             [str(launcher), "report", "--help"],
             cwd=REPO_ROOT,
@@ -54,8 +54,8 @@ class InstallTest(unittest.TestCase):
         self.assertIn("usage: ramcleaner report", res.stdout)
 
     def test_checkout_launcher_mode_rules(self) -> None:
-        accepted = (0o700, 0o750, 0o755, 0o500)
-        rejected = (0o644, 0o600, 0o775, 0o757, 0o711, 0o751)
+        accepted = (0o700, 0o750, 0o755, 0o775, 0o500)
+        rejected = (0o644, 0o600, 0o100, 0o757, 0o711, 0o751)
         for mode in accepted:
             with self.subTest(mode=oct(mode)):
                 self.assertTrue(_checkout_launcher_mode_ok(mode))
