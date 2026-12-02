@@ -157,6 +157,42 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_uninstall_preserves_linked_checkout(self) -> None:
+        home = "/home/someone"
+        prefix = f"{home}/.local"
+        for linked_dir in (".", "ramcleaner"):
+            with self.subTest(linked_dir=linked_dir), tempfile.TemporaryDirectory() as tmp:
+                checkout = Path(tmp) / "checkout"
+                originals = {
+                    checkout / "ramcleaner/cli.py": b"# uncommitted CLI edit\n",
+                    checkout / "ramcleaner/__init__.py": b"# uncommitted package edit\n",
+                    checkout / "ramcleaner/__pycache__/sentinel": b"\x00cache\xff",
+                    checkout / "config.example.toml": b"# local example\n",
+                }
+                for path, content in originals.items():
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(content)
+
+                staged_prefix = Path(f"{tmp}{prefix}")
+                link = staged_prefix / "lib/ramcleaner" / linked_dir
+                link.parent.mkdir(parents=True)
+                link.symlink_to(checkout / linked_dir, target_is_directory=True)
+                launcher = staged_prefix / "bin/ramcleaner"
+                launcher.parent.mkdir()
+                launcher.touch()
+
+                result = subprocess.run(
+                    ["make", "uninstall", f"DESTDIR={tmp}", f"PREFIX={prefix}",
+                     f"LIBDIR={prefix}/lib/ramcleaner/"],
+                    cwd=REPO_ROOT, env={**self._clean_env(), "HOME": home},
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(os.path.lexists(link), link)
+                self.assertFalse(os.path.lexists(launcher), launcher)
+                for path, content in originals.items():
+                    self.assertEqual(path.read_bytes(), content, path)
+
     def test_install_preserves_service_symlink_target(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             destdir = Path(tmp) / "stage"

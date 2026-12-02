@@ -43,13 +43,25 @@ install:
 uninstall:
 	@python3 -c 'import os, sys; name = next((n for n in ("BINDIR", "PREFIX", "LIBDIR", "USERUNITDIR") if not os.path.isabs(os.environ[n])), None); hint = " (systemd ExecStart)" if name == "BINDIR" else ""; sys.exit(f"Error: {name} ({os.environ[name]}) must be an absolute path{hint}" if name else 0)'
 	@$(check_libdir)
-	rm -f $(patsubst %,"$$DESTDIR$$LIBDIR/%",$(PY_FILES))
-	rm -rf "$$DESTDIR$$LIBDIR/ramcleaner/__pycache__"
-	rm -f "$$DESTDIR$$BINDIR/ramcleaner"
-	rm -f "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
-	rm -f "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
-	if $(split_prefix); then rm -f "$$DESTDIR$$LIBDIR/config.example.toml"; fi
-	-rmdir "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$LIBDIR" 2>/dev/null || true
+	# A trailing slash would make test -L follow a directory symlink.
+	set -e; \
+	libdir=$$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]))' "$$DESTDIR$$LIBDIR"); \
+	pkgdir="$$libdir/ramcleaner"; \
+	if test -L "$$libdir"; then \
+		rm -f -- "$$libdir"; \
+	elif test -L "$$pkgdir"; then \
+		rm -f -- "$$pkgdir"; \
+	else \
+		rm -f -- $(patsubst %,"$$libdir/%",$(PY_FILES)); \
+		rm -rf -- "$$pkgdir/__pycache__"; \
+	fi; \
+	rm -f "$$DESTDIR$$BINDIR/ramcleaner"; \
+	rm -f "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"; \
+	rm -f "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"; \
+	if test -d "$$libdir"; then \
+		if $(split_prefix); then rm -f -- "$$libdir/config.example.toml"; fi; \
+		rmdir -- "$$pkgdir" "$$libdir" 2>/dev/null || true; \
+	fi
 	-rmdir "$$DESTDIR$$PREFIX/share/ramcleaner"
 
 test:
