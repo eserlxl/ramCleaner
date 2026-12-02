@@ -10,6 +10,8 @@ PY_FILES := $(wildcard ramcleaner/*.py)
 # ramcleaner check looks for shared data two directories above LIBDIR.
 split_prefix = ! test "$$DESTDIR$$PREFIX" -ef "$$DESTDIR$$LIBDIR/../.."
 check_libdir = python3 -c 'import os, sys; exp = os.path.normpath(os.path.join(sys.argv[1], "..", "lib", "ramcleaner")); act = os.path.normpath(sys.argv[2]); sys.exit(0 if act == exp else f"Error: LIBDIR ({act}) must be {exp} relative to BINDIR ({sys.argv[1]})")' "$$BINDIR" "$$LIBDIR"
+# A trailing slash would make test -L follow a directory symlink.
+staged_libdir = $$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]))' "$$DESTDIR$$LIBDIR")
 
 .PHONY: install uninstall test check-package lint
 
@@ -24,6 +26,14 @@ install:
 	@python3 -c 'import os, sys; name = next((n for n in ("BINDIR", "PREFIX", "LIBDIR", "USERUNITDIR") if not os.path.isabs(os.environ[n])), None); hint = " (systemd ExecStart)" if name == "BINDIR" else ""; sys.exit(f"Error: {name} ({os.environ[name]}) must be an absolute path{hint}" if name else 0)'
 	@python3 -c 'import sys; b = sys.argv[1]; bad = any(c.isspace() or c in "\"\x27\\%" or ord(c) < 32 or ord(c) == 127 for c in b); sys.exit(f"Error: BINDIR ({b}) must not contain whitespace, quotes, backslash, % or control characters (systemd ExecStart)" if bad else 0)' "$$BINDIR"
 	@$(check_libdir)
+	@set -e; \
+	libdir=$(staged_libdir); \
+	for dir in "$$libdir" "$$libdir/ramcleaner"; do \
+		if test -L "$$dir"; then \
+			printf 'Error: refusing to install through symlink %s\n' "$$dir" >&2; \
+			exit 1; \
+		fi; \
+	done
 	install -d "$$DESTDIR$$BINDIR" "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$USERUNITDIR" "$$DESTDIR$$PREFIX/share/ramcleaner"
 	install -m 644 $(PY_FILES) "$$DESTDIR$$LIBDIR/ramcleaner/"
 	install -m 644 config.example.toml "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
@@ -43,9 +53,8 @@ install:
 uninstall:
 	@python3 -c 'import os, sys; name = next((n for n in ("BINDIR", "PREFIX", "LIBDIR", "USERUNITDIR") if not os.path.isabs(os.environ[n])), None); hint = " (systemd ExecStart)" if name == "BINDIR" else ""; sys.exit(f"Error: {name} ({os.environ[name]}) must be an absolute path{hint}" if name else 0)'
 	@$(check_libdir)
-	# A trailing slash would make test -L follow a directory symlink.
 	set -e; \
-	libdir=$$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]))' "$$DESTDIR$$LIBDIR"); \
+	libdir=$(staged_libdir); \
 	pkgdir="$$libdir/ramcleaner"; \
 	if test -L "$$libdir"; then \
 		rm -f -- "$$libdir"; \

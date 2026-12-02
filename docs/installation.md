@@ -44,6 +44,8 @@ sudo make install PREFIX=/usr/local
 | `check-package` | Runs the same suite under `env -i` with only `PATH`, `HOME=/nonexistent`, and `LC_ALL=C`, as the package build's `check()` does. |
 | `lint` | Runs `ruff check --target-version py311 ramcleaner tests bin/ramcleaner`, which also rejects syntax newer than Python 3.11. |
 
+If `$(DESTDIR)$(LIBDIR)` or its `ramcleaner` child is a symlink, `make install` reports the link and stops before creating directories or copying files. This protects uncommitted edits in a linked checkout during upgrades.
+
 When `BINDIR` and `LIBDIR` use a different base from `PREFIX`, `make install` also copies the example to `$(DESTDIR)$(LIBDIR)/config.example.toml` so `ramcleaner check` can find it. `make uninstall` removes both copies.
 
 ## Arch Linux package

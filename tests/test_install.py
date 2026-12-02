@@ -157,11 +157,18 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_install_preserves_linked_checkout(self) -> None:
+        self._check_linked_checkout("install")
+
     def test_uninstall_preserves_linked_checkout(self) -> None:
+        self._check_linked_checkout("uninstall")
+
+    def _check_linked_checkout(self, make_target: str) -> None:
         home = "/home/someone"
         prefix = f"{home}/.local"
         for linked_dir in (".", "ramcleaner"):
             with self.subTest(linked_dir=linked_dir), tempfile.TemporaryDirectory() as tmp:
+                # The install source is REPO_ROOT, separate from this edited checkout.
                 checkout = Path(tmp) / "checkout"
                 originals = {
                     checkout / "ramcleaner/cli.py": b"# uncommitted CLI edit\n",
@@ -179,17 +186,27 @@ class InstallTest(unittest.TestCase):
                 link.symlink_to(checkout / linked_dir, target_is_directory=True)
                 launcher = staged_prefix / "bin/ramcleaner"
                 launcher.parent.mkdir()
-                launcher.touch()
+                launcher_content = b"#!/bin/sh\nexit 42\n"
+                launcher.write_bytes(launcher_content)
+                launcher.chmod(0o755)
 
                 result = subprocess.run(
-                    ["make", "uninstall", f"DESTDIR={tmp}", f"PREFIX={prefix}",
+                    ["make", make_target, f"DESTDIR={tmp}", f"PREFIX={prefix}",
                      f"LIBDIR={prefix}/lib/ramcleaner/"],
                     cwd=REPO_ROOT, env={**self._clean_env(), "HOME": home},
                     capture_output=True, text=True, check=False,
                 )
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertFalse(os.path.lexists(link), link)
-                self.assertFalse(os.path.lexists(launcher), launcher)
+                if make_target == "install":
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(f"symlink {link}\n", result.stderr)
+                    self.assertEqual(link.readlink(), checkout / linked_dir)
+                    self.assertEqual(launcher.read_bytes(), launcher_content)
+                    self.assertTrue(os.access(launcher, os.X_OK))
+                    self.assertFalse((staged_prefix / "share/ramcleaner").exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertFalse(os.path.lexists(link), link)
+                    self.assertFalse(os.path.lexists(launcher), launcher)
                 for path, content in originals.items():
                     self.assertEqual(path.read_bytes(), content, path)
 
