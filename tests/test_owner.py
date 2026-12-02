@@ -472,6 +472,22 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(by_cg[app_cg].ram_bytes, 300 * mib)
         self.assertEqual(by_cg[app_cg].swap_bytes, 50 * mib)
 
+    def test_mixed_root_and_cycle_picks_heavy_component(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, cgroup_root = build_tree(
+                tmp,
+                [
+                    {"pid": 10, "ppid": 1, "rss_kb": 1},
+                    {"pid": 30, "ppid": 20, "rss_kb": 1024},
+                    {"pid": 20, "ppid": 30, "swap_kb": 1024},
+                ],
+            )
+            procs = scan_processes(proc_root)
+            for pids in ((10, 30, 20), (20, 30, 10)):
+                with self.subTest(pids=pids):
+                    (usage,) = group_by_owner([procs[pid] for pid in pids], cgroup_root)
+                    self.assertEqual(usage.held_by.pid, 20)
+
     def test_cyclic_ppid_chain_terminates_and_picks_heaviest_holder(self) -> None:
         cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foo-1.scope"
         cases = (

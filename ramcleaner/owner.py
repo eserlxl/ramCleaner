@@ -159,16 +159,22 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
 
 
 def _pick_held_by(members: list[Proc]) -> Proc:
-    by_pid = {p.pid: p for p in members}
+    remaining = {p.pid: p for p in members}
     children: dict[int, list[Proc]] = {p.pid: [] for p in members}
     roots: list[Proc] = []
     for p in members:
-        if p.ppid in by_pid and p.ppid != p.pid:
+        if p.ppid in remaining and p.ppid != p.pid:
             children[p.ppid].append(p)
         else:
             roots.append(p)
-    if not roots:
-        roots = list(members)
+
+    # Members unreachable from any root compete as they would in a purely cyclic group.
+    pending = roots.copy()
+    while pending:
+        p = pending.pop()
+        if remaining.pop(p.pid, None) is not None:
+            pending.extend(children[p.pid])
+    candidates = [*roots, *remaining.values()]
 
     def subtree_kb(root: Proc, excluded: set[int] | frozenset[int] = frozenset()) -> int:
         total = 0
@@ -183,7 +189,7 @@ def _pick_held_by(members: list[Proc]) -> Proc:
             stack.extend(children.get(cur.pid, ()))
         return total
 
-    held = max(roots, key=lambda r: (subtree_kb(r), r.rss_kb + r.swap_kb, -r.pid))
+    held = max(candidates, key=lambda r: (subtree_kb(r), r.rss_kb + r.swap_kb, -r.pid))
     visited: set[int] = set()
     # A tab's shell or a daemon's supervisor is the root but holds little itself:
     # follow the child that holds most of the subtree down to the real holder.
