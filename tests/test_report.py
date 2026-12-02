@@ -1252,6 +1252,7 @@ class CheckTest(unittest.TestCase):
         enabled: str | Exception | None = None,
         monotonic: Callable[[], float] = time.monotonic,
         session_which: Callable[..., str | None] | None = None,
+        notify_results: dict[str, tuple[int, str]] | None = None,
     ) -> tuple[int, str]:
         if enabled is not None:
             timer_enabled = enabled
@@ -1286,10 +1287,12 @@ class CheckTest(unittest.TestCase):
         def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
             self.calls.append(argv)
             if len(argv) > 1 and argv[1] == "--help":
+                self.assertEqual(kwargs["timeout"], 5)
                 if isinstance(notify_help, Exception):
                     raise notify_help
+                status, output = (notify_results or {}).get(argv[0], (0, notify_help))
                 return subprocess.CompletedProcess(
-                    argv, 0, stdout=notify_help, stderr=""
+                    argv, status, stdout=output, stderr=""
                 )
             if argv[2] == "show-environment":
                 if isinstance(environment, Exception):
@@ -1781,6 +1784,35 @@ class CheckTest(unittest.TestCase):
         self.assertIn("notify-send: /usr/bin/notify-send\n", out)
         self.assertNotIn("error:", out)
         self.assertNotIn("warning:", out)
+
+    def test_notify_capability_checks_both_paths(self) -> None:
+        shell = "/usr/bin/notify-send"
+        manager = str(self.root / "bin" / "notify-send")
+        rc, out = self._check(
+            environment="PATH=/usr/bin\n",
+            notify_results={shell: (1, "--action")},
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn(f"notify-send: {shell} (warning: cannot probe --action support)\n", out)
+        self.assertEqual([argv[0] for argv in self.calls if argv[1:] == ["--help"]], [shell])
+
+        for status, output, message, expected_rc in (
+            (0, "Usage: notify-send", "error: no --action support", 1),
+            (1, "--action", "warning: cannot probe --action support", 0),
+        ):
+            with self.subTest(manager_status=status):
+                self.calls.clear()
+                rc, out = self._check(
+                    environment="PATH=bin\n",
+                    service=f"{SERVICE_FINISHED}WorkingDirectory={self.root}\n",
+                    notify_results={manager: (status, output)},
+                )
+                self.assertEqual(rc, expected_rc)
+                self.assertIn(f"notify-send: {shell}\n", out)
+                self.assertIn(f"session: notify-send: {manager} ({message}", out)
+                self.assertEqual(
+                    [argv[0] for argv in self.calls if argv[1:] == ["--help"]], [shell, manager],
+                )
 
     def test_notify_send_probe_failure_only_warns(self) -> None:
         for probe_error in (

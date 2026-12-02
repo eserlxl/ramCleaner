@@ -432,11 +432,12 @@ def _check_setup(
                 print(f"config:   {field.name} = {_escape_unprintable(repr(value))}")
         _print_history_state(config, proc_root=proc_root)
 
-    notify_send = which("notify-send")
-    if notify_send:
+    def check_notify_actions(path: str, label: str) -> None:
+        nonlocal failed
+        line = f"{label}: {_escape_unprintable(path)}"
         try:
             completed = run(
-                [notify_send, "--help"],
+                [path, "--help"],
                 capture_output=True,
                 text=True,
                 errors="replace",
@@ -444,16 +445,21 @@ def _check_setup(
                 check=False,
             )
         except (OSError, ValueError, subprocess.TimeoutExpired):
-            print(f"notify-send: {notify_send} (warning: cannot probe --action support)")
+            completed = None
+        if completed is None or completed.returncode != 0:
+            print(f"{line} (warning: cannot probe --action support)")
+        elif "--action" not in completed.stdout:
+            print(
+                f"{line} (error: no --action support; "
+                "watch cannot show Stop, Later, Hide... or Details...)"
+            )
+            failed = True
         else:
-            if completed.returncode == 0 and "--action" not in completed.stdout:
-                print(
-                    f"notify-send: {notify_send} (error: no --action support; "
-                    "watch cannot show Stop, Later, Hide... or Details...)"
-                )
-                failed = True
-            else:
-                print(f"notify-send: {notify_send}")
+            print(line)
+
+    notify_send = which("notify-send")
+    if notify_send:
+        check_notify_actions(notify_send, "notify-send")
     else:
         print("notify-send: missing (required: watch cannot show notifications)")
         failed = True
@@ -483,9 +489,11 @@ def _check_setup(
             _print_session_paths(session)
             if "PATH" in session:
                 directory = service.get("WorkingDirectory", "") if service_error is None else None
-                _check_session_executables(
+                session_notify_send = _check_session_executables(
                     session, directory, config, notify_send, zenity, which
                 )
+                if session_notify_send and not _same_executable(notify_send, session_notify_send):
+                    check_notify_actions(session_notify_send, "session: notify-send")
         try:
             completed = run(
                 ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
@@ -608,6 +616,15 @@ def _print_session_paths(session: dict[str, str]) -> None:
             )
 
 
+def _same_executable(first: str, second: str) -> bool:
+    if first == second:
+        return True
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
 def _check_session_executables(
     session: dict[str, str],
     working_directory: str | None,
@@ -615,7 +632,8 @@ def _check_session_executables(
     notify_send: str | None,
     zenity: str | None,
     which,
-) -> None:
+) -> str | None:
+    """Check the session PATH and return its notify-send executable when found."""
     # None marks a failed probe. An empty setting or "~" selects the user's home.
     cwd = (working_directory or "").removeprefix("-")
     if working_directory is not None and cwd in ("", "~"):
@@ -624,27 +642,30 @@ def _check_session_executables(
     directories = session_path.split(os.pathsep)
     absolute_search_path = all(os.path.isabs(entry) for entry in directories)
 
-    def check(exe: str) -> None:
+    def check(exe: str) -> str | None:
         if os.path.dirname(exe):
             lookup = os.path.join(cwd, exe)
             if not os.path.isabs(lookup):
-                return
+                return None
             found = which(lookup, path=session_path)
         elif absolute_search_path:
             found = which(exe, path=session_path)
         elif os.path.isabs(cwd):
-            found = any(
-                which(os.path.join(cwd, entry, exe), path=session_path) for entry in directories
-            )
+            found = None
+            for entry in directories:
+                found = which(os.path.join(cwd, entry, exe), path=session_path)
+                if found:
+                    break
         else:
             # A failed service probe leaves cwd-dependent searches unresolved.
-            return
+            return None
         if not found:
             print(
                 f"session: {_escape_unprintable(exe)} not found on the systemd user "
                 "session PATH (warning: set PATH in ~/.config/environment.d/ or use "
                 "an absolute path)"
             )
+        return found
 
     if config is not None:
         for _, command in config.stop_rules:
@@ -654,9 +675,10 @@ def _check_session_executables(
                 continue
             if tokens:
                 check(tokens[0])
-    for name, shell_found in (("notify-send", notify_send), ("zenity", zenity)):
-        if shell_found:
-            check(name)
+    session_notify_send = check("notify-send") if notify_send else None
+    if zenity:
+        check("zenity")
+    return session_notify_send
 
 
 def _service_properties(run) -> tuple[dict[str, str], str | None]:
