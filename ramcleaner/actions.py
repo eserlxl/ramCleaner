@@ -63,11 +63,26 @@ def open_watch_lock(path: Path) -> TextIO:
             raise append_error
 
 
-def _holds_lock(held_lock: TextIO | None, path: Path) -> bool:
+def _lock_default_state(stack: ExitStack, held_lock: TextIO | None) -> None:
+    path = default_history_path().with_name("watch.lock")
+    held = os.fstat(held_lock.fileno()) if held_lock is not None else None
     try:
-        return held_lock is not None and os.path.samefile(held_lock.fileno(), path)
+        if held is not None and os.path.samestat(held, path.stat()):
+            return
     except FileNotFoundError:
-        return False
+        pass
+
+    lock_file = stack.enter_context(open_watch_lock(path))
+    flags = fcntl.LOCK_EX
+    if held is not None:
+        target = os.fstat(lock_file.fileno())
+        # The path may have changed between stat and open.
+        if os.path.samestat(held, target):
+            return
+        # Waiting for an earlier lock could deadlock a watch that needs ours.
+        if (target.st_dev, target.st_ino) < (held.st_dev, held.st_ino):
+            flags |= fcntl.LOCK_NB
+    fcntl.flock(lock_file.fileno(), flags)
 
 
 def _lock_session_stops(stack: ExitStack) -> None:
@@ -103,12 +118,9 @@ def run_approved_stop(
     **options: Any,
 ) -> StopResult:
     """Hold the state and available session locks through revalidation and execution."""
-    path = default_history_path().with_name("watch.lock")
     with ExitStack() as stack:
         try:
-            if not _holds_lock(held_lock, path):
-                lock_file = stack.enter_context(open_watch_lock(path))
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            _lock_default_state(stack, held_lock)
             _lock_session_stops(stack)
         except OSError as exc:
             return StopResult(

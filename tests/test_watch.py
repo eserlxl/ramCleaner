@@ -1524,6 +1524,61 @@ class WatchTest(unittest.TestCase):
                     skipped = ", ".join(f"{pid} (gone)" for pid in range(10, 15))
                     self.assertIn(f"Skipped: {skipped}.", out.getvalue())
 
+    def test_crossed_watch_locks_finish(self) -> None:
+        context = get_context("fork")
+        scans_ready = context.Barrier(2, timeout=5)
+        config = Config(stop_rules=(("context-mode/start", "fixture-stop"),), term_timeout=0)
+
+        class ReviewerNotifier(_FakeNotifier):
+            def ask(self, findings, timeout_s=600, *, on_hide=None):
+                scans_ready.wait()
+                return super().ask(findings, timeout_s, on_hide=on_hide)
+
+        def lock_id(state_dir: Path) -> tuple[int, int]:
+            info = (state_dir / "watch.lock").stat()
+            return info.st_dev, info.st_ino
+
+        def review(scan_dir: Path, default_dir: Path) -> None:
+            args = self._args()
+            args.history_file = scan_dir / "history.json"
+            runner = Mock(return_value=SimpleNamespace(returncode=0))
+            stopper = partial(
+                stop_finding, pidfd_open=lambda pid: pid, pidfd_ready=lambda fd: runner.called,
+                send_signal=Mock(side_effect=AssertionError("unexpected signal")),
+                close=Mock(), run=runner,
+            )
+            with (
+                patch.dict(os.environ, XDG_STATE_HOME=str(default_dir.parent)),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                rc = run_watch(args, config, notifier=ReviewerNotifier("stop"), stopper=stopper)
+
+            if lock_id(scan_dir) > lock_id(default_dir):
+                self.assertEqual(rc, 1, out.getvalue())
+                self.assertIn("stop lock unavailable", out.getvalue())
+                runner.assert_not_called()
+            else:
+                self.assertEqual(rc, 0, out.getvalue())
+                runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+
+        other = self.root / "other" / "ramcleaner"
+        reviewers = (
+            context.Process(target=review, args=(self.state_dir, other)),
+            context.Process(target=review, args=(other, self.state_dir)),
+        )
+        try:
+            for reviewer in reviewers:
+                reviewer.start()
+            for reviewer in reviewers:
+                reviewer.join(5)
+                self.assertIsNotNone(reviewer.exitcode, "crossed watch locks deadlocked")
+                self.assertEqual(reviewer.exitcode, 0)
+        finally:
+            for reviewer in reviewers:
+                if reviewer.is_alive():
+                    reviewer.kill()
+                    reviewer.join(5)
+
     def test_approvals_share_runtime_lock_across_state_homes(self) -> None:
         runtime = self.root / "runtime"
         runtime.mkdir(mode=0o700)
