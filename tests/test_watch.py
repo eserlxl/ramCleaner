@@ -64,14 +64,20 @@ class _FakeNotifier:
         self.timeouts: list[int] = []
         self.informed: list[tuple[str, str]] = []
 
-    def ask(self, findings: list[Finding], timeout_s: int = 600) -> dict[str, str]:
+    def ask(
+        self, findings: list[Finding], timeout_s: int = 600, *, on_hide=None
+    ) -> dict[str, str]:
         self.asked.append(list(findings))
         self.timeouts.append(timeout_s)
-        if isinstance(self.answers, str):
-            return {finding.key: self.answers for finding in findings}
-        return {
-            finding.key: self.answers.get(finding.key, "") for finding in findings
-        }
+        answers = {}
+        for finding in findings:
+            answer = (
+                self.answers if isinstance(self.answers, str) else self.answers.get(finding.key, "")
+            )
+            answers[finding.key] = answer
+            if on_hide is not None and answer in notify_module._HIDE_CHOICES:
+                on_hide(finding, answer)
+        return answers
 
     def inform(self, summary: str, body: str = "") -> None:
         self.informed.append((summary, body))
@@ -1010,6 +1016,50 @@ class WatchTest(unittest.TestCase):
             "boot-fixture",
         )
         self.assertEqual(json.loads(self.ignored_file.read_text(encoding="utf-8")), {})
+
+    def test_explicit_hide_survives_pending_popup(self) -> None:
+        chosen = Finding("chosen", "growth", "worker", (41,), 1024, 0, "growing", job="shared")
+        sibling = dataclasses.replace(chosen, key="pending", pids=(42,))
+        noon = 12 * 3600.0
+        ten_past = noon + 10 * 60
+        expected = {"shared": noon + 3600}
+
+        def run_case(*, interrupt: bool) -> int:
+            now = Mock(return_value=noon - 60)
+            pending_popup = _FakePopen([], finish_at=ten_past)
+            popups = (pending_popup, _FakePopen([], stdout_text="hide\n"))
+
+            def choose_one_hour(argv, timeout_s):
+                now.return_value = noon
+                return subprocess.CompletedProcess(argv, 0, "1 hour\n", "")
+
+            def wait(_seconds: float) -> None:
+                self.assertIsNone(pending_popup.poll())
+                self.assertEqual(load_ignored(self.ignored_file), expected)
+                if interrupt:
+                    raise KeyboardInterrupt
+                now.return_value = ten_past
+
+            with (
+                patch("ramcleaner.watch.detect", return_value=[sibling, chosen]),
+                patch("ramcleaner.notify.subprocess.Popen", side_effect=popups),
+                patch.object(notify_module, "time", SimpleNamespace(monotonic=now, sleep=wait)),
+                redirect_stdout(io.StringIO()),
+            ):
+                return run_watch(
+                    self._args(),
+                    Config(ask_timeout_minutes=20),
+                    notifier=NotifySend(dialog_runner=choose_one_hour),
+                    now=now,
+                )
+
+        with self.assertRaises(KeyboardInterrupt):
+            run_case(interrupt=True)
+        self.assertEqual(load_ignored(self.ignored_file), expected)
+
+        self.ignored_file.unlink()
+        self.assertEqual(run_case(interrupt=False), 0)
+        self.assertEqual(load_ignored(self.ignored_file), expected)
 
     def test_explicit_hide_survives_same_job_dismissal(self) -> None:
         # Two zombie parents share one job key. The heavier one is asked first.
@@ -2270,7 +2320,9 @@ class WatchTest(unittest.TestCase):
         concurrent: dict[str, object] = {}
 
         class _ConcurrentNotifier(_FakeNotifier):
-            def ask(self, findings: list[Finding], timeout_s: int = 600) -> dict[str, str]:
+            def ask(
+                self, findings: list[Finding], timeout_s: int = 600, *, on_hide=None
+            ) -> dict[str, str]:
                 # While the first run holds its read-only lock, a second run must be excluded.
                 stderr = io.StringIO()
                 inner_notifier = _FakeNotifier("stop")
@@ -2283,7 +2335,7 @@ class WatchTest(unittest.TestCase):
                         fcntl.flock(probe.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         concurrent["probe_blocked"] = True
-                return super().ask(findings, timeout_s)
+                return super().ask(findings, timeout_s, on_hide=on_hide)
 
         notifier = _ConcurrentNotifier("stop")
         stopper = _FakeStopper()
@@ -2894,7 +2946,9 @@ class WatchTest(unittest.TestCase):
         previous_handler = signal.getsignal(signal.SIGTERM)
 
         class _SigtermNotifier(_FakeNotifier):
-            def ask(self, findings: list[Finding], timeout_s: int = 600) -> dict[str, str]:
+            def ask(
+                self, findings: list[Finding], timeout_s: int = 600, *, on_hide=None
+            ) -> dict[str, str]:
                 self.asked.append(list(findings))
                 self.timeouts.append(timeout_s)
                 signal.raise_signal(signal.SIGTERM)

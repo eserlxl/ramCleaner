@@ -219,8 +219,13 @@ class NotifySend:
         self._dialog_runner = dialog_runner
 
     def ask(
-        self, findings: Sequence[Finding], timeout_s: int
+        self,
+        findings: Sequence[Finding],
+        timeout_s: int,
+        *,
+        on_hide: Callable[[Finding, str], None] | None = None,
     ) -> dict[str, str]:
+        """Collect popup answers, calling on_hide as each Hide dialog confirms a choice."""
         running: list[tuple[Finding, subprocess.Popen[str]]] = []
         reaped: set[int] = set()
         answers: dict[str, str] = {}
@@ -299,6 +304,8 @@ class NotifySend:
                                 self._dialog_runner,
                             )
                             answers[key] = token
+                            if on_hide is not None and token in _HIDE_CHOICES:
+                                on_hide(finding, token)
                             if hide_warning is not None and dialog_warning is None:
                                 dialog_warning = hide_warning
                         elif answer == "details":

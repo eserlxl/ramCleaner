@@ -432,7 +432,21 @@ def run_watch(
             exit_code = 1
             ignored = {}
             hides_loaded = False
-        has_expired = any(_expired(val, stamp, boot_id) for val in ignored.values())
+        needs_save = any(_expired(val, stamp, boot_id) for val in ignored.values())
+
+        def save_hides(at: float) -> None:
+            nonlocal exit_code, needs_save
+            if not hides_loaded:
+                return
+            try:
+                save_ignored(ignored_path, ignored, at, boot_id)
+            except OSError as exc:
+                print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
+                exit_code = 1
+                needs_save = True
+            else:
+                needs_save = False
+
         unsuppressed = [
             finding
             for finding in findings
@@ -446,12 +460,8 @@ def run_watch(
         pending = [*unsuppressed, *warnings]
 
         if not pending:
-            if has_expired:
-                try:
-                    save_ignored(ignored_path, ignored, stamp, boot_id)
-                except OSError as exc:
-                    print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
-                    exit_code = 1
+            if needs_save:
+                save_hides(stamp)
             return exit_code
 
         for finding in pending:
@@ -478,29 +488,37 @@ def run_watch(
                 )
                 return exit_code
 
+        info = _journal_prefix(_LOG_INFO)
+        explicit_hide_keys: set[str] = set()
+
+        def record_hide(finding: Finding, choice: str) -> None:
+            chosen_at = float(now())
+            explicit_hide_keys.add(finding.ignore_key)
+            if choice == _UNTIL_REBOOT:
+                if boot_id is None:
+                    print(f"{info}{finding.owner_label}: no boot id, will ask again")
+                    return
+                ignored[finding.ignore_key] = {"boot_id": boot_id}
+            else:
+                ignored[finding.ignore_key] = chosen_at + _HIDE_HOURS[choice] * 3600
+            save_hides(chosen_at)
+
         try:
             displayed = findings_for_approval(pending, config)
-            answers = notifier.ask(displayed, config.ask_timeout_minutes * 60)
+            answers = notifier.ask(
+                displayed, config.ask_timeout_minutes * 60, on_hide=record_hide
+            )
         except SystemExit:
             print(f"{_journal_prefix(_LOG_NOTICE)}interrupted while asking, will ask again")
             raise
         answered_at = float(now())
-        suppressed_any = False
         # A retry or explicit Hide takes precedence even if a sibling is dismissed first.
-        keys_blocking_default_hide = {
+        keys_blocking_default_hide = explicit_hide_keys | {
             finding.ignore_key
             for finding in pending
-            if answers.get(finding.key, "") in {
-                "later",
-                "timeout",
-                "unavailable",
-                "cancel",
-                _UNTIL_REBOOT,
-                *_HIDE_HOURS,
-            }
+            if answers.get(finding.key) in {"later", "timeout", "unavailable", "cancel"}
         }
 
-        info = _journal_prefix(_LOG_INFO)
         for finding in pending:
             answer = answers.get(finding.key, "")
             if answer == "stop":
@@ -513,27 +531,13 @@ def run_watch(
                 print(f"{info}{finding.owner_label}: notification unavailable, will ask again")
             elif answer == "cancel":
                 print(f"{info}{finding.owner_label}: hide cancelled, will ask again")
-            elif answer == _UNTIL_REBOOT:
-                if boot_id is None:
-                    print(f"{info}{finding.owner_label}: no boot id, will ask again")
-                else:
-                    ignored[finding.ignore_key] = {"boot_id": boot_id}
-                    suppressed_any = True
-            elif answer in _HIDE_HOURS:
-                ignored[finding.ignore_key] = answered_at + _HIDE_HOURS[answer] * 3600
-                suppressed_any = True
             elif finding.ignore_key not in keys_blocking_default_hide:
                 # Dismissal, a missing or failed zenity, or any other answer.
                 ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
-                suppressed_any = True
+                needs_save = True
 
-        # Stops can each wait term_timeout; save first so a shutdown mid-stop keeps the hides.
-        if hides_loaded and (suppressed_any or has_expired):
-            try:
-                save_ignored(ignored_path, ignored, answered_at, boot_id)
-            except OSError as exc:
-                print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
-                exit_code = 1
+        if needs_save:
+            save_hides(answered_at)
 
         for finding in pending:
             # Information warnings are never stopped.
