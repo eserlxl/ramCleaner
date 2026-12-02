@@ -2,14 +2,16 @@
 
 This guide runs ramCleaner from a git checkout and exercises the notification **Stop**, **Later**, **Hide...**, and **Details...** actions on purpose-built idle processes. It does not use a real workload and does not enable `ramcleaner-watch.timer`.
 
-Every ramCleaner command below passes `--history-file "$T"/history.json`. `history.json`, `ignored.json`, and `watch.lock` are created only in that directory. The default state directory (`$XDG_STATE_HOME/ramcleaner`, or `~/.local/state/ramcleaner` when `XDG_STATE_HOME` is unset) is left untouched.
+The trial shell sets `XDG_STATE_HOME` to `$T/state`. Every ramCleaner command below passes `--history-file "$XDG_STATE_HOME/ramcleaner/history.json"`, with `ignored.json` and the scan's `watch.lock` beside it. An approved **Stop** takes `$XDG_STATE_HOME/ramcleaner/watch.lock` even with a custom history file, so `watch` reuses the trial lock and leaves your usual state directory untouched.
 
 `ramcleaner watch` needs a running notification daemon and `notify-send` with `--action` support. **Hide...** uses `zenity` for the duration menu; without `zenity` that button hides the finding for `ignore_for_hours` and prints one `Warning:` line. **Details...** uses `zenity` for one checklist of the stoppable findings in that run. Requirements are listed in [installation.md](installation.md).
 
 ## Throwaway directory
 
+From the repository root, start a dedicated shell with `sh`. Run every step through cleanup in that shell.
+
 ```sh
-T=$(mktemp -d)
+T=$(realpath -- "$(mktemp -d)") || exit 1
 mkdir -p "$T"/config/ramcleaner
 cat > "$T"/config/ramcleaner/config.toml <<'TOML'
 min_age_hours = 0
@@ -19,19 +21,18 @@ idle_group_limits = [
 ]
 TOML
 export XDG_CONFIG_HOME="$T"/config
+export XDG_STATE_HOME="$T"/state
 ```
 
 The throwaway file sets `min_age_hours = 0` so new sleepers meet the age check as soon as their age is positive. The default is 6 hours. Each tagged trial command gets a 32 MiB group threshold. Other commands use the default `min_group_mb` of 1024 MiB. The default `min_clones` is 4. The real configuration (`~/.config/ramcleaner/config.toml`, or a `XDG_CONFIG_HOME` value already set in the shell) is not modified.
 
-Run the commands in this same shell so `$T` stays set and they keep that `XDG_CONFIG_HOME`. When this shell already depended on another `XDG_CONFIG_HOME`, restore that value after the trial (closing the shell drops the export).
-
 ## 1. Report and clean
 
-From the repository root. At each `Stop it? [y/N/d/h/?] ` prompt, answer `n` so `clean` skips the finding and stops nothing:
+At each `Stop it? [y/N/d/h/?] ` prompt, answer `n` so `clean` skips the finding.
 
 ```sh
-./bin/ramcleaner report --history-file "$T"/history.json
-./bin/ramcleaner clean --history-file "$T"/history.json
+./bin/ramcleaner report --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+./bin/ramcleaner clean --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
 `report` and `clean` do not create or modify the history file. `Findings: none` means `clean` does not prompt.
@@ -71,7 +72,7 @@ start_trial_sleepers python3 - ramcleaner-trial-a
 The shell saves each sleeper's PID (`$!`) at launch. `for_trial_jobs` runs its command for each saved PID that still belongs to a live job in this shell. Repeat `for_trial_jobs ps -o pid=,stat=,rss= -p` until all four rows show state `S` and an RSS of at least 8192 KiB each. Then run the scan.
 
 ```sh
-./bin/ramcleaner watch --history-file "$T"/history.json
+./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
 Click **Hide...** on the notification whose PIDs are the four sleepers, then choose **24 hours**. The dialog is titled ramCleaner, names that finding and its size, and lists **1 hour**, **6 hours**, **24 hours**, and **Until reboot**. Click **Later** on any other finding notification from this run, and leave any other-user warning (it offers only **Hide...**) open until it times out. **Later** records nothing, so a later timer run asks again. Cancelling the Hide dialog or closing it also records nothing. **Stop** sends `SIGTERM` to the PIDs named on that notification; the trial uses **Stop** only on the next scan, and only for those four PIDs. `watch` holds `watch.lock` until every notification in the run is answered, including the Hide dialog, or until `ask_timeout_minutes` (default 10) elapses. The dialog's timeout is the time still left in that wait.
@@ -79,8 +80,8 @@ Click **Hide...** on the notification whose PIDs are the four sleepers, then cho
 After that `watch` exits, list the suppression and clear it:
 
 ```sh
-./bin/ramcleaner ignored --history-file "$T"/history.json
-./bin/ramcleaner ignored --clear --history-file "$T"/history.json
+./bin/ramcleaner ignored --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+./bin/ramcleaner ignored --clear --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
 `ignored` prints one `idle-clones:` key and an expiry time. **Until reboot** prints `until reboot` instead of a clock time. `--clear` empties the throwaway `ignored.json`. Clearing while `watch` still holds `watch.lock` prints `another watch is running` and exits `1`.
@@ -88,7 +89,7 @@ After that `watch` exits, list the suppression and clear it:
 Run `watch` again. Click **Stop** on the trial notification only. Click **Later** on any other finding notification and leave any other-user warning open until it times out.
 
 ```sh
-./bin/ramcleaner watch --history-file "$T"/history.json
+./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
 **Stop** does not pass `--force`. The four sleepers should exit. A follow-up notification reports how many processes stopped. Confirm that `for_trial_jobs ps -o pid=,stat=,rss= -p` shows no remaining sleepers.
@@ -105,7 +106,7 @@ start_trial_sleepers python3 - ramcleaner-trial-b
 The eight buffers total 64 MiB, plus memory for the Python interpreters. Wait until `for_trial_jobs ps -o pid=,stat=,rss= -p` shows eight rows in state `S` with at least 8192 KiB RSS each, then run the next scan.
 
 ```sh
-./bin/ramcleaner watch --history-file "$T"/history.json
+./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
 **Details...** on either notification opens one checklist titled ramCleaner listing both findings. Ticking both and confirming stops both, the same way **Stop** does for a single notification. Cancelling the checklist, closing it, or letting it time out stops nothing from it. An other-user warning, when one is pending, appears in the dialog text only and is not a row. A notification whose finding was stopped from the checklist can stay on screen until closed; its buttons do nothing. **Later** on any other finding notification from this run records nothing; an other-user warning has no **Later**.
@@ -128,11 +129,9 @@ Run this in the shell that launched the sleepers to terminate any remaining tria
 for_trial_jobs kill
 ```
 
-Remove the throwaway directory from the checkout shell:
+Remove the throwaway directory and exit the trial shell. The parent shell keeps its original `XDG_CONFIG_HOME` and `XDG_STATE_HOME` settings.
 
 ```sh
 rm -rf "$T"
-unset XDG_CONFIG_HOME
+exit
 ```
-
-`unset` drops `XDG_CONFIG_HOME` for this shell, including a value that was set before the trial. Restore a saved value when this shell had one.

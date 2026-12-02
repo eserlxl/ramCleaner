@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import fcntl
 import os
 import re
 import shlex
@@ -11,11 +12,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import ramcleaner
 import ramcleaner.cli
-from ramcleaner.config import load_config
-from ramcleaner.detect import detect
+from ramcleaner.actions import StopResult, run_approved_stop
+from ramcleaner.config import Config, load_config
+from ramcleaner.detect import Finding, detect
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
 
@@ -465,6 +468,38 @@ class TrialGuideTest(unittest.TestCase):
         self.assertGreater(len(commands), 0)
         for command in commands:
             parser.parse_args(command.split())
+
+    def test_trial_approved_stop_leaves_account_state_untouched(self) -> None:
+        setup = self._first_shell_block("Throwaway directory")
+        watch_args = next(
+            line.removeprefix("./bin/ramcleaner ") for line in self.guide.splitlines()
+            if line.startswith("./bin/ramcleaner watch ")
+        )
+        script = f'{setup}\nprintenv XDG_STATE_HOME\nprintf "%s\\n" "$T" {watch_args}'
+        with tempfile.TemporaryDirectory() as tmp:
+            account_state = Path(tmp) / "account-state"
+            env = dict(os.environ, HOME=tmp, TMPDIR=tmp, XDG_STATE_HOME=str(account_state),
+                       XDG_RUNTIME_DIR="")
+            output = subprocess.check_output(["sh", "-ec", script], env=env, text=True)
+            state_home, trial, *argv = output.splitlines()
+            history = Path(ramcleaner.cli._build_parser().parse_args(argv).history_file)
+            lock = Path(state_home) / "ramcleaner" / "watch.lock"
+            self.assertFalse(account_state.exists())
+
+            def noop_stop(finding: Finding, _config: Config) -> StopResult:
+                with lock.open() as probe, self.assertRaises(BlockingIOError):
+                    fcntl.flock(probe, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                return StopResult(finding.key, "noop", (), (), ())
+
+            finding = Finding("trial", "idle-clones", "trial", (42,), 0, 0, "idle copy")
+            with patch.dict(os.environ, env | {"XDG_STATE_HOME": state_home}):
+                result = run_approved_stop(noop_stop, finding, Config())
+
+            self.assertEqual(result.method, "noop", result.errors)
+            self.assertFalse(account_state.exists(), account_state)
+            self.assertTrue(lock.is_file(), lock)
+            self.assertTrue(lock.resolve().is_relative_to(trial), lock)
+            self.assertEqual(history, lock.with_name("history.json"))
 
     def test_trial_commands_make_two_small_groups(self) -> None:
         setup = self._first_shell_block("Throwaway directory")

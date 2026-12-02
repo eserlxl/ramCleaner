@@ -64,7 +64,7 @@ or:
 python3 -m ramcleaner report
 ```
 
-A hands-on trial of `report`, `clean`, and the notification **Stop**, **Later**, **Hide...**, and **Details...** actions, using a throwaway history file so the default state directory stays untouched, is in [trial.md](trial.md).
+The desktop trial exercises `report`, `clean`, and the notification **Stop**, **Later**, **Hide...**, and **Details...** actions. It sets a temporary `XDG_STATE_HOME` in the trial shell and points `--history-file` into its `ramcleaner` directory so approved stops use the trial's `watch.lock`. See [trial.md](trial.md).
 
 ## Enable and disable the systemd user timer
 
