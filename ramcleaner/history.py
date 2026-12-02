@@ -52,16 +52,19 @@ def _valid_entry(entry: object) -> bool:
     )
 
 
-def keep_corrupt_note(path: str | Path) -> str:
+def keep_corrupt_note(path: str | Path, *, protected_paths: set[Path] | None = None) -> str:
     """Move an unparsable state file to <name>.corrupt and describe the outcome.
 
     An older .corrupt copy is replaced. A failed rename is reported, never raised.
+    If supplied, protected_paths records the original path on failure.
     """
     path = Path(path)
     kept = path.with_name(path.name + ".corrupt")
     try:
         os.replace(path, kept)
     except OSError as exc:
+        if protected_paths is not None:
+            protected_paths.add(path)
         return f"; cannot keep a copy at {kept}: {exc}"
     return f"; kept as {kept}"
 
@@ -73,7 +76,8 @@ class HistorySnapshot(NamedTuple):
     error: OSError | str | None = None
 
     def handle_error(
-        self, path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
+        self, path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False,
+        protected_paths: set[Path] | None = None,
     ) -> None:
         error = self.error
         if error is None:
@@ -82,7 +86,7 @@ class HistorySnapshot(NamedTuple):
             if for_update:
                 raise error
         elif keep_corrupt:
-            error += keep_corrupt_note(path)
+            error += keep_corrupt_note(path, protected_paths=protected_paths)
         print(_escape_unprintable(f"Warning: cannot read history {path}: {error}"), file=sys.stderr)
 
 
@@ -108,8 +112,16 @@ def load_history(
     return snapshot.entries
 
 
-def write_json_atomic(path: str | Path, data: object) -> None:
+def write_json_atomic(
+    path: str | Path, data: object, *, protected_paths: set[Path] | None = None,
+) -> None:
     path = Path(path)
+    if protected_paths is not None and path in protected_paths:
+        print(
+            _escape_unprintable(f"Warning: leaving {path} in place because the .corrupt rename failed"),
+            file=sys.stderr,
+        )
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path: Path | None = None
     try:
@@ -134,14 +146,16 @@ def write_json_atomic(path: str | Path, data: object) -> None:
 
 def append_scan(
     path: str | Path, entry: dict, keep_hours: float, now: float, *,
-    snapshot: HistorySnapshot | None = None,
+    snapshot: HistorySnapshot | None = None, protected_paths: set[Path] | None = None,
 ) -> None:
     """Append using a fresh read or a snapshot taken under the same writer lock."""
     path = Path(path)
     cutoff = now - keep_hours * 3600
     if snapshot is None:
         snapshot = read_history_snapshot(path)
-    snapshot.handle_error(path, keep_corrupt=True, for_update=True)
+    if protected_paths is None:
+        protected_paths = set()
+    snapshot.handle_error(path, keep_corrupt=True, for_update=True, protected_paths=protected_paths)
     entries = [item for item in [*snapshot.entries, entry] if cutoff <= item["time"] <= now]
     entries.sort(key=lambda item: item["time"])
-    write_json_atomic(path, entries)
+    write_json_atomic(path, entries, protected_paths=protected_paths)

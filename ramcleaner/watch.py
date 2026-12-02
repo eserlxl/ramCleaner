@@ -149,7 +149,8 @@ def _expired(val: float | dict[str, str], now: float, boot_id: str | None) -> bo
 
 
 def load_ignored(
-    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
+    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False,
+    protected_paths: set[Path] | None = None,
 ) -> dict[str, float | dict[str, str]]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -170,7 +171,7 @@ def load_ignored(
             raise
         error = str(exc)
     except (ValueError, OverflowError, RecursionError) as exc:
-        note = keep_corrupt_note(path) if keep_corrupt else ""
+        note = keep_corrupt_note(path, protected_paths=protected_paths) if keep_corrupt else ""
         error = f"{exc}{note}"
     print(_escape_unprintable(f"Warning: cannot read ignored {path}: {error}"), file=sys.stderr)
     return {}
@@ -181,9 +182,11 @@ def save_ignored(
     ignored: dict[str, float | dict[str, str]],
     now: float,
     boot_id: str | None = None,
+    *,
+    protected_paths: set[Path] | None = None,
 ) -> None:
     remaining = {key: val for key, val in ignored.items() if not _expired(val, now, boot_id)}
-    write_json_atomic(path, remaining)
+    write_json_atomic(path, remaining, protected_paths=protected_paths)
 
 
 def _user_name(uid: int) -> str:
@@ -427,9 +430,11 @@ def run_watch(
         exit_code = 0
         if boot_id is not None:
             entry["boot_id"] = boot_id
+        protected_paths: set[Path] = set()
         try:
             append_scan(
-                history_path, entry, keep_hours=config.history_hours, now=stamp, snapshot=history
+                history_path, entry, keep_hours=config.history_hours, now=stamp,
+                snapshot=history, protected_paths=protected_paths,
             )
         except OSError as exc:
             print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {_escape_unprintable(str(exc))}")
@@ -437,7 +442,9 @@ def run_watch(
 
         ignored_path = state_dir / "ignored.json"
         try:
-            ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
+            ignored = load_ignored(
+                ignored_path, keep_corrupt=True, for_update=True, protected_paths=protected_paths
+            )
             hides_loaded = True
         except OSError as exc:
             print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {_escape_unprintable(str(exc))}")
@@ -451,7 +458,7 @@ def run_watch(
             if not hides_loaded:
                 return
             try:
-                save_ignored(ignored_path, ignored, at, boot_id)
+                save_ignored(ignored_path, ignored, at, boot_id, protected_paths=protected_paths)
             except OSError as exc:
                 print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {_escape_unprintable(str(exc))}")
                 exit_code = 1

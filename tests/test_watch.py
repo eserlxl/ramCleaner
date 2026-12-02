@@ -1350,6 +1350,8 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(len(notifier.asked), 1)
         self.assertIn("cannot keep a copy at", stderr.getvalue())
+        self.assertIn(f"leaving {self.ignored_file} in place", stderr.getvalue())
+        self.assertEqual(self.ignored_file.read_bytes(), b"{bad json")
         self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
 
     def test_report_never_moves_corrupt_ignored(self) -> None:
