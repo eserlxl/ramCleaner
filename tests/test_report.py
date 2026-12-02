@@ -1276,6 +1276,41 @@ class ReportTest(unittest.TestCase):
         )
         self.assertNotIn("idle-clones", text)
 
+    def test_details_exposes_other_user_hide_keys(self) -> None:
+        cgroups = ("/batch.slice/backup.service", "/system.slice/backup.service")
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [
+                {"pid": pid, "uid": os.getuid() + 1, "rss_kb": 600 * 1024, "cgroup": path}
+                for pid, path in enumerate(cgroups, start=50)
+            ],
+        )
+        self.enterContext(patch("ramcleaner.watch._user_name", return_value="backup"))
+
+        def run(*args: str) -> list[str]:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = main([
+                    "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root), *args,
+                ])
+            self.assertEqual(rc, 0, stderr.getvalue())
+            return stdout.getvalue().splitlines()
+
+        report = ("report", "--interval", "0", "--exit-findings")
+        headers = ["RAM = anonymous memory, page cache excluded", "Other users (information only):"]
+        row = "backup  backup.service  600 MiB"
+        first, second = (f"  key: other-user:{path}" for path in cgroups)
+        self.assertEqual(run(*report), [*headers, row, row, "Findings: none"])
+        details = run(*report, "--details")
+        self.assertEqual(details, [*headers, row, first, row, second, "Findings: none"])
+
+        second_key = details[-2].removeprefix("  key: ")
+        run("ignored", "--hide-key", second_key, "--until-reboot")
+        self.assertEqual(
+            run(*report, "--details"),
+            [*headers, row, first, row, "  hidden by watch until reboot", second, "Findings: none"],
+        )
+
     def test_report_escapes_other_user_cgroup_controls(self) -> None:
         other_uid = 0 if os.getuid() != 0 else 65534
         raw = "\x1b]0;pwned\x07"
@@ -1304,6 +1339,7 @@ class ReportTest(unittest.TestCase):
             rc = main(
                 [
                     "report",
+                    "--details",
                     "--proc-root",
                     str(proc_root),
                     "--cgroup-root",
@@ -1319,6 +1355,7 @@ class ReportTest(unittest.TestCase):
             "RAM = anonymous memory, page cache excluded\n"
             "Other users (information only):\n"
             "other  \\x1b]0;pwned\\x07  512 MiB\n"
+            f"  key: other-user:/user.slice/user-{other_uid}.slice/\\x1b]0;pwned\\x07\n"
             "Findings: none\n",
         )
         self.assertNotIn("\x1b", text)

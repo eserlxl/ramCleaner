@@ -167,7 +167,8 @@ def _build_parser() -> argparse.ArgumentParser:
     report_p.add_argument(
         "--details",
         action="store_true",
-        help="Print the pid, RSS + swap size and command of each finding's processes.",
+        help="Print the pid, RSS + swap size and command of each finding's processes, "
+        "and hide keys for findings and other-user rows.",
     )
     report_p.add_argument(
         "--rule",
@@ -1055,9 +1056,12 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print("Other users (information only):")
                 for group in other_groups:
                     print(f"{group.names}  {group.label}  {format_size(group.total_kb)}")
-                    hidden = ignored.get(f"other-user:{group.owner_cg}")
+                    key = f"other-user:{group.owner_cg}"
+                    hidden = ignored.get(key)
                     if hidden is not None and _active(hidden, now, boot_id):
                         print(f"  hidden by watch until {_format_until(hidden)}")
+                    if args.details:
+                        print(f"  key: {_escape_unprintable(key)}")
             print("Findings:" if findings else "Findings: none")
             unsuppressed = 0
             for finding in findings:
