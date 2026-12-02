@@ -570,6 +570,19 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.signals, [(11, signal.SIGTERM)])
         self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
+    def test_changed_argument_bytes_block_stop(self) -> None:
+        cmdline = self.proc_root / "10/cmdline"
+        cmdline.write_bytes(b"/usr/bin/bun\x00--arg=\xff\x00")
+        procs = scan_processes(self.proc_root)
+        finding = replace(self.finding, procs=(procs[10], procs[11]))
+        cmdline.write_bytes(b"/usr/bin/bun\x00--arg=\xfe\x00")
+
+        result = self.stop(finding)
+
+        self.assertEqual(result.skipped, ((10, "pid reused"),))
+        self.assertEqual(result.stopped, (11,))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+
     def _growth_finding(self, config: Config) -> Finding:
         history = [
             {"time": stamp, "boot_id": "boot-fixture", "procs": {"10:100": size_mb * 1024},
@@ -1615,7 +1628,7 @@ class ActionsTest(unittest.TestCase):
         )
         procs = (
             self.procs[10],
-            replace(self.procs[11], uid=foreign_uid, cmdline=("/bin/foreign-only",)),
+            scan_processes(self.proc_root, uid=foreign_uid)[11],
         )
         finding = replace(self.finding, procs=procs)
 

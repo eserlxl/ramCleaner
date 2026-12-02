@@ -94,7 +94,7 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
     entry = proc_root / str(pid)
     try:
         stat_text = (entry / "stat").read_text(encoding="utf-8", errors="replace")
-        cmdline_raw = (entry / "cmdline").read_bytes()
+        cmdline, cmdline_bytes = _parse_cmdline((entry / "cmdline").read_bytes())
         status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
         pid_num, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat_text)
     except (OSError, ValueError, IndexError):
@@ -113,7 +113,8 @@ def _read_proc(proc_root: Path, pid: int) -> Proc | None:
         ppid=ppid,
         state=state,
         comm=comm,
-        cmdline=_parse_cmdline(cmdline_raw),
+        cmdline=cmdline,
+        cmdline_bytes=cmdline_bytes,
         uid=uid,
         rss_kb=rss_kb,
         swap_kb=swap_kb,
@@ -269,7 +270,10 @@ def stop_finding(
             and pidfd_ready(pidfds[scanned.pid])
         ):
             return "gone", ()
-        if current.start_ticks != scanned.start_ticks or current.cmdline != scanned.cmdline:
+        if (
+            current.start_ticks != scanned.start_ticks
+            or current.cmdline_bytes != scanned.cmdline_bytes
+        ):
             return "pid reused", ()
         if scanned.uid != caller_uid or current.uid != caller_uid:
             return "not permitted", ()

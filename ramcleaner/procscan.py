@@ -33,6 +33,7 @@ class Proc:
     threads: int = 1
     exe_id: str | None = None
     cwd_id: str | None = None
+    cmdline_bytes: tuple[bytes, ...] | None = None
 
 
 def _parse_stat(text: str) -> tuple[int, str, str, int, int, int]:
@@ -74,13 +75,11 @@ def _parse_status(text: str) -> tuple[int | None, int, int, int]:
     return uid, rss_kb, swap_kb, threads
 
 
-def _parse_cmdline(raw: bytes) -> tuple[str, ...]:
-    if not raw:
-        return ()
-    parts = raw.decode("utf-8", errors="replace").split("\x00")
-    if parts and parts[-1] == "":
+def _parse_cmdline(raw: bytes) -> tuple[tuple[str, ...], tuple[bytes, ...]]:
+    parts = raw.split(b"\x00")
+    if parts[-1] == b"":
         parts.pop()
-    return tuple(parts)
+    return tuple(part.decode("utf-8", errors="replace") for part in parts), tuple(parts)
 
 
 def _parse_cgroup(raw: bytes) -> str:
@@ -145,8 +144,8 @@ def scan_processes(
             cwd_id = _file_id(pid_fd, "cwd")
             with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
                 pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
-            with open("cmdline", "rb", opener=opener) as cmdline:
-                cmdline_raw = cmdline.read()
+            with open("cmdline", "rb", opener=opener) as cmdline_file:
+                cmdline, cmdline_bytes = _parse_cmdline(cmdline_file.read())
         except (OSError, ValueError, IndexError):
             continue
         finally:
@@ -157,7 +156,8 @@ def scan_processes(
             ppid=ppid,
             state=state,
             comm=comm,
-            cmdline=_parse_cmdline(cmdline_raw),
+            cmdline=cmdline,
+            cmdline_bytes=cmdline_bytes,
             uid=real_uid,
             rss_kb=rss_kb,
             swap_kb=swap_kb,
