@@ -74,7 +74,8 @@ def _command(proc: Proc, *, lossless: bool = False) -> tuple[str, ...]:
 
 def _may_run_relative_script(command: tuple[str, ...]) -> bool:
     args = iter(command[1:])
-    if os.path.basename(command[0]).rstrip("0123456789.") in ("python", "pypy"):
+    executable = os.path.basename(command[0])
+    if executable.rstrip("0123456789.") in ("python", "pypy"):
         for arg in args:
             if arg == "--":
                 arg = next(args, "-")
@@ -99,7 +100,11 @@ def _may_run_relative_script(command: tuple[str, ...]) -> bool:
     for arg in args:
         if arg == "--":
             return any(operand and not os.path.isabs(operand) for operand in args)
-        if arg and not arg.startswith("-") and not os.path.isabs(arg):
+        if executable in ("node", "nodejs") and arg.startswith(("--require=", "--import=")):
+            arg = arg.partition("=")[2]
+        elif arg.startswith("-"):
+            continue
+        if arg and not os.path.isabs(arg):
             return True
     return False
 

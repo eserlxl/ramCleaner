@@ -295,6 +295,30 @@ class DetectTest(DetectFixture):
                 finding, = self.findings(first=samples, second=samples, config=config)
                 self.assertEqual(finding.pids, (10, 11, 14, 15, 18, 19))
 
+    def test_relative_node_preload_respects_cwd(self) -> None:
+        root = self.cgroup_root.parent
+        for project in ("a", "b"):
+            (root / project).mkdir()
+        config = Config(min_clones=4, min_group_mb=0)
+        split = ("a", "a", "b", "b")
+        group = [(10, 11, 12, 13)]
+        for preload, projects, expected in (
+            (("--require=./preload.cjs",), split, []),
+            (("--require", "./preload.cjs"), split, []),
+            (("--import=./register.mjs",), split, []),
+            (("--require=./preload.cjs",), ("a",) * 4, group),
+            (("--require=/shared/preload.cjs",), split, group),
+        ):
+            with self.subTest(preload=preload, projects=projects):
+                proc_root, _ = build_tree(root, [
+                    {"pid": pid, "comm": "node", "cwd": root / project,
+                     "cmdline": ("/usr/bin/node", *preload, "/shared/worker.cjs")}
+                    for pid, project in enumerate(projects, 10)
+                ])
+                procs = scan_processes(proc_root)
+                findings = self.findings(first=procs, second=procs, config=config)
+                self.assertEqual([finding.pids for finding in findings], expected)
+
     def test_idle_clones_without_cmdline_use_comm(self) -> None:
         procs = {pid: replace(proc, cmdline=()) for pid, proc in self.procs.items()}
         finding, = self.findings(first=procs, second=procs)
