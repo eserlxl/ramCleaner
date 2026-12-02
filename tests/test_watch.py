@@ -139,8 +139,9 @@ class _FakePopen:
         self.killed = False
         self.reaped = False
         self._timed_out = False
-        # inform() inspects stdout after a failed cleanup communicate.
+        # Cleanup closes any open pipes if communicate fails.
         self.stdout = None
+        self.stderr = None
 
     def kill(self) -> None:
         # Like subprocess, SIGKILL only changes the status of a child still running.
@@ -3794,6 +3795,25 @@ class NotifySendTest(unittest.TestCase):
             warning, "Warning: zenity unavailable, hiding for the default duration: no display"
         )
 
+    def test_stale_display_uses_hide_fallback(self) -> None:
+        fallback = (
+            "fallback", "Warning: zenity cannot open display, hiding for the default duration"
+        )
+        for diagnostic, expected in (
+            ("(zenity:42): Gtk-WARNING **: cannot open display: :99\n", fallback),
+            ("Gtk-WARNING **: Failed to open display\n", fallback),
+            ("Gtk-WARNING **: Theme parsing error\n", ("cancel", None)),
+        ):
+            with (
+                self.subTest(diagnostic=diagnostic),
+                patch.dict(os.environ, {"DISPLAY": ":99"}, clear=True),
+                patch("ramcleaner.notify.subprocess.Popen") as popen,
+            ):
+                popen.return_value.returncode = 1
+                popen.return_value.communicate.return_value = ("", diagnostic)
+                self.assertEqual(run_hide_dialog(self._finding(), 5.0), expected)
+                self.assertEqual(popen.call_args.kwargs["stderr"], subprocess.PIPE)
+
     def test_hide_dialog_opens_on_an_x11_only_session(self) -> None:
         environ = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
         environ["DISPLAY"] = ":0"
@@ -3846,7 +3866,7 @@ class NotifySendTest(unittest.TestCase):
         created: list[_FakePopen] = []
 
         def fake_popen(argv, *, stdout=None, stderr=None, text=None):
-            self.assertIs(stderr, subprocess.DEVNULL)
+            self.assertIs(stderr, subprocess.PIPE)
             proc = _FakePopen(argv, expire_on_first_communicate=True)
             created.append(proc)
             return proc

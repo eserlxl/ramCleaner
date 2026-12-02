@@ -31,8 +31,9 @@ def _reap_process(
         proc.communicate(timeout=_INFORM_TIMEOUT_S)
         return None
     except (subprocess.TimeoutExpired, OSError):
-        if proc.stdout is not None and not proc.stdout.closed:
-            proc.stdout.close()
+        for stream in (proc.stdout, proc.stderr):
+            if stream is not None and not stream.closed:
+                stream.close()
         try:
             proc.wait(timeout=_INFORM_TIMEOUT_S)
             return None
@@ -41,19 +42,18 @@ def _reap_process(
 
 
 def _spawn_dialog(argv: Sequence[str], timeout_s: float) -> subprocess.CompletedProcess[str]:
-    # Without a display zenity exits 1, which would read as a cancel and hide nothing.
     if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         raise OSError("no display")
-    # zenity writes GTK warnings to stderr; they are not part of watch's output.
+    # GTK reports display startup failures on stderr with the same exit status as Cancel.
     proc = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
     )
     try:
-        stdout, _ = proc.communicate(timeout=timeout_s)
+        stdout, stderr = proc.communicate(timeout=timeout_s)
     except BaseException:
         _reap_process(proc, force_kill=True)
         raise
-    return subprocess.CompletedProcess(argv, proc.returncode, stdout, "")
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
 
 
 def run_hide_dialog(
@@ -95,6 +95,12 @@ def run_hide_dialog(
             return choice, None
         return "cancel", None
     if completed.returncode == 1:
+        diagnostic = (completed.stderr or "").lower()
+        if "cannot open display" in diagnostic or "failed to open display" in diagnostic:
+            return (
+                "fallback",
+                "Warning: zenity cannot open display, hiding for the default duration",
+            )
         return "cancel", None
     if completed.returncode == 5:
         return "timeout", None
