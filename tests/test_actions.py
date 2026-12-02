@@ -155,6 +155,7 @@ class ActionsTest(unittest.TestCase):
         config: Config | None = None,
         *,
         force: bool = False,
+        use_stop_rules: bool = True,
     ) -> StopResult:
         return stop_finding(
             finding or self.finding,
@@ -162,6 +163,7 @@ class ActionsTest(unittest.TestCase):
             proc_root=self.proc_root,
             cgroup_root=self.cgroup_root,
             force=force,
+            use_stop_rules=use_stop_rules,
             pidfd_open=self.fake_pidfd_open,
             send_signal=self.fake_send_signal,
             close=self.fake_close,
@@ -1143,16 +1145,20 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.runs, [(["fixture-stop"], False, 60)])
         self._assert_stop_partition(exited)
 
-    def test_vanished_member_cannot_switch_approved_stop_rule(self) -> None:
+    def _detect_worker_clones(self, config: Config) -> Finding:
         worker = {**self.specs[0], "comm": "worker", "cmdline": ("worker", "--serve")}
         write_proc(self.proc_root, worker)
         write_proc(self.proc_root, {**worker, "pid": 11, "cmdline": ("", "--serve")})
         procs = scan_processes(self.proc_root)
+        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        return finding
+
+    def test_vanished_member_cannot_switch_approved_stop_rule(self) -> None:
         config = Config(
             min_clones=2, min_group_mb=1,
             stop_rules=(("^worker ", "stop-A"), ("--serve", "stop-B")),
         )
-        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        finding = self._detect_worker_clones(config)
         self.assertIn("Stop rule: stop-A\n", stop_rule_preview(finding, config) or "")
 
         shutil.rmtree(self.proc_root / "10")
@@ -1176,6 +1182,33 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.runs, [(["stop-A"], False, 60)])
         self.assertEqual(self.signals, [])
+
+    def test_vanished_only_rule_match_does_not_signal(self) -> None:
+        config = Config(min_clones=2, min_group_mb=1, stop_rules=(("^worker ", "stop-A"),))
+        finding = self._detect_worker_clones(config)
+        self.assertIn("Stop rule: stop-A\n", stop_rule_preview(finding, config) or "")
+        shutil.rmtree(self.proc_root / "10")
+        self.ignore_sigterm.add(11)
+
+        for force in (False, True):
+            with self.subTest(force=force):
+                blocked = self.stop(finding, config, force=force)
+                self.assertEqual(
+                    blocked,
+                    StopResult(
+                        finding.key, "skipped", (), (),
+                        ((10, "gone"), (11, "stop rule changed since preview")),
+                    ),
+                )
+                self.assertEqual(self.runs, [])
+                self.assertEqual(self.signals, [])
+
+        follow_up = self.stop(
+            replace(finding, pids=(11,)), config, force=True, use_stop_rules=False,
+        )
+        self.assertEqual(follow_up, StopResult(finding.key, "SIGTERM+SIGKILL", (11,), (), ()))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [(11, signal.SIGTERM), (11, signal.SIGKILL)])
 
     def test_stop_rule_waits_beyond_default_term_timeout(self) -> None:
         def run(

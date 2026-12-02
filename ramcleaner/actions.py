@@ -261,10 +261,14 @@ def match_stop_rule(targets: Sequence[Proc], config: Config) -> str | None:
     return None
 
 
-def stop_rule_preview(finding: Finding, config: Config) -> str | None:
+def _preview_stop_command(finding: Finding, config: Config, caller_uid: int) -> str | None:
     if finding.rule == "other-user":
         return None
-    command = match_stop_rule(finding.procs, config)
+    return match_stop_rule([proc for proc in finding.procs if proc.uid == caller_uid], config)
+
+
+def stop_rule_preview(finding: Finding, config: Config) -> str | None:
+    command = _preview_stop_command(finding, config, os.getuid())
     if command is None:
         return None
     return (
@@ -485,13 +489,16 @@ def stop_finding(
 
         active = [proc.pid for proc in targets]
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
-        matched_command = match_stop_rule(targets, config) if use_stop_rules else None
-        if matched_command is not None:
+        matched_command = None
+        if use_stop_rules:
+            matched_command = match_stop_rule(targets, config)
             skip_reason = None
             # The rule receives no PID list and could also stop an excluded member.
-            if errors or any(reason != "gone" for _, reason in skipped):
+            if matched_command is not None and (
+                errors or any(reason != "gone" for _, reason in skipped)
+            ):
                 skip_reason = "rule skipped for unverified member"
-            elif matched_command != match_stop_rule(finding.procs, config):
+            elif matched_command != _preview_stop_command(finding, config, caller_uid):
                 skip_reason = "stop rule changed since preview"
             if skip_reason is not None:
                 skipped.extend((pid, skip_reason) for pid in active)
@@ -503,6 +510,7 @@ def stop_finding(
                     skipped=tuple(skipped),
                     errors=tuple(errors),
                 )
+        if matched_command is not None:
             method = f"rule: {matched_command}"
             try:
                 completed = run(shlex.split(matched_command), check=False, timeout=60)
