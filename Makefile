@@ -10,28 +10,33 @@ PY_FILES := $(wildcard ramcleaner/*.py)
 
 .PHONY: install uninstall test check-package lint
 
-# BINDIR reaches the check through the environment so no character in it can break the shell quoting.
-install: export RAMCLEANER_CHECK_BINDIR = $(BINDIR)
+# Pass paths through the environment so the shell preserves literal characters in them.
+install uninstall: export DESTDIR := $(DESTDIR)
+install uninstall: export PREFIX := $(PREFIX)
+install uninstall: export BINDIR := $(BINDIR)
+install uninstall: export LIBDIR := $(LIBDIR)
+install uninstall: export USERUNITDIR := $(USERUNITDIR)
+
 install:
-	@python3 -c 'import os, sys; b = os.environ["RAMCLEANER_CHECK_BINDIR"]; bad = any(c.isspace() or c in "\"\x27\\%" or ord(c) < 32 or ord(c) == 127 for c in b); sys.exit(f"Error: BINDIR ({b}) must be an absolute path (systemd ExecStart)" if not os.path.isabs(b) else f"Error: BINDIR ({b}) must not contain whitespace, quotes, backslash, % or control characters (systemd ExecStart)" if bad else 0)'
-	@python3 -c 'import os, sys; exp = os.path.normpath(os.path.join(sys.argv[1], "..", "lib", "ramcleaner")); act = os.path.normpath(sys.argv[2]); sys.exit(0 if act == exp else f"Error: LIBDIR ({act}) must be {exp} relative to BINDIR ({sys.argv[1]})")' "$(BINDIR)" "$(LIBDIR)"
-	install -d "$(DESTDIR)$(BINDIR)" "$(DESTDIR)$(LIBDIR)/ramcleaner" "$(DESTDIR)$(USERUNITDIR)" "$(DESTDIR)$(PREFIX)/share/ramcleaner"
-	install -m 644 $(PY_FILES) "$(DESTDIR)$(LIBDIR)/ramcleaner/"
-	install -m 644 config.example.toml "$(DESTDIR)$(PREFIX)/share/ramcleaner/config.example.toml"
-	install -m 755 bin/ramcleaner "$(DESTDIR)$(BINDIR)/ramcleaner"
-	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.service" "$(BINDIR)"
-	chmod 644 "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.service"
-	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.timer "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.timer" "$(BINDIR)"
-	chmod 644 "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.timer"
+	@python3 -c 'import os, sys; b = sys.argv[1]; bad = any(c.isspace() or c in "\"\x27\\%" or ord(c) < 32 or ord(c) == 127 for c in b); sys.exit(f"Error: BINDIR ({b}) must be an absolute path (systemd ExecStart)" if not os.path.isabs(b) else f"Error: BINDIR ({b}) must not contain whitespace, quotes, backslash, % or control characters (systemd ExecStart)" if bad else 0)' "$$BINDIR"
+	@python3 -c 'import os, sys; exp = os.path.normpath(os.path.join(sys.argv[1], "..", "lib", "ramcleaner")); act = os.path.normpath(sys.argv[2]); sys.exit(0 if act == exp else f"Error: LIBDIR ({act}) must be {exp} relative to BINDIR ({sys.argv[1]})")' "$$BINDIR" "$$LIBDIR"
+	install -d "$$DESTDIR$$BINDIR" "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$USERUNITDIR" "$$DESTDIR$$PREFIX/share/ramcleaner"
+	install -m 644 $(PY_FILES) "$$DESTDIR$$LIBDIR/ramcleaner/"
+	install -m 644 config.example.toml "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
+	install -m 755 bin/ramcleaner "$$DESTDIR$$BINDIR/ramcleaner"
+	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$BINDIR"
+	chmod 644 "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service"
+	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.timer "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer" "$$BINDIR"
+	chmod 644 "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
 
 uninstall:
-	rm -f $(patsubst ramcleaner/%,"$(DESTDIR)$(LIBDIR)/ramcleaner/%",$(PY_FILES))
-	rm -rf "$(DESTDIR)$(LIBDIR)/ramcleaner/__pycache__"
-	rm -f "$(DESTDIR)$(BINDIR)/ramcleaner"
-	rm -f "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.service" "$(DESTDIR)$(USERUNITDIR)/ramcleaner-watch.timer"
-	rm -f "$(DESTDIR)$(PREFIX)/share/ramcleaner/config.example.toml"
-	-rmdir "$(DESTDIR)$(LIBDIR)/ramcleaner" "$(DESTDIR)$(LIBDIR)" 2>/dev/null || true
-	-rmdir "$(DESTDIR)$(PREFIX)/share/ramcleaner"
+	rm -f $(patsubst %,"$$DESTDIR$$LIBDIR/%",$(PY_FILES))
+	rm -rf "$$DESTDIR$$LIBDIR/ramcleaner/__pycache__"
+	rm -f "$$DESTDIR$$BINDIR/ramcleaner"
+	rm -f "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
+	rm -f "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
+	-rmdir "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$LIBDIR" 2>/dev/null || true
+	-rmdir "$$DESTDIR$$PREFIX/share/ramcleaner"
 
 test:
 	python3 -B -m unittest discover -s tests

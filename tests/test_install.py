@@ -147,6 +147,45 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_install_uninstall_literal_destinations(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            destdir = Path(tmp) / 'sta"ge"-$SUFFIX'
+            prefix = "/opt/$SUFFIX"
+            env = {**self._clean_env(), "SUFFIX": "other"}
+            sibling = Path(tmp) / "stage-other"
+            guard = sibling / "opt/other/bin/ramcleaner"
+            guard.parent.mkdir(parents=True)
+            guard.write_bytes(b"keep")
+            sibling_paths = set(sibling.rglob("*"))
+            # A literal dollar is written as $$ in a Make variable assignment.
+            make_vars = [
+                arg.replace("$", "$$") for arg in (f"DESTDIR={destdir}", f"PREFIX={prefix}")
+            ]
+
+            def run_make(target: str) -> None:
+                result = subprocess.run(
+                    ["make", target, *make_vars], cwd=REPO_ROOT, env=env,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(set(sibling.rglob("*")), sibling_paths)
+                self.assertEqual(guard.read_bytes(), b"keep")
+
+            run_make("install")
+            root = Path(f"{destdir}{prefix}")
+            self.assertTrue((root / "bin/ramcleaner").is_file())
+            self.assertTrue((root / "lib/ramcleaner/ramcleaner/__init__.py").is_file())
+            self.assertTrue((root / "share/ramcleaner/config.example.toml").is_file())
+            units = root / "lib/systemd/user"
+            self.assertTrue((units / "ramcleaner-watch.timer").is_file())
+            service = (units / "ramcleaner-watch.service").read_text(encoding="utf-8")
+            self.assertIn(f"ExecStart={prefix}/bin/ramcleaner watch", service.splitlines())
+
+            run_make("uninstall")
+            self.assertFalse(any(path.is_file() for path in destdir.rglob("*")))
+            self.assertFalse((root / "lib/ramcleaner").exists())
+            self.assertFalse((root / "share/ramcleaner").exists())
+
     def test_install_substitutes_bindir_with_sed_metacharacters(self) -> None:
         prefix = "/opt/a&b|c"
         with tempfile.TemporaryDirectory() as tmp:
@@ -214,16 +253,16 @@ class InstallTest(unittest.TestCase):
         for prefix, unit_dir in ((f"{home}/.local", f"{home}/.local/share/systemd/user"),
                                  (f"{home}/.local/", f"{home}/.local/share/systemd/user"),
                                  ("/usr", "/usr/lib/systemd/user")):
-            with self.subTest(prefix=prefix):
+            with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as tmp:
                 env = {**self._clean_env(), "HOME": home}
                 env.pop("XDG_DATA_HOME", None)
                 result = subprocess.run(
-                    ["make", "-n", "install", f"PREFIX={prefix}"],
+                    ["make", "install", f"PREFIX={prefix}", f"DESTDIR={tmp}"],
                     cwd=REPO_ROOT, env=env,
                     capture_output=True, text=True, check=False,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn(f"{unit_dir}/ramcleaner-watch.timer", result.stdout)
+                self.assertTrue((Path(f"{tmp}{unit_dir}") / "ramcleaner-watch.timer").is_file())
 
         with tempfile.TemporaryDirectory() as tmp:
             install_home = str(Path(tmp) / "home")
