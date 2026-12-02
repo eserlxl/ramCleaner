@@ -127,4 +127,4 @@ package:
       - 'ramcleaner: users who enabled the watch timer should run'
       - '  systemctl --user disable --now ramcleaner-watch.timer'
   post_package:
-    - 'python -m compileall -q -o 0 -o 1 -d /usr/lib/ramcleaner "$pkgdir/usr/lib/ramcleaner"'
+    - 'python -m compileall -q -o 0 -o 1 -o 2 -d /usr/lib/ramcleaner "$pkgdir/usr/lib/ramcleaner"'

@@ -412,6 +412,26 @@ class PackageVersionTest(unittest.TestCase):
         package = text.split("\npackage:\n", 1)[1]
         self.assertRegex(package, r"(?m)^  source: 'signed-tag'$")
 
+    def test_package_compiles_all_optimization_levels(self) -> None:
+        text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")
+        command = re.search(r"(?m)^  post_package:\n    - '(python -m compileall .+)'$", text)
+        self.assertIsNotNone(command, "missing post_package compileall command")
+
+        with tempfile.TemporaryDirectory() as pkgdir:
+            module = Path(pkgdir) / "usr/lib/ramcleaner/ramcleaner/sample.py"
+            module.parent.mkdir(parents=True)
+            module.write_text('"""Staged sample."""\n', encoding="utf-8")
+            (Path(pkgdir) / "python").symlink_to(sys.executable)
+            subprocess.run(
+                ["/bin/sh", "-c", command[1]], cwd=pkgdir,
+                env={"pkgdir": pkgdir, "PATH": pkgdir}, check=True,
+            )
+
+            cache_dir = module.parent / "__pycache__"
+            for suffix in ("", ".opt-1", ".opt-2"):
+                bytecode = cache_dir / f"sample.{sys.implementation.cache_tag}{suffix}.pyc"
+                self.assertTrue(bytecode.is_file(), bytecode)
+
     def test_install_messages_name_the_watch_timer(self) -> None:
         unit = "ramcleaner-watch.timer"
         self.assertTrue((REPO_ROOT / "systemd" / unit).is_file())
