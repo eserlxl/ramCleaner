@@ -712,6 +712,27 @@ class DetectTest(DetectFixture):
         self.assertEqual(finding.pids, (10,))
         self.assertEqual(finding.samples[0], (1000000 - 30 * 3600, 100 * 1024))
 
+    def test_documented_hour_window_at_quarter_hour_cadence(self) -> None:
+        guide = Path(__file__).resolve().parents[1] / "docs" / "configuration.md"
+        row = next(
+            line for line in guide.read_text(encoding="utf-8").splitlines()
+            if line.startswith("| `history_hours` |")
+        )
+        self.assertIn("`history_hours = 1` is enough", row)
+        self.assertIn("`history_hours = 2` for scheduling slack", row)
+
+        history = self.growth_history((100, 200, 400, 800))
+        for entry, minute in zip(history, (0, 15, 30, 45), strict=True):
+            entry["time"] = 9 * 3600 + minute * 60
+        proc = replace(self.procs[10], rss_kb=900 * 1024, swap_kb=0)
+        for hours, delay, expected in ((1, 0, ["growth"]), (1, 1, []), (2, 1, ["growth"])):
+            with self.subTest(hours=hours, delay=delay):
+                findings = detect(
+                    self.procs, {10: proc}, Config(history_hours=hours), 100000, 100, history,
+                    now=10 * 3600 + delay, boot_id="boot-fixture", cgroup_root=self.cgroup_root,
+                )
+                self.assertEqual([finding.rule for finding in findings], expected)
+
     def test_shorter_history_lookback_excludes_old_growth_sample(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         history = self.growth_history()
