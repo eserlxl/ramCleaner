@@ -149,6 +149,29 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_timer_install_is_one_static_copy(self) -> None:
+        timer_name = "ramcleaner-watch.timer"
+        with tempfile.TemporaryDirectory() as destdir:
+            result = subprocess.run(
+                ["make", "--trace", "install", f"DESTDIR={destdir}",
+                 "PREFIX=/usr", "BINDIR=/usr/libexec"],
+                cwd=REPO_ROOT, env=self._clean_env(),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            timer_commands = [line for line in result.stdout.splitlines() if timer_name in line]
+            self.assertEqual(
+                timer_commands,
+                [f'install -m 644 systemd/{timer_name} "$DESTDIR$USERUNITDIR/{timer_name}"'],
+            )
+
+            unit_dir = Path(destdir) / "usr/lib/systemd/user"
+            timer = unit_dir / timer_name
+            self.assertEqual(timer.read_bytes(), (REPO_ROOT / "systemd" / timer_name).read_bytes())
+            self.assertEqual(stat.S_IMODE(timer.stat().st_mode), 0o644)
+            service = (unit_dir / "ramcleaner-watch.service").read_text(encoding="utf-8")
+            self.assertIn("ExecStart=/usr/libexec/ramcleaner watch", service.splitlines())
+
     def test_split_prefix_example_is_discoverable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "stage"

@@ -32,8 +32,7 @@ install:
 	install -m 755 bin/ramcleaner "$$DESTDIR$$BINDIR/ramcleaner"
 	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$BINDIR"
 	chmod 644 "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service"
-	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.timer "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer" "$$BINDIR"
-	chmod 644 "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
+	install -m 644 systemd/ramcleaner-watch.timer "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
 
 uninstall:
 	@python3 -c 'import os, sys; name = next((n for n in ("BINDIR", "PREFIX", "LIBDIR", "USERUNITDIR") if not os.path.isabs(os.environ[n])), None); hint = " (systemd ExecStart)" if name == "BINDIR" else ""; sys.exit(f"Error: {name} ({os.environ[name]}) must be an absolute path{hint}" if name else 0)'
