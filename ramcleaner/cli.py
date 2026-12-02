@@ -280,7 +280,7 @@ def _format_row(usage: OwnerUsage) -> str:
 def _print_growth_samples(finding: Finding) -> None:
     # The last pair is the live sample, not a recorded scan.
     for stamp, kb in finding.samples[:-1]:
-        when = datetime.fromtimestamp(stamp).isoformat(timespec="seconds")
+        when = _format_until(stamp)
         print(f"  {when}  {format_size(kb)}")
     for _, kb in finding.samples[-1:]:
         print(f"  now  {format_size(kb)}")

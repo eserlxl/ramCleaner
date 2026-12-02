@@ -394,6 +394,24 @@ class ReportTest(unittest.TestCase):
         after = history.stat()
         self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
 
+    def test_growth_samples_support_out_of_range_timestamps(self) -> None:
+        old_stamp = -1e12
+        stamp = 1_700_000_000.5
+        finding = detect_module.Finding(
+            key="growth:boot-fixture:10:100", rule="growth", owner_label="grower",
+            pids=(10,), rss_kb=3072, swap_kb=0, reason="",
+            samples=((old_stamp, 1024), (stamp, 2048), (stamp + 1, 3072)),
+        )
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            cli_module._print_growth_samples(finding)
+        local_time = datetime.fromtimestamp(stamp).isoformat(timespec="seconds")
+        self.assertEqual(stdout.getvalue().splitlines(), [
+            f"  {old_stamp}  1 MB",
+            f"  {local_time}  2 MB",
+            "  now  3 MB",
+        ])
+
     def test_report_details_prints_finding_processes(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,
