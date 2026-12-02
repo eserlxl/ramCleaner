@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
@@ -1049,7 +1050,7 @@ class CleanHideTest(unittest.TestCase):
                         str(self.cgroup_root),
                     ]
                 )
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
         mock_stop.assert_not_called()
         self.assertFalse(self.ignored_file.exists())
@@ -1066,15 +1067,11 @@ class CleanHideTest(unittest.TestCase):
             reason="idle",
             job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
         )
-        second = Finding(
-            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('b.mjs',))",
-            rule="idle-clones",
+        second = replace(
+            first,
+            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('a.mjs',))",
             owner_label="second owner",
             pids=(11,),
-            rss_kb=1024,
-            swap_kb=0,
-            reason="idle",
-            job="idle-clones:('/usr/bin/bun', ('b.mjs',))",
         )
         stdout = io.StringIO()
         stderr = io.StringIO()
@@ -1093,6 +1090,7 @@ class CleanHideTest(unittest.TestCase):
             rc = main(
                 [
                     "clean",
+                    "--skip-hidden",
                     "--interval",
                     "0",
                     "--proc-root",
@@ -1101,9 +1099,10 @@ class CleanHideTest(unittest.TestCase):
                     str(self.cgroup_root),
                 ]
             )
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
         mock_stop.assert_not_called()
+        self.assertFalse(self.ignored_file.exists())
         self.assertIn(
             "cannot save hide: [Errno 28] No space left on device; not hidden\n",
             stdout.getvalue(),
@@ -1848,6 +1847,31 @@ class CleanSkipHiddenTest(unittest.TestCase):
             str(self.history_file),
             *extra,
         ]
+
+    def test_hide_skips_next_shared_key(self) -> None:
+        second = replace(
+            self.second,
+            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('a.mjs',))",
+            job=self.first.job,
+        )
+        now = 1_700_000_000.0
+        until = now + 24 * 3600
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[self.first, second]),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("builtins.input", return_value="h") as mock_input,
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(io.StringIO()) as stdout,
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv("--skip-hidden"))
+        self.assertEqual(rc, 0)
+        mock_input.assert_called_once_with("Stop it? [y/N/d/h/?] ")
+        mock_stop.assert_not_called()
+        self.assertEqual(load_ignored(self.ignored_file), {self.first.ignore_key: until})
+        expected_iso = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+        self.assertIn(f"  hidden by watch until {expected_iso}; skipped\n", stdout.getvalue())
 
     def test_hidden_by_future_expiry_skipped_and_unhidden_prompted(self) -> None:
         now = 1_700_000_000.0

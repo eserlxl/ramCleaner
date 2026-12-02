@@ -699,14 +699,14 @@ def _hide_from_clean(
     finding: Finding,
     config: Config,
     proc_root: str | Path,
-) -> None:
+) -> float | str | None:
+    """Return the saved expiry, a save error, or None when hiding is disabled."""
     if config.ignore_for_hours == 0:
         print("not hidden (ignore_for_hours = 0)")
-        return
+        return None
     until = time.time() + config.ignore_for_hours * 3600
     err = _record_hide(history_file, finding.ignore_key, until, read_boot_id(proc_root))
-    if err:
-        print(f"{err}; not hidden")
+    return err if err is not None else until
 
 
 def _record_hide(
@@ -972,32 +972,21 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print(note, file=sys.stderr)
             return 3 if getattr(args, "exit_findings", False) and unsuppressed > 0 else 0
 
-        if not findings:
-            print("Findings: none")
-            if note:
-                print(note, file=sys.stderr)
-            return 0
-
-        if getattr(args, "skip_hidden", False):
-            ignored = load_ignored(Path(args.history_file).parent / "ignored.json")
-            boot_id = read_boot_id(args.proc_root) if ignored else None
-            remaining = []
-            for finding in findings:
-                hidden = ignored.get(finding.ignore_key)
-                if hidden is not None and _active(hidden, now, boot_id):
-                    print(format_finding(finding))
-                    print(f"  hidden by watch until {_format_until(hidden)}; skipped")
-                else:
-                    remaining.append(finding)
-            findings = remaining
-            if not findings:
-                print("Findings: none")
-                if note:
-                    print(note, file=sys.stderr)
-                return 0
+        ignored = (
+            load_ignored(Path(args.history_file).parent / "ignored.json")
+            if args.skip_hidden and findings
+            else {}
+        )
+        boot_id = read_boot_id(args.proc_root) if ignored else None
         exit_code = 0
+        prompted = False
         for finding in findings:
             print(format_finding(finding))
+            hidden = ignored.get(finding.ignore_key)
+            if hidden is not None and _active(hidden, time.time(), boot_id):
+                print(f"  hidden by watch until {_format_until(hidden)}; skipped")
+                continue
+            prompted = True
             while True:
                 try:
                     answer = input("Stop it? [y/N/d/h/?] ")
@@ -1022,12 +1011,17 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         _print_growth_samples(finding)
                     continue
                 if choice in ("h", "hide"):
-                    _hide_from_clean(
+                    outcome = _hide_from_clean(
                         args.history_file,
                         finding,
                         config,
                         args.proc_root,
                     )
+                    if isinstance(outcome, str):
+                        print(f"{outcome}; not hidden")
+                        exit_code = 1
+                    elif args.skip_hidden and outcome is not None:
+                        ignored[finding.ignore_key] = outcome
                     break
                 if choice in ("y", "yes"):
                     result = stop_finding(
@@ -1070,6 +1064,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     if result.still_alive or result.errors:
                         exit_code = 1
                 break
+        if not prompted:
+            print("Findings: none")
         if note:
             print(note, file=sys.stderr)
         return exit_code
