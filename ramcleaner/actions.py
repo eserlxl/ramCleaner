@@ -431,10 +431,14 @@ def stop_finding(
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
         matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
-            # An exited member cannot be hit by the rule; any other exclusion could be.
+            skip_reason = None
+            # The rule receives no PID list and could also stop an excluded member.
             if errors or any(reason != "gone" for _, reason in skipped):
-                # The rule receives no PID list and could also stop an excluded member.
-                skipped.extend((proc.pid, "rule skipped for unverified member") for proc in targets)
+                skip_reason = "rule skipped for unverified member"
+            elif matched_command != match_stop_rule(finding.procs, config):
+                skip_reason = "stop rule changed since preview"
+            if skip_reason is not None:
+                skipped.extend((pid, skip_reason) for pid in active)
                 return StopResult(
                     finding_key=finding.key,
                     method="skipped",

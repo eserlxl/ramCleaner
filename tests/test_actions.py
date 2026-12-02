@@ -19,6 +19,7 @@ from ramcleaner.actions import (
     _read_proc,
     match_stop_rule,
     stop_finding,
+    stop_rule_preview,
 )
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect
@@ -1057,6 +1058,40 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(exited.skipped, ((11, "gone"),))
         self.assertEqual(self.runs, [(["fixture-stop"], False, 60)])
         self._assert_stop_partition(exited)
+
+    def test_vanished_member_cannot_switch_approved_stop_rule(self) -> None:
+        worker = {**self.specs[0], "comm": "worker", "cmdline": ("worker", "--serve")}
+        write_proc(self.proc_root, worker)
+        write_proc(self.proc_root, {**worker, "pid": 11, "cmdline": ("", "--serve")})
+        procs = scan_processes(self.proc_root)
+        config = Config(
+            min_clones=2, min_group_mb=1,
+            stop_rules=(("^worker ", "stop-A"), ("--serve", "stop-B")),
+        )
+        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        self.assertIn("Stop rule: stop-A\n", stop_rule_preview(finding, config) or "")
+
+        shutil.rmtree(self.proc_root / "10")
+        blocked = self.stop(finding, config)
+        self.assertEqual(
+            blocked,
+            StopResult(
+                finding.key, "skipped", (), (),
+                ((10, "gone"), (11, "stop rule changed since preview")),
+            ),
+        )
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+
+        same_command_config = replace(
+            config, stop_rules=(("^worker ", "stop-A"), ("--serve", "stop-A")),
+        )
+        allowed = self.stop(finding, same_command_config)
+        self.assertEqual(
+            allowed, StopResult(finding.key, "rule: stop-A", (11,), (), ((10, "gone"),)),
+        )
+        self.assertEqual(self.runs, [(["stop-A"], False, 60)])
+        self.assertEqual(self.signals, [])
 
     def test_stop_rule_waits_beyond_default_term_timeout(self) -> None:
         def run(
