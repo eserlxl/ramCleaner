@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import unittest
 from dataclasses import fields
@@ -35,6 +36,26 @@ class ConfigTest(unittest.TestCase):
                     self.assertEqual(
                         cfg.stop_rules, (("my-daemon", "stop-my-daemon"),)
                     )
+
+    def test_documented_setup_preserves_existing_config(self) -> None:
+        guide = (_EXAMPLE.parent / "docs/configuration.md").read_text(encoding="utf-8")
+        setup = guide.split("```sh\n", 1)[1].split("\n```", 1)[0]
+        example = _EXAMPLE.read_bytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            staged_example = Path(tmp) / ".local/share/ramcleaner" / _EXAMPLE.name
+            staged_example.parent.mkdir(parents=True)
+            staged_example.write_bytes(example)
+            xdg = Path(tmp) / "xdg config"
+            cfg_path = xdg / "ramcleaner/config.toml"
+            with patch.dict(os.environ, {"HOME": tmp, "XDG_CONFIG_HOME": str(xdg)}):
+                subprocess.run(["sh", "-ec", setup], cwd=tmp, check=True)
+                self.assertEqual(cfg_path.read_bytes(), example)
+
+                custom = b'# Local settings\r\nprotected = ["my-daemon"]\r\n'
+                cfg_path.write_bytes(custom)
+                subprocess.run(["sh", "-ec", setup], cwd=tmp, check=True)
+                self.assertEqual(cfg_path.read_bytes(), custom)
+                self.assertEqual(load_config().protected, ("my-daemon",))
 
     def test_missing_file_returns_defaults(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
