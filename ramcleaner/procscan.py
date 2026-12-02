@@ -27,6 +27,7 @@ class Proc:
     start_ticks: int
     cgroup: str
     threads: int = 1
+    exe_id: str | None = None
 
 
 def _parse_stat(text: str) -> tuple[int, str, str, int, int, int]:
@@ -115,6 +116,11 @@ def scan_processes(
             if real_uid is None or (real_uid != target_uid and not all_users):
                 continue
 
+            try:
+                exe = os.stat("exe", dir_fd=pid_fd)
+                exe_id = f"{exe.st_dev}:{exe.st_ino}"
+            except OSError:
+                exe_id = None
             with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
                 pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
             with open("cmdline", "rb", opener=opener) as cmdline:
@@ -139,6 +145,7 @@ def scan_processes(
             start_ticks=start_ticks,
             cgroup=_parse_cgroup(cgroup_raw),
             threads=threads,
+            exe_id=exe_id,
         )
         if real_uid == target_uid:
             procs[pid] = proc

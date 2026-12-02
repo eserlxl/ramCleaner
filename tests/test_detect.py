@@ -69,10 +69,11 @@ class DetectFixture(unittest.TestCase):
             cgroup_root=self.cgroup_root if cgroup_root is None else cgroup_root,
         )
 
-    def growth_history(self, sizes=(100, 200, 300, 612)):
+    def growth_history(self, sizes=(100, 200, 300, 612), *, identity="10:100"):
         return [
-            {"time": 1000000 - 400 + index * 100,
-             "procs": {"10:100": size * 1024}, "zombies": []}
+            {"time": 1000000 - (len(sizes) - index) * 100,
+             "procs": {identity: size * 1024}, "exe_ids": {identity: self.procs[10].exe_id},
+             "zombies": []}
             for index, size in enumerate(sizes)
         ]
 
@@ -416,6 +417,7 @@ class DetectTest(DetectFixture):
             {"time": 1000000 - 400 + index * 100,
              "procs": {"10:100": size * 1024, "201:100": size * 1024,
                        "202:100": size * 1024},
+             "exe_ids": {f"{pid}:100": second[pid].exe_id for pid in (10, 201, 202)},
              "zombies": []}
             for index, size in enumerate((100, 200, 300, 612))
         ]
@@ -597,14 +599,40 @@ class DetectTest(DetectFixture):
                     finding.reason, "RSS + swap grew by 512.0 MB across 5 scans in 6 min",
                 )
 
+    def test_exec_restarts_growth_series(self) -> None:
+        proc = replace(self.procs[10], rss_kb=1200 * 1024, swap_kb=0)
+        history = self.growth_history((100, 200, 300, 612, 612, 620, 800, 1000, 1200))
+        before, boundary, fresh = history[:4], history[4], history[5:]
+        del boundary["exe_ids"]
+        device, inode = map(int, proc.exe_id.split(":"))
+        expected = tuple((entry["time"], entry["procs"]["10:100"]) for entry in fresh)
+        for marker in (
+            {"exe_ids": {"10:100": f"{device}:{inode + 1}"}},
+            {"exe_ids": {"10:100": f"{device + 1}:{inode}"}},
+            {"exe_ids": {}},
+            {},
+        ):
+            with self.subTest(marker=marker):
+                interrupted = [*before, {**boundary, **marker}]
+                self.assertEqual(self.findings(second={10: proc}, history=interrupted), [])
+                self.assertEqual(
+                    self.findings(second={10: proc}, history=interrupted + fresh[:3]), [],
+                )
+                finding, = self.findings(second={10: proc}, history=interrupted + fresh)
+                self.assertEqual(finding.samples, (*expected, (1000000, proc.rss_kb)))
+
+        for entry in fresh:
+            del entry["exe_ids"]
+        unknown = replace(proc, exe_id=None)
+        self.assertEqual(self.findings(second={10: unknown}, history=fresh), [])
+
     def test_growth_finding_carries_its_samples(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         recorded = self.growth_history()
         foreign = {"time": 1000000 - 250, "procs": {"11:100": 9 * 1024}, "zombies": []}
         shared = {
-            "time": recorded[2]["time"],
+            **recorded[2],
             "procs": {"11:100": 1, "10:100": recorded[2]["procs"]["10:100"]},
-            "zombies": [],
         }
         history = [foreign, recorded[3], recorded[0], shared, recorded[1]]
         finding, = self.findings(second={10: proc}, history=history)
@@ -957,8 +985,7 @@ class DetectTest(DetectFixture):
             identity = f"{pid}:{100 + shift}"
             grown = {pid: replace(procs[pid], rss_kb=548 * 1024, swap_kb=64 * 1024)}
             growth = [
-                {**entry, "procs": {identity: entry["procs"]["10:100"]}, "boot_id": "b"}
-                for entry in self.growth_history()
+                {**entry, "boot_id": "b"} for entry in self.growth_history(identity=identity)
             ]
             parent = replace(procs[pid], pid=20 + shift)
             zombies = {parent.pid: parent, pid: replace(procs[pid], state="Z")}

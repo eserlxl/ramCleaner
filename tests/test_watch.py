@@ -52,7 +52,7 @@ from ramcleaner.watch import (
     run_watch,
     save_ignored,
 )
-from tests.fakeproc import build_tree, write_proc
+from tests.fakeproc import build_tree, exe_id, write_proc
 
 
 class _FakeNotifier:
@@ -687,6 +687,9 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["zombie_parents"], {})
 
     def test_history_records_second_scan_sizes_and_zombies(self) -> None:
+        worker = self.root / "worker"
+        worker.touch()
+
         def change_processes(_interval: float) -> None:
             write_proc(self.proc_root, {"pid": 20, "start_ticks": 50})
             write_proc(
@@ -695,6 +698,7 @@ class WatchTest(unittest.TestCase):
                     "pid": 10,
                     "ppid": 20,
                     "comm": "bun",
+                    "exe": worker,
                     "rss_kb": 384 * 1024,
                     "swap_kb": 64 * 1024,
                     "start_ticks": 100,
@@ -707,6 +711,7 @@ class WatchTest(unittest.TestCase):
                     "pid": 11,
                     "ppid": 20,
                     "comm": "bun",
+                    "exe": None,
                     "state": "Z",
                     "rss_kb": 0,
                     "swap_kb": 0,
@@ -726,6 +731,9 @@ class WatchTest(unittest.TestCase):
         history = load_history(self.history_file)
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["procs"]["10:100"], 448 * 1024)
+        self.assertEqual(history[0]["exe_ids"]["10:100"], exe_id(self.proc_root, 10))
+        self.assertEqual(history[0]["procs"]["11:100"], 0)
+        self.assertNotIn("11:100", history[0]["exe_ids"])
         self.assertEqual(history[0]["zombies"], ["11:100", "30:200"])
         self.assertEqual(history[0]["zombie_parents"], {"11:100": "20:50", "30:200": "20:50"})
 
@@ -797,6 +805,7 @@ class WatchTest(unittest.TestCase):
             {
                 "time": stamp,
                 "procs": {"10:100": size_mb * 1024},
+                "exe_ids": {"10:100": exe_id(self.proc_root, 10)},
                 "zombies": [],
                 "boot_id": "boot-fixture",
             }

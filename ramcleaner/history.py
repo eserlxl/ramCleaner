@@ -25,6 +25,7 @@ def _valid_entry(entry: object) -> bool:
         return False
     stamp = entry.get("time")
     procs = entry.get("procs")
+    exe_ids = entry.get("exe_ids", {})
     zombies = entry.get("zombies")
     zombie_parents = entry.get("zombie_parents", {})
     boot_id = entry.get("boot_id")
@@ -36,6 +37,9 @@ def _valid_entry(entry: object) -> bool:
             _valid_identity(key) and type(value) is int and value >= 0
             for key, value in procs.items()
         )
+        and isinstance(exe_ids, dict)
+        and exe_ids.keys() <= procs.keys()
+        and all(_valid_identity(exe_id) for exe_id in exe_ids.values())
         and isinstance(zombies, list)
         and all(_valid_identity(key) for key in zombies)
         and isinstance(zombie_parents, dict)

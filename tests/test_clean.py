@@ -21,7 +21,7 @@ from ramcleaner.cli import main
 from ramcleaner.detect import Finding, format_size
 from ramcleaner.procscan import scan_processes
 from ramcleaner.watch import load_ignored
-from tests.fakeproc import build_tree, write_proc
+from tests.fakeproc import build_tree, exe_id, write_proc
 
 
 class CleanTest(unittest.TestCase):
@@ -599,6 +599,7 @@ class CleanTest(unittest.TestCase):
         now = 1_700_000_000
         entries = [
             {"time": now - 400 + index * 100,
+             "exe_ids": {"10:100": exe_id(proc_root, 10)},
              "procs": {"10:100": size * 1024}, "zombies": [], "boot_id": "boot-fixture"}
             for index, size in enumerate((100, 200, 300, 612))
         ]

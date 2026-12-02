@@ -27,7 +27,7 @@ class HistoryTest(unittest.TestCase):
             stale = {"time": 6399, "procs": {"10:100": 90}, "zombies": []}
             boundary = {"time": 6400, "procs": {"10:100": 100}, "zombies": ["11:101"]}
             current = {"time": 10000, "procs": {"10:100": 200}, "zombies": ["11:101"],
-                       "zombie_parents": {"11:101": "10:100"}}
+                       "zombie_parents": {"11:101": "10:100"}, "exe_ids": {"10:100": "8:123"}}
             future = {"time": 10000 + 3 * 3600, "procs": {"12:100": 1}, "zombies": []}
             append_scan(path, old, keep_hours=1, now=1000)
             append_scan(path, stale, keep_hours=24, now=6399)
@@ -66,6 +66,9 @@ class HistoryTest(unittest.TestCase):
         malformed = (
             "{broken", "{}", "[null]", '[{"time": 1}]',
             '[{"time": 1, "procs": {"10:100": "bad"}, "zombies": []}]',
+            '[{"time": 1, "procs": {}, "exe_ids": null, "zombies": []}]',
+            '[{"time": 1, "procs": {}, "exe_ids": {"10:100": "8:123"}, "zombies": []}]',
+            '[{"time": 1, "procs": {"10:100": 1}, "exe_ids": {"10:100": "123"}, "zombies": []}]',
             '[{"time": NaN, "procs": {}, "zombies": []}]',
             '[{"time": 1, "procs": {}, "zombies": [null]}]',
             '[{"time": 1, "procs": {}, "zombies": [], "zombie_parents": null}]',

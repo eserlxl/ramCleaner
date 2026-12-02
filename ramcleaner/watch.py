@@ -342,6 +342,10 @@ def run_watch(
                 f"{proc.pid}:{proc.start_ticks}": proc.rss_kb + proc.swap_kb
                 for proc in procs.values()
             },
+            "exe_ids": {
+                f"{proc.pid}:{proc.start_ticks}": proc.exe_id
+                for proc in procs.values() if proc.exe_id is not None
+            },
             "zombies": sorted(zombie_parents),
             "zombie_parents": {
                 child: f"{parent.pid}:{parent.start_ticks}"

@@ -289,12 +289,18 @@ def detect(
         key=lambda entry: entry["time"],
     )
     for proc in eligible.values():
+        if proc.exe_id is None:
+            continue
         identity = f"{proc.pid}:{proc.start_ticks}"
-        recorded = [
-            (entry["time"], entry["procs"][identity])
-            for entry in recent
-            if identity in entry["procs"]
-        ]
+        recorded = []
+        for entry in reversed(recent):
+            if identity not in entry["procs"]:
+                continue
+            # An exec or an unidentified sample ends this executable's run.
+            if entry.get("exe_ids", {}).get(identity) != proc.exe_id:
+                break
+            recorded.append((entry["time"], entry["procs"][identity]))
+        recorded.reverse()
         if is_growing(proc, recorded, config):
             live_kb = proc.rss_kb + proc.swap_kb
             owner, _ = resolve_owner(proc.cgroup)

@@ -572,7 +572,8 @@ class ActionsTest(unittest.TestCase):
 
     def _growth_finding(self, config: Config) -> Finding:
         history = [
-            {"time": stamp, "procs": {"10:100": size_mb * 1024}, "zombies": []}
+            {"time": stamp, "procs": {"10:100": size_mb * 1024},
+             "exe_ids": {"10:100": self.procs[10].exe_id}, "zombies": []}
             for stamp, size_mb in enumerate((64, 128, 256, 319))
         ]
         finding, = detect(
@@ -1227,7 +1228,8 @@ class ActionsTest(unittest.TestCase):
                 self._assert_stop_partition(result)
 
         self.assertEqual(
-            _read_proc(self.proc_root, 11), replace(self.procs[11], state="Z", threads=2)
+            _read_proc(self.proc_root, 11),
+            replace(self.procs[11], state="Z", threads=2, exe_id=None),
         )
         self._reset_stop_tracking()
         finding = self._zombie_finding()

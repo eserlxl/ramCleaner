@@ -32,7 +32,7 @@ from ramcleaner.cli import (
 from ramcleaner.config import load_config
 from ramcleaner.detect import format_size, is_protected
 from ramcleaner.procscan import scan_processes
-from tests.fakeproc import build_tree
+from tests.fakeproc import build_tree, exe_id
 
 
 class ReportTest(unittest.TestCase):
@@ -337,6 +337,7 @@ class ReportTest(unittest.TestCase):
         now = 1_700_000_000
         recorded = [
             {"time": now - 400 + index * 100,
+             "exe_ids": {"10:100": exe_id(proc_root, 10)},
              "procs": {"10:100": size * 1024}, "zombies": [], "boot_id": "boot-fixture"}
             for index, size in enumerate((100, 200, 300, 612))
         ]
@@ -525,6 +526,7 @@ class ReportTest(unittest.TestCase):
             {
                 "time": now - 400 + index * 100,
                 "procs": {"20:100": size * 1024},
+                "exe_ids": {"20:100": exe_id(growth_proc_root, 20)},
                 "zombies": [],
                 "boot_id": "boot-fixture",
             }
@@ -2619,6 +2621,7 @@ class ProtectSnippetTest(unittest.TestCase):
         history = self.root / "growth-history.json"
         history.write_text(json.dumps([
             {"time": now - 400 + index * 100, "procs": {"20:100": size * 1024},
+             "exe_ids": {"20:100": exe_id(growth_root, 20)},
              "zombies": [], "boot_id": "boot-fixture"}
             for index, size in enumerate((100, 200, 300, 612))
         ]), encoding="utf-8")
