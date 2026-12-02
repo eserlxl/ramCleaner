@@ -1388,6 +1388,34 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.opened_tokens, [])
         self.assertEqual(self.closed_tokens, [])
 
+    def test_proc_read_exhaustion_fails_stop(self) -> None:
+        target = self.proc_root / "10/cmdline"
+        cmdline = target.read_bytes()
+        read_bytes = Path.read_bytes
+        for code in (errno.EMFILE, errno.ENFILE):
+            error = OSError(code, os.strerror(code))
+            for reads in ((error,), (cmdline, error)):
+                with self.subTest(errno=code, failed_read=len(reads)):
+                    self._reset_stop_tracking()
+                    write_proc(self.proc_root, self.specs[1])
+                    read_cmdline = Mock(side_effect=reads)
+
+                    def read(path: Path, read_cmdline: Mock = read_cmdline) -> bytes:
+                        if path == target:
+                            self.assertIn(10, self.token_to_pid.values())
+                            return read_cmdline()
+                        return read_bytes(path)
+
+                    with patch.object(Path, "read_bytes", read):
+                        result = self.stop(force=True)
+
+                    self.assertEqual(result.errors, ((10, f"proc read failed: {error}"),))
+                    self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+                    self.assertEqual(result.stopped, (11,))
+                    self.assertEqual(result.still_alive, ())
+                    self.assertEqual(result.skipped, ())
+                    self.assertCountEqual(self.closed_tokens, self.opened_tokens)
+
     def test_every_opened_token_is_closed_on_all_paths(self) -> None:
         def reset_procs() -> None:
             for spec in self.specs:

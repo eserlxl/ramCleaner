@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import errno
 import fcntl
 import os
 import re
@@ -144,11 +145,17 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
             pid_num, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
         cmdline, cmdline_bytes = _parse_cmdline((entry / "cmdline").read_bytes())
         status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
-    except (OSError, ValueError, IndexError):
+    except OSError as exc:
+        if exc.errno in (errno.EMFILE, errno.ENFILE):
+            raise
+        return None
+    except (ValueError, IndexError):
         return None
     try:
         cgroup = _parse_cgroup((entry / "cgroup").read_bytes())
-    except OSError:
+    except OSError as exc:
+        if exc.errno in (errno.EMFILE, errno.ENFILE):
+            raise
         cgroup = _UNKNOWN_CGROUP
     try:
         parsed_uid, rss_kb, swap_kb, threads = _parse_status(status_text)
@@ -376,7 +383,12 @@ def stop_finding(
         attempted = False
         for pid in candidates:
             scanned = scanned_by_pid[pid]
-            current = _read_proc(root, pid, scanned.exe_id)
+            try:
+                current = _read_proc(root, pid, scanned.exe_id)
+            except OSError as exc:
+                errors.append((pid, f"proc read failed: {exc}"))
+                close(pidfds.pop(pid))
+                continue
             reason, children = check_target(scanned, current, sig)
             if reason is None:
                 attempted = True
@@ -418,7 +430,12 @@ def stop_finding(
                 close(pidfds.pop(pid))
                 skipped.append((pid, "not in scan"))
                 continue
-            current = _read_proc(root, pid, scanned.exe_id)
+            try:
+                current = _read_proc(root, pid, scanned.exe_id)
+            except OSError as exc:
+                errors.append((pid, f"proc read failed: {exc}"))
+                close(pidfds.pop(pid))
+                continue
             reason, _ = check_target(scanned, current)
             if reason is not None:
                 close(pidfds.pop(pid))
@@ -505,11 +522,11 @@ def stop_finding(
                 survivors = _wait_for_exit(pidfds, active, 2.0, pidfd_ready, sleep, monotonic)
             method = "+".join(methods) or "skipped"
 
-        skipped_pids = {pid for pid, _ in skipped}
+        excluded_pids = {pid for pid, _ in skipped + errors}
         alive_set = set(survivors)
         stopped = tuple(
             proc.pid for proc in targets
-            if proc.pid not in alive_set and proc.pid not in skipped_pids
+            if proc.pid not in alive_set and proc.pid not in excluded_pids
         )
         still_alive = tuple(proc.pid for proc in targets if proc.pid in alive_set)
         return StopResult(
