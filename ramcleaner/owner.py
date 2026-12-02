@@ -60,6 +60,7 @@ class OwnerUsage:
     cgroup_swap_bytes: int | None
     cgroup_zswap_bytes: int | None
     held_by: Proc
+    mixed_users: bool = False
 
     @property
     def ram_bytes(self) -> int:
@@ -200,12 +201,21 @@ def _pick_held_by(members: list[Proc]) -> Proc:
 def group_by_owner(
     procs: dict[int, Proc] | Iterable[Proc],
     cgroup_root: str | Path = "/sys/fs/cgroup",
+    *,
+    foreign_cgroups: Iterable[str] = (),
 ) -> list[OwnerUsage]:
     proc_list = list(procs.values()) if isinstance(procs, dict) else list(procs)
     buckets: dict[str, list[ tuple[Proc, Owner] ]] = {}
     for p in proc_list:
         owner, owner_cg = resolve_owner(p.cgroup)
         buckets.setdefault(owner_cg, []).append((p, owner))
+
+    # Each foreign process contributes to the inclusive counters of all its ancestors.
+    cgroups_with_foreign_processes: set[Path] = set()
+    for cgroup in foreign_cgroups:
+        path = Path(cgroup)
+        cgroups_with_foreign_processes.add(path)
+        cgroups_with_foreign_processes.update(path.parents)
 
     usages: list[OwnerUsage] = []
     for owner_cg, items in buckets.items():
@@ -215,7 +225,8 @@ def group_by_owner(
 
         rss_kb = sum(p.rss_kb for p in members)
         swap_kb = sum(p.swap_kb for p in members)
-        cg_mem = read_cgroup_memory(cgroup_root, owner_cg)
+        mixed_users = Path(owner_cg) in cgroups_with_foreign_processes
+        cg_mem = None if mixed_users else read_cgroup_memory(cgroup_root, owner_cg)
         cg_bytes = cg_mem[0] if cg_mem is not None else None
         cg_swap_bytes = cg_mem[1] if cg_mem is not None else None
         cg_zswap_bytes = cg_mem[2] if cg_mem is not None else None
@@ -231,6 +242,7 @@ def group_by_owner(
                 cgroup_swap_bytes=cg_swap_bytes,
                 cgroup_zswap_bytes=cg_zswap_bytes,
                 held_by=held_by,
+                mixed_users=mixed_users,
             )
         )
 

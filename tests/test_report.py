@@ -911,6 +911,39 @@ class ReportTest(unittest.TestCase):
         self.assertIn("1 of 4 watch scans", stderr.getvalue())
         self.assertIn("in the last 2 h", stderr.getvalue())
 
+    def test_mixed_user_cgroups_use_caller_figures(self) -> None:
+        service = "/system.slice/shared.service"
+        child = f"{service}/other.scope"
+        mib = 1024**2
+        for other_cg, other_mb in ((service, 900), (child, 900), (child, 100)):
+            with self.subTest(other_cg=other_cg, other_mb=other_mb):
+                proc_root, cgroup_root = build_tree(
+                    self.root,
+                    [
+                        {"pid": 10, "comm": "mine", "rss_kb": 1024, "cgroup": service},
+                        {"pid": 20, "uid": os.getuid() + 1, "cgroup": other_cg,
+                         "rss_kb": (other_mb - 1) * 1024, "swap_kb": 1024},
+                    ],
+                    cgroups={service: (other_mb * mib, mib, mib // 2)},
+                )
+                stdout = io.StringIO()
+                with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+                    rc = main([
+                        "report", "--proc-root", str(proc_root),
+                        "--cgroup-root", str(cgroup_root), "--interval", "0",
+                    ])
+                self.assertEqual(rc, 0)
+                lines = stdout.getvalue().splitlines()
+                self.assertEqual(
+                    " ".join(lines[1].split()),
+                    "shared.service mine (pid 10) 1.0 MB RAM 0.0 MB swap (VmRSS: mixed-user cgroup)",
+                )
+                if other_mb == 900:
+                    self.assertEqual(lines[2], "Other users (information only):")
+                    self.assertTrue(lines[3].endswith(f"  {Path(other_cg).name}  900 MB"))
+                else:
+                    self.assertNotIn("Other users (information only):", lines)
+
     def test_report_lists_other_users_at_or_above_threshold(self) -> None:
         # Five idle clones of another uid would be an idle-clones finding if the own-user scan included them.
         service_uid = 0 if os.getuid() != 0 else 65534

@@ -246,7 +246,8 @@ def _format_row(usage: OwnerUsage) -> str:
         row += f"  {zswap_mb:7.1f} MB in zswap"
     if usage.cgroup_bytes is None:
         # The header promises anonymous memory; VmRSS also counts file-backed pages.
-        row += "  (VmRSS: cgroup memory unreadable)"
+        reason = "mixed-user cgroup" if usage.mixed_users else "cgroup memory unreadable"
+        row += f"  (VmRSS: {reason})"
     return row
 
 
@@ -929,7 +930,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         )
 
         if args.command == "report":
-            usages = group_by_owner(procs, cgroup_root=args.cgroup_root)
+            usages = group_by_owner(
+                procs,
+                cgroup_root=args.cgroup_root,
+                foreign_cgroups={p.cgroup for p in others.values()},
+            )
             print("RAM = anonymous memory, page cache excluded")
             for usage in usages[: max(args.top, 0)]:
                 print(_format_row(usage))
