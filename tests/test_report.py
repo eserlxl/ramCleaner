@@ -1064,6 +1064,29 @@ class ReportTest(unittest.TestCase):
             report(1, flag, diagnostic=self.history)
             report(1, flag, "--rule", "zombie", diagnostic=self.history)
 
+    def test_exit_findings_with_dangling_history_directory(self) -> None:
+        proc_root, cgroup_root = build_tree(self.root, [])
+        volume = self.root / "volume"
+        (self.root / "state").symlink_to(volume, target_is_directory=True)
+        args = [
+            "report", "--exit-findings", "--interval", "0", "--proc-root", str(proc_root),
+            "--cgroup-root", str(cgroup_root), "--history-file", str(self.history),
+        ]
+        for rule in ("growth", "zombie"):
+            with (
+                self.subTest(rule=rule),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                self.assertEqual(main([*args, "--rule", rule]), 1, stderr.getvalue())
+                self.assertIn(str(self.history), stderr.getvalue())
+
+        volume.mkdir()
+        with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main([*args, "--rule", "growth"]), 0, stderr.getvalue())
+        self.assertIn("Findings: none", stdout.getvalue())
+        self.assertNotIn("cannot read history", stderr.getvalue())
+
     def test_report_history_note_when_scans_under_four(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
         stdout = io.StringIO()

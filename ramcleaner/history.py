@@ -99,6 +99,8 @@ def read_history_snapshot(path: str | Path) -> HistorySnapshot:
         return HistorySnapshot(data)
     except FileNotFoundError as exc:
         try:
+            if any(parent.is_symlink() and not parent.exists() for parent in path.parents):
+                return HistorySnapshot([], exc)
             path.lstat()  # A dangling link still has a directory entry.
         except FileNotFoundError:
             return HistorySnapshot([])
