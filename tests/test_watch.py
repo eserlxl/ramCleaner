@@ -3442,6 +3442,8 @@ class NotifySendTest(unittest.TestCase):
                 history_file=root / "history.json",
             )
             with (
+                # The approved-stop lock lives under the default state directory.
+                patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")}),
                 patch("ramcleaner.notify.subprocess.Popen",
                       side_effect=[_FakePopen([], "details\n"), _FakePopen([])]) as popup,
                 redirect_stdout(io.StringIO()),
