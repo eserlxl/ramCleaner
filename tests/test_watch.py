@@ -1365,6 +1365,29 @@ class WatchTest(unittest.TestCase):
         self.assertIn(f"kept as {kept_history}", stderr.getvalue())
         self.assertIn(f"kept as {kept_ignored}", stderr.getvalue())
 
+    def test_watch_preserves_dangling_state_links(self) -> None:
+        target = Path("missing.json")
+        for name, diagnostic in (
+            ("history", "cannot record history:"),
+            ("ignored", "cannot save hides:"),
+        ):
+            with self.subTest(name=name):
+                state_dir = self.root / name
+                state_dir.mkdir()
+                args = self._args()
+                args.history_file = state_dir / "history.json"
+                path = state_dir / f"{name}.json"
+                path.symlink_to(target)
+                notifier = _FakeNotifier("1 hour")
+                with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()):
+                    rc = run_watch(args, Config(), notifier=notifier, now=lambda: 1000.0)
+                self.assertEqual(rc, 1)
+                self.assertTrue(any(notifier.asked))
+                self.assertIn(diagnostic, stdout.getvalue())
+                self.assertIn(str(path), stdout.getvalue())
+                self.assertEqual(path.readlink(), target)
+                self.assertFalse(path.exists())
+
     def test_watch_warns_and_carries_on_when_keeping_a_copy_fails(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_text("{bad json", encoding="utf-8")

@@ -91,13 +91,20 @@ class HistorySnapshot(NamedTuple):
 
 
 def read_history_snapshot(path: str | Path) -> HistorySnapshot:
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(data, list) or not all(_valid_entry(entry) for entry in data):
             raise ValueError("invalid history entries")
         return HistorySnapshot(data)
-    except FileNotFoundError:
-        return HistorySnapshot([])
+    except FileNotFoundError as exc:
+        try:
+            path.lstat()  # A dangling link still has a directory entry.
+        except FileNotFoundError:
+            return HistorySnapshot([])
+        except OSError as stat_error:
+            return HistorySnapshot([], stat_error)
+        return HistorySnapshot([], exc)
     except OSError as exc:
         return HistorySnapshot([], exc)
     except (ValueError, OverflowError, RecursionError) as exc:

@@ -1193,6 +1193,17 @@ class IgnoredHideKeyTest(unittest.TestCase):
         self.assertEqual(set(load_ignored(self.ignored_file)), {self.KEY})
         self.assertIn(f"; kept as {corrupt}", err)
 
+    def test_hide_key_preserves_dangling_ignored_link(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        target = Path("missing.json")
+        self.ignored_file.symlink_to(target)
+        rc, out, err = self._ignored("--hide-key", self.KEY, "--hours", "1")
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("cannot save hide:", err)
+        self.assertIn(str(self.ignored_file), err)
+        self.assertEqual(self.ignored_file.readlink(), target)
+        self.assertFalse(self.ignored_file.exists())
+
     def test_hours_stores_expiry_and_lists_back(self) -> None:
         now = 1_700_000_000.0
         until = now + 6 * 3600

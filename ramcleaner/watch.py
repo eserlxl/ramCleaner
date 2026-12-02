@@ -180,8 +180,6 @@ def load_ignored(
 ) -> dict[str, float | dict[str, str]]:
     try:
         return read_ignored(path)
-    except FileNotFoundError:
-        return {}
     except OSError as exc:
         if for_update:
             raise
