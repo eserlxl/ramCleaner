@@ -217,8 +217,9 @@ Stopping is per finding and only after approval.
   it does not load (printing a `config:   start from <example> (copy it to <config>)` hint when
   not found and an example exists, and `config:   <name> = <value>` lines for non-default settings);
   `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is active; and, when
-  `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run (`service: ramcleaner-watch.service running for <age>`
-  with a `longer than ask_timeout_minutes allows` warning when exceeding the budget). When `zenity`
+  `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. For an activating service,
+  `running for <age>` gives total runtime. When that runtime exceeds the `ask_timeout_minutes`
+  notification budget by more than 10 minutes, `check` warns that an approved stop may still be running. When `zenity`
   is found and the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY` set to a
   non-empty value, it prints a `display:` warning. When the systemd user session's `XDG_CONFIG_HOME`
   or `XDG_STATE_HOME` gives the timer a different config or state directory than the shell, it
@@ -230,8 +231,9 @@ Stopping is per finding and only after approval.
   unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when
   only warnings were printed.
   Never scans processes, sends notifications, or creates state files; when the configuration
-  loaded it reads `history.json` for one `history:` line (scans recorded in the window, the last
-  scan time, and how many more growth checks need).
+  loaded it reads `history.json` for one `history:` line. If no usable watch scans from the current
+  boot fall in the last `history_hours` hours, the line names the history path and window. Otherwise
+  it gives the scan count, the last scan time, and how many more scans growth checks need, if any.
 - `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
   `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`); guarded by
   `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",

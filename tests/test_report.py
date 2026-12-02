@@ -1392,7 +1392,8 @@ class CheckTest(unittest.TestCase):
             out,
             f"config: {self.config_file} (not found, using defaults)\n"
             f"config:   start from {example} (copy it to {self.config_file})\n"
-            f"history: {self.root / 'state' / 'ramcleaner' / 'history.json'} (no watch scans recorded yet)\n"
+            f"history: {self.root / 'state' / 'ramcleaner' / 'history.json'} "
+            "(no usable watch scans from this boot in the last 24 h)\n"
             "notify-send: /usr/bin/notify-send\n"
             "zenity: /usr/bin/zenity\n"
             "timer: ramcleaner-watch.timer active\n"
@@ -1610,7 +1611,10 @@ class CheckTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 self.assertIn(f"config: {config} (found)\n", out)
                 self.assertIn("config:   min_clones = 7\n", out)
-                self.assertIn(f"history: {history} (no watch scans recorded yet)\n", out)
+                self.assertIn(
+                    f"history: {history} (no usable watch scans from this boot in the last 24 h)\n",
+                    out,
+                )
                 self.assertNotIn("session:", out)
 
         rc, out = self._check(environment=session)
@@ -1751,7 +1755,7 @@ class CheckTest(unittest.TestCase):
         )
 
         def fake_monotonic() -> float:
-            # 1000s + 21 min (1260s) = 2260.0s; ask budget is 10 min * 60 + 600s = 1200s
+            # 21 min of runtime exceeds the 10 min notification budget plus the 10 min margin.
             return 2260.0
 
         def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
@@ -1778,8 +1782,9 @@ class CheckTest(unittest.TestCase):
         out = stdout.getvalue()
         self.assertIn(
             "service: ramcleaner-watch.service running for 21 min "
-            "(warning: longer than ask_timeout_minutes allows; a stuck run blocks "
-            "later timer runs, see journalctl --user -u ramcleaner-watch.service)\n",
+            "(warning: runtime is over 10 min past the notification budget set by "
+            "ask_timeout_minutes. An approved stop may still be running and delaying "
+            "later timer runs. See journalctl --user -u ramcleaner-watch.service)\n",
             out,
         )
 
@@ -1791,8 +1796,7 @@ class CheckTest(unittest.TestCase):
         )
 
         def fake_monotonic() -> float:
-            # 1000s + 15 min (900s): past ask_timeout_minutes alone (600s) but inside
-            # the 10 min * 60 + 600s = 1200s budget, so the margin is pinned.
+            # 15 min of runtime is within the 10 min margin after the notification budget.
             return 1900.0
 
         def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess:
@@ -1818,7 +1822,7 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         out = stdout.getvalue()
         self.assertIn("service: ramcleaner-watch.service running for 15 min\n", out)
-        self.assertNotIn("warning: longer than ask_timeout_minutes allows", out)
+        self.assertNotIn("notification budget", out)
 
     def test_missing_notify_send_fails(self) -> None:
         rc, out = self._check(missing=("notify-send",))
@@ -2171,7 +2175,7 @@ class CheckHistoryTest(unittest.TestCase):
         rc, out = self._check()
         self.assertEqual(rc, 0)
         self.assertIn(
-            f"history: {self.history_file} (no watch scans recorded yet)\n",
+            f"history: {self.history_file} (no usable watch scans from this boot in the last 24 h)\n",
             out,
         )
 
@@ -2225,20 +2229,23 @@ class CheckHistoryTest(unittest.TestCase):
         self.assertNotIn("; growth checks need", out)
 
     def test_older_boot_or_out_of_window_entries_not_counted(self) -> None:
+        config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        config_file.parent.mkdir(parents=True)
+        config_file.write_text("history_hours = 2\n", encoding="utf-8")
         now = time.time()
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.history_file.write_text(json.dumps([
             {"time": now - 300, "procs": {}, "zombies": [], "boot_id": "other-boot-uuid"},
-            {"time": now - 25 * 3600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
+            {"time": now - 3 * 3600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
             {"time": now + 3600, "procs": {}, "zombies": [], "boot_id": self.boot_id},
         ]), encoding="utf-8")
         rc, out = self._check()
         self.assertEqual(rc, 0)
         self.assertIn(
-            f"history: {self.history_file} (no watch scans recorded yet)\n",
+            f"history: {self.history_file} (no usable watch scans from this boot in the last 2 h)\n",
             out,
         )
-        self.assertNotIn("watch scans in the last", out)
+        self.assertNotIn("no watch scans recorded yet", out)
 
 
 class DetailsStopMethodTest(unittest.TestCase):

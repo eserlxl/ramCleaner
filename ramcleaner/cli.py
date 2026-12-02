@@ -366,7 +366,10 @@ def _print_history_state(config: Config, proc_root: str | Path = "/proc") -> Non
         if now - config.history_hours * 3600 <= entry["time"] <= now
     ]
     if not recent:
-        print(f"history: {_escape_unprintable(str(history_file))} (no watch scans recorded yet)")
+        print(
+            f"history: {_escape_unprintable(str(history_file))} "
+            f"(no usable watch scans from this boot in the last {config.history_hours} h)"
+        )
         return
     n = len(recent)
     last = _format_until(max(entry["time"] for entry in recent))
@@ -736,9 +739,9 @@ def _print_service_state(
             warning = ""
             if budget_s is not None and age_s > budget_s:
                 warning = (
-                    " (warning: longer than ask_timeout_minutes allows; "
-                    "a stuck run blocks later timer runs, see journalctl --user -u "
-                    "ramcleaner-watch.service)"
+                    " (warning: runtime is over 10 min past the notification budget set by "
+                    "ask_timeout_minutes. An approved stop may still be running and delaying "
+                    "later timer runs. See journalctl --user -u ramcleaner-watch.service)"
                 )
             print(f"{name} running for {format_age(age_s)}{warning}")
         else:
