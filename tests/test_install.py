@@ -554,9 +554,16 @@ class PackageVersionTest(unittest.TestCase):
         end = text.find("\n  post_package:\n", start)
         self.assertGreaterEqual(start, 0)
         self.assertGreater(end, start)
-        messages = text[start:end]
-        self.assertIn(f"systemctl --user enable --now {unit}", messages)
-        self.assertIn(f"systemctl --user disable --now {unit}", messages)
+        post_install, pre_remove = text[start:end].split("\n    pre_remove:\n", 1)
+        self.assertIn(f"systemctl --user enable --now {unit}", post_install)
+        disable = f"systemctl --user disable --now {unit}"
+        stop = "systemctl --user stop ramcleaner-watch.service"
+        self.assertIn(disable, pre_remove)
+        self.assertIn(stop, pre_remove.partition(disable)[2])
+
+        guide = (REPO_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
+        uninstall = guide.partition("\n## Uninstall\n")[2]
+        self.assertIn(f"\n{disable}\n{stop}\nmake uninstall ", uninstall)
 
 
 if __name__ == "__main__":

@@ -117,15 +117,16 @@ The empty `OnUnitActiveSec=` clears both inherited triggers, including the shipp
 
 ## Uninstall
 
-If the user timer is enabled, disable it first, then run `make uninstall` with the same `PREFIX` and any `BINDIR`, `LIBDIR`, `USERUNITDIR` or `XDG_DATA_HOME` value used for installation:
+Before uninstalling, disable the user timer to prevent new runs, then stop the watch service to end any run waiting for approval. Run `make uninstall` with the same `PREFIX` and any `BINDIR`, `LIBDIR`, `USERUNITDIR` or `XDG_DATA_HOME` value used for installation.
 
 ```sh
 systemctl --user disable --now ramcleaner-watch.timer
+systemctl --user stop ramcleaner-watch.service
 make uninstall PREFIX="$HOME/.local"
 systemctl --user daemon-reload
 ```
 
-or for a custom prefix:
+For a custom prefix, replace the `make uninstall` line above with the command for your installation.
 
 ```sh
 sudo make uninstall PREFIX=/opt/ramcleaner USERUNITDIR=/usr/local/lib/systemd/user

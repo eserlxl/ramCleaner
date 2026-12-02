@@ -124,7 +124,8 @@ package:
       - '  Look first:  ramcleaner report'
       - '  Then enable: systemctl --user enable --now ramcleaner-watch.timer'
     pre_remove:
-      - 'ramcleaner: users who enabled the watch timer should run'
+      - 'ramcleaner: run these commands before removal in each user session that uses the watch service.'
       - '  systemctl --user disable --now ramcleaner-watch.timer'
+      - '  systemctl --user stop ramcleaner-watch.service'
   post_package:
     - 'python -m compileall -q -o 0 -o 1 -o 2 -d /usr/lib/ramcleaner "$pkgdir/usr/lib/ramcleaner"'
