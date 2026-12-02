@@ -9,7 +9,7 @@ _bin_dir = Path(__file__).resolve().parent
 _lib_dir = _bin_dir.parent / "lib" / "ramcleaner"
 sys.path.insert(0, str(_lib_dir if _lib_dir.is_dir() else _bin_dir.parent))
 
-from ramcleaner.cli import main
+from ramcleaner.cli import run_cli
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(run_cli())

@@ -894,6 +894,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 130
 
 
+def run_cli() -> int:
+    try:
+        try:
+            return main()
+        finally:
+            if sys.stdout is not None:
+                sys.stdout.flush()
+    except BrokenPipeError:
+        # Give the interpreter's shutdown flush a writable destination.
+        with open(os.devnull, "wb") as devnull:
+            os.dup2(devnull.fileno(), sys.stdout.fileno())
+        return 141  # Shell status for SIGPIPE.
+
+
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command == "check":
         if getattr(args, "proc_root", "/proc") == "/proc":

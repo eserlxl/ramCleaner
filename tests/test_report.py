@@ -179,6 +179,29 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(result.stdout, buf.getvalue())
             self.assertFalse(self.history.parent.exists())
 
+    def test_closed_report_pipe_exits_quietly(self) -> None:
+        proc_root, cgroup_root = build_tree(self.root, [])
+        # Supply recent scans so a complete report has no history note on stderr.
+        sample = {"time": time.time(), "boot_id": "boot-fixture", "procs": {}, "zombies": []}
+        self.history.parent.mkdir(parents=True)
+        self.history.write_text(json.dumps([sample] * 4), encoding="utf-8")
+
+        read_fd, write_fd = os.pipe()
+        os.close(read_fd)
+        self.addCleanup(os.close, write_fd)
+        for launcher in (("-m", "ramcleaner"), ("bin/ramcleaner",)):
+            for flags in ((), ("-u",)):
+                with self.subTest(launcher=launcher, unbuffered=bool(flags)):
+                    result = subprocess.run(
+                        [sys.executable, "-E", "-B", *flags, *launcher, "report",
+                         "--interval", "0", "--proc-root", str(proc_root),
+                         "--cgroup-root", str(cgroup_root)],
+                        cwd=Path(__file__).resolve().parents[1],
+                        stdout=write_fd, stderr=subprocess.PIPE, text=True, timeout=10, check=False,
+                    )
+                    self.assertEqual(result.returncode, 141, result.stderr)
+                    self.assertEqual(result.stderr, "")
+
     def test_report_escapes_process_name(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,
