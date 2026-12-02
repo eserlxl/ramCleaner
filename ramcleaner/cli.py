@@ -40,7 +40,7 @@ from ramcleaner.detect import (
     format_size,
     same_boot_history,
 )
-from ramcleaner.history import default_history_path, load_history
+from ramcleaner.history import default_history_path, load_history, read_history_snapshot
 from ramcleaner.notify import NotifySend
 from ramcleaner.owner import OwnerUsage, _escape_unprintable, group_by_owner
 from ramcleaner.procscan import (
@@ -181,7 +181,7 @@ def _build_parser() -> argparse.ArgumentParser:
     report_p.add_argument(
         "--exit-findings",
         action="store_true",
-        help="Exit with status 3 when findings watch is not hiding remain.",
+        help="Exit with status 3 for unsuppressed findings or 1 for unreadable or malformed required state.",
     )
 
     clean_p = subparsers.add_parser(
@@ -878,8 +878,8 @@ def _hide_key(
 def _scan_and_detect(
     args: argparse.Namespace,
     config: Config,
+    history: list[dict],
 ) -> tuple[dict[int, Proc], dict[int, Proc], list[Finding], list[dict]]:
-    history = load_history(args.history_file)
     if args.rules is None or "idle-clones" in args.rules:
         first = scan_processes(proc_root=args.proc_root)
         time.sleep(args.interval)
@@ -1028,7 +1028,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             with _raise_on_sigterm():
                 return run_watch(args, config, notifier=NotifySend())
 
-        procs, others, findings, history = _scan_and_detect(args, config)
+        snapshot = read_history_snapshot(args.history_file)
+        snapshot.handle_error(args.history_file)
+        procs, others, findings, history = _scan_and_detect(args, config, snapshot.entries)
         now = time.time()
         recent = sum(
             1
@@ -1055,12 +1057,20 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 for usage in usages[:args.top]:
                     print(_format_row(usage))
             other_groups = other_user_groups(others, config.other_users_min_mb)
-            # Read-only: watch's suppressions are shown, never written back or pruned.
-            ignored = (
-                load_ignored(Path(args.history_file).parent / "ignored.json")
-                if findings or other_groups
-                else {}
+            state_error = snapshot.error is not None and (
+                args.rules is None or "zombie" in args.rules or "growth" in args.rules
             )
+            ignored_path = Path(args.history_file).parent / "ignored.json"
+            if args.exit_findings and findings:
+                try:
+                    ignored = read_ignored(ignored_path)
+                except (OSError, ValueError) as exc:
+                    error = f"Warning: cannot read ignored {ignored_path}: {exc}"
+                    print(_escape_unprintable(error), file=sys.stderr)
+                    ignored = {}
+                    state_error = True
+            else:
+                ignored = load_ignored(ignored_path) if findings or other_groups else {}
             boot_id = read_boot_id(args.proc_root) if ignored else None
             if other_groups:
                 print("Other users (information only):")
@@ -1087,7 +1097,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     _print_growth_samples(finding)
             if note:
                 print(note, file=sys.stderr)
-            return 3 if getattr(args, "exit_findings", False) and unsuppressed > 0 else 0
+            if args.exit_findings and state_error:
+                return 1
+            return 3 if args.exit_findings and unsuppressed > 0 else 0
 
         ignored = {}
         if args.skip_hidden and findings:

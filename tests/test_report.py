@@ -1005,6 +1005,65 @@ class ReportTest(unittest.TestCase):
         self.assertIn("4 idle copies of worker", lines[4])
         self.assertIn("1 of 4 watch scans", stderr.getvalue())
 
+    def test_exit_findings_distinguishes_unreadable_state(self) -> None:
+        proc_root, cgroup_root = build_tree(self.root, [
+            {"pid": 10, "comm": "grower", "rss_kb": 612 * 1024},
+            {"pid": 20, "uid": 0, "rss_kb": 512 * 1024, "cgroup": "/system.slice/other.service"},
+        ])
+        ignored = self.history.with_name("ignored.json")
+        state: dict[Path, str | OSError] = {}
+        reads: list[Path] = []
+        read_text = Path.read_text
+
+        def read(path: Path, *args, **kwargs) -> str:
+            reads.append(path)
+            if path in state:
+                value = state[path]
+                if isinstance(value, OSError):
+                    raise value
+                return value
+            return read_text(path, *args, **kwargs)
+
+        self.enterContext(patch.object(Path, "read_text", read))
+
+        def report(status: int, *options: str, diagnostic: Path | None = None) -> str:
+            reads.clear()
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = main(["report", "--interval", "0", "--top", "0", "--proc-root", str(proc_root),
+                           "--cgroup-root", str(cgroup_root), "--history-file", str(self.history),
+                           *options])
+            self.assertEqual(rc, status, stderr.getvalue())
+            self.assertEqual(reads.count(self.history), 1)
+            if diagnostic is not None:
+                self.assertIn(str(diagnostic), stderr.getvalue())
+            return stdout.getvalue()
+
+        flag = "--exit-findings"
+        growth = (flag, "--rule", "growth")
+        self.assertIn("other.service", report(0, *growth))
+        now = time.time()
+        executable = exe_id(proc_root, 10)
+        state[self.history] = json.dumps([
+            {"time": now - 4 + index, "boot_id": "boot-fixture", "zombies": [],
+             "procs": {"10:100": size * 1024}, "exe_ids": {"10:100": executable}}
+            for index, size in enumerate((100, 200, 300, 612))
+        ])
+        self.assertIn("growth ", report(3, *growth))
+        job = detect_module.job_key("growth", scan_processes(proc_root=proc_root)[10])
+        state[ignored] = json.dumps({job: {"boot_id": "boot-fixture"}})
+        self.assertIn("hidden by watch until reboot", report(0, *growth))
+
+        for path in (self.history, ignored):
+            for failure in (PermissionError("denied"), "null"):
+                with self.subTest(path=path, failure=failure), patch.dict(state, {path: failure}):
+                    report(1, *growth, diagnostic=path)
+                    report(0, "--rule", "growth", diagnostic=path)
+                    report(0, flag, "--rule", "idle-clones")
+        with patch.dict(state, {self.history: "null"}):
+            report(1, flag, diagnostic=self.history)
+            report(1, flag, "--rule", "zombie", diagnostic=self.history)
+
     def test_report_history_note_when_scans_under_four(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
         stdout = io.StringIO()
