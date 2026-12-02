@@ -993,30 +993,26 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(set(updated.keys()), {key})
                 self.assertEqual(updated[key], 1000.0 + 14400.0)
 
-    def test_zero_hour_dismissal_expires_at_answer_time(self) -> None:
+    def test_zero_hour_dismissal_skips_empty_write(self) -> None:
         notifier = _FakeNotifier("")
-
-        def now() -> float:
-            return 1540.0 if notifier.asked else 1000.0
-
+        watch = partial(
+            run_watch, self._args(), Config(ignore_for_hours=0), notifier=notifier, now=lambda: 1000.0
+        )
         with (
-            patch("ramcleaner.watch.save_ignored", wraps=save_ignored) as saved,
+            patch("ramcleaner.watch.save_ignored", side_effect=OSError("read-only")) as saved,
             redirect_stdout(io.StringIO()),
         ):
-            rc = run_watch(
-                self._args(), Config(ignore_for_hours=0), notifier=notifier, now=now
-            )
+            self.assertEqual(watch(), 0)
 
-        self.assertEqual(rc, 0)
         self.assertEqual(len(notifier.asked), 1)
         self.assertTrue(notifier.asked[0])
-        saved.assert_called_once_with(
-            self.ignored_file,
-            {finding.ignore_key: 1540.0 for finding in notifier.asked[0]},
-            1540.0,
-            "boot-fixture",
-        )
-        self.assertEqual(json.loads(self.ignored_file.read_text(encoding="utf-8")), {})
+        saved.assert_not_called()
+        self.assertFalse(self.ignored_file.exists())
+
+        save_ignored(self.ignored_file, {"stale:key": 999.0, "active:key": 2000.0}, 900.0)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(watch(), 0)
+        self.assertEqual(load_ignored(self.ignored_file), {"active:key": 2000.0})
 
     def test_explicit_hide_survives_pending_popup(self) -> None:
         chosen = Finding("chosen", "growth", "worker", (41,), 1024, 0, "growing", job="shared")
