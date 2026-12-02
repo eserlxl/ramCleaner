@@ -185,6 +185,7 @@ def run_details_dialog(
         "--column=#",
         "--column=Owner",
         "--column=Size",
+        "--column=PIDs",
         "--column=Reason",
         "--hide-column=2",
         "--print-column=2",
@@ -201,6 +202,7 @@ def run_details_dialog(
                 str(index),
                 finding.owner_label,
                 format_size(finding.rss_kb + finding.swap_kb),
+                ", ".join(str(pid) for pid in finding.pids),
                 finding.reason,
             ]
         )

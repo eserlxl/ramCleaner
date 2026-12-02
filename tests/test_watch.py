@@ -4027,7 +4027,7 @@ class NotifySendTest(unittest.TestCase):
             key="k1",
             rule="idle-clones",
             owner_label="<b>&",
-            pids=(10,),
+            pids=(10, 11),
             rss_kb=512 * 1024,
             swap_kb=256 * 1024,
             reason="because <b>&",
@@ -4073,6 +4073,7 @@ class NotifySendTest(unittest.TestCase):
                 "--column=#",
                 "--column=Owner",
                 "--column=Size",
+                "--column=PIDs",
                 "--column=Reason",
                 "--hide-column=2",
                 "--print-column=2",
@@ -4085,6 +4086,7 @@ class NotifySendTest(unittest.TestCase):
                 "1",
                 "<b>&",
                 "768 MiB",
+                "10, 11",
                 "because <b>&",
             ],
         )
@@ -4092,6 +4094,24 @@ class NotifySendTest(unittest.TestCase):
         cells = argv[argv.index("--") + 1 :]
         self.assertNotIn("information only, not stopped", cells)
         self.assertEqual(cells.count("FALSE"), 1)
+
+    def test_details_distinguishes_equal_rows_by_pid(self) -> None:
+        first = dataclasses.replace(
+            self._finding("growth-10", (10,)),
+            rule="growth",
+            reason="RSS + swap grew by 256 MiB across 5 scans in 6 h",
+        )
+        second = dataclasses.replace(first, key="growth-11", pids=(11,))
+        runner = Mock(return_value=subprocess.CompletedProcess([], 0, "2\n", ""))
+
+        result = run_details_dialog([first, second], 5.0, runner)
+
+        argv = runner.call_args.args[0]
+        columns = [arg for arg in argv if arg.startswith("--column=")]
+        cells = argv[argv.index("--") + 1 :]
+        pid_column = columns.index("--column=PIDs")
+        self.assertEqual(cells[pid_column::len(columns)], ["10", "11"])
+        self.assertEqual(result, ({second.key}, None))
 
     def test_details_selection_stops_those_rows_and_kills_their_popups(self) -> None:
         alpha = self._finding("k-alpha", (10,))
