@@ -1383,12 +1383,51 @@ class WatchTest(unittest.TestCase):
             redirect_stderr(stderr),
         ):
             rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertEqual(len(notifier.asked), 1)
         self.assertIn("cannot keep a copy at", stderr.getvalue())
         self.assertIn(f"leaving {self.ignored_file} in place", stderr.getvalue())
         self.assertEqual(self.ignored_file.read_bytes(), b"{bad json")
         self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
+
+    def test_blocked_state_write_fails_watch(self) -> None:
+        hide = Finding("hide", "growth", "worker", (10,), 1024, 0, "growing")
+        stop = Finding("stop", "growth", "other worker", (11,), 1024, 0, "growing")
+        original = b"{bad json\n"
+        for name, error in (
+            ("history", "cannot record history"),
+            ("ignored", "cannot save hides"),
+        ):
+            with (
+                self.subTest(name=name),
+                tempfile.TemporaryFile(mode="w+", encoding="utf-8", dir=self.root) as journal,
+            ):
+                state_dir = self.root / name
+                args = self._args()
+                args.history_file = state_dir / "history.json"
+                path = state_dir / f"{name}.json"
+                # A directory at the backup path makes the rename fail.
+                path.with_suffix(".json.corrupt").mkdir(parents=True)
+                path.write_bytes(original)
+                stopper = _FakeStopper(stopped=stop.pids)
+                info = os.fstat(journal.fileno())
+                with (
+                    patch.dict(os.environ, JOURNAL_STREAM=f"{info.st_dev}:{info.st_ino}"),
+                    patch("ramcleaner.watch.detect", return_value=[hide, stop]),
+                    redirect_stdout(journal),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = run_watch(
+                        args, Config(ignore_for_hours=0),
+                        notifier=_FakeNotifier({hide.key: "1 hour", stop.key: "stop"}),
+                        stopper=stopper,
+                    )
+
+                self.assertEqual(rc, 1)
+                self.assertEqual(path.read_bytes(), original)
+                journal.seek(0)
+                self.assertIn(f"<3>{error}: leaving {path} in place", journal.read())
+                self.assertEqual([call[0] for call in stopper.calls], [stop])
 
     def test_report_never_moves_corrupt_ignored(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)

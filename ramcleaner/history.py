@@ -117,11 +117,9 @@ def write_json_atomic(
 ) -> None:
     path = Path(path)
     if protected_paths is not None and path in protected_paths:
-        print(
-            _escape_unprintable(f"Warning: leaving {path} in place because the .corrupt rename failed"),
-            file=sys.stderr,
-        )
-        return
+        message = f"leaving {path} in place because the .corrupt rename failed"
+        print(_escape_unprintable(f"Warning: {message}"), file=sys.stderr)
+        raise OSError(message)
     path.parent.mkdir(parents=True, exist_ok=True)
     temp_path: Path | None = None
     try:
