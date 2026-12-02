@@ -129,20 +129,30 @@ def scan_processes(
             if real_uid is None or (real_uid != target_uid and not all_users):
                 continue
 
+            with open("cgroup", "rb", opener=opener) as cgroup:
+                cgroup_path = _parse_cgroup(cgroup.read())
+            if real_uid != target_uid:
+                # Other users are grouped by owner for memory reporting.
+                pid = int(entry.name)
+                others[pid] = Proc(
+                    pid=pid, uid=real_uid, cgroup=cgroup_path,
+                    rss_kb=rss_kb, swap_kb=swap_kb,
+                    ppid=0, state="", comm="", cmdline=(), cpu_ticks=0, start_ticks=0,
+                )
+                continue
+
             exe_id = _file_id(pid_fd, "exe")
             cwd_id = _file_id(pid_fd, "cwd")
             with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
                 pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
             with open("cmdline", "rb", opener=opener) as cmdline:
                 cmdline_raw = cmdline.read()
-            with open("cgroup", "rb", opener=opener) as cgroup:
-                cgroup_raw = cgroup.read()
         except (OSError, ValueError, IndexError):
             continue
         finally:
             os.close(pid_fd)
 
-        proc = Proc(
+        procs[pid] = Proc(
             pid=pid,
             ppid=ppid,
             state=state,
@@ -153,15 +163,11 @@ def scan_processes(
             swap_kb=swap_kb,
             cpu_ticks=cpu_ticks,
             start_ticks=start_ticks,
-            cgroup=_parse_cgroup(cgroup_raw),
+            cgroup=cgroup_path,
             threads=threads,
             exe_id=exe_id,
             cwd_id=cwd_id,
         )
-        if real_uid == target_uid:
-            procs[pid] = proc
-        else:
-            others[pid] = proc
     return (procs, others) if all_users else procs
 
 

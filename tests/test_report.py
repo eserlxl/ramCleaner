@@ -1004,6 +1004,7 @@ class ReportTest(unittest.TestCase):
             ]
         )
         proc_root, cgroup_root = build_tree(self.root, procs)
+        (proc_root / "30/cmdline").unlink()
 
         def names(uid: int) -> SimpleNamespace:
             if uid == service_uid:

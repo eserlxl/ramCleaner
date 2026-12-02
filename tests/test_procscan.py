@@ -300,6 +300,35 @@ class ProcscanTest(unittest.TestCase):
             self.assertEqual(others[200].rss_kb, 4096)
             self.assertEqual(others[200].swap_kb, 8)
 
+    def test_foreign_memory_survives_unreadable_cmdline(self) -> None:
+        cgroup = "/system.slice/postgres.service"
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [
+                {"pid": 20, "uid": 0, "cgroup": cgroup, "rss_kb": 4096, "swap_kb": 1024},
+            ])
+            original_open = os.open
+            reads: list[str] = []
+
+            def spy_open(path: str | Path, flags: int, *, dir_fd: int | None = None) -> int:
+                if dir_fd is not None:
+                    reads.append(os.fspath(path))
+                    if path == "cmdline":
+                        raise PermissionError("denied")
+                return original_open(path, flags, dir_fd=dir_fd)
+
+            with (
+                patch("ramcleaner.procscan.os.open", spy_open),
+                patch("ramcleaner.procscan._file_id") as file_id,
+            ):
+                own, others = scan_processes(proc_root, uid=1000, all_users=True)
+
+            self.assertCountEqual(reads, ["status", "cgroup"])
+            file_id.assert_not_called()
+            self.assertEqual(own, {})
+            foreign = others[20]
+            self.assertEqual((foreign.pid, foreign.uid, foreign.cgroup), (20, 0, cgroup))
+            self.assertEqual((foreign.rss_kb, foreign.swap_kb), (4096, 1024))
+
     def test_read_cgroup_memory(self) -> None:
         cg_path = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-foo-1.scope"
         zswap_cg_path = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-bar-1.scope"
