@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import os
+import select
 import subprocess
 import sys
 import time
@@ -20,6 +21,34 @@ _POPUP_DRAIN_GRACE_S = 0.01
 _UNTIL_REBOOT = "Until reboot"
 _HIDE_HOURS = {"1 hour": 1, "6 hours": 6, "24 hours": 24}
 _HIDE_CHOICES = (*_HIDE_HOURS, _UNTIL_REBOOT)
+
+
+def _collect_popup_stdout(proc: subprocess.Popen[str], deadline: float) -> str:
+    start = time.monotonic()
+    # Allow a short drain for a click that arrived at the deadline.
+    timeout = max(_POPUP_DRAIN_GRACE_S, deadline - start)
+    if proc.returncode is not None:
+        stdout, _ = proc.communicate(timeout=timeout)
+        return stdout
+
+    # A just-killed popup can close stdout before its exit status is ready.
+    # Bound the pipe reads, then reap at EOF without a timed waitpid loop.
+    assert proc.stdout is not None
+    fd = proc.stdout.fileno()
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    output = bytearray()
+    drain_deadline = start + timeout
+    remaining = timeout
+    while remaining > 0 and poller.poll(remaining * 1000):
+        chunk = os.read(fd, 32768)
+        if not chunk:
+            proc.stdout.close()
+            proc.wait()
+            return output.decode(proc.stdout.encoding, proc.stdout.errors)
+        output.extend(chunk)
+        remaining = drain_deadline - time.monotonic()
+    raise subprocess.TimeoutExpired(proc.args, timeout, output=bytes(output))
 
 
 def _reap_process(
@@ -244,10 +273,8 @@ class NotifySend:
         expire_ms = int((timeout_s + 60) * 1000)
 
         def collect(proc: subprocess.Popen[str]) -> str:
-            # A positive timeout lets communicate read a click even at the deadline.
-            timeout = max(_POPUP_DRAIN_GRACE_S, deadline - time.monotonic())
             try:
-                stdout, _ = proc.communicate(timeout=timeout)
+                stdout = _collect_popup_stdout(proc, deadline)
             except subprocess.TimeoutExpired as exc:
                 # A descendant can keep stdout open after the popup exits.
                 proc.kill()

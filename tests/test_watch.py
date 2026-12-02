@@ -3563,6 +3563,30 @@ class NotifySendTest(unittest.TestCase):
                 self.assertTrue(proc.killed)
                 self.assertTrue(proc.stdout.closed)
 
+    def test_killed_popup_with_closed_stdout_reaps_without_sleep_polling(self) -> None:
+        proc = self.enterContext(subprocess.Popen(
+            [sys.executable, "-c", "import os, signal; os.close(1); signal.pause()"],
+            stdout=subprocess.PIPE, text=True,
+        ))
+        self.addCleanup(proc.kill)
+        self.assertEqual(proc.stdout.read(), "")
+        wait = proc.wait
+
+        def wait_after_eof(timeout: float | None = None) -> int:
+            if proc.returncode is None:
+                self.assertIsNone(timeout, "a timed wait can sleep after EOF")
+            return wait(timeout=timeout)
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", return_value=proc),
+            patch.object(proc, "wait", side_effect=wait_after_eof),
+        ):
+            answers = NotifySend().ask([self._finding()], 0)
+
+        self.assertEqual(answers, {"k1": "timeout"})
+        self.assertTrue(proc.stdout.closed)
+        self.assertEqual(proc.returncode, -signal.SIGKILL)
+
     def test_exited_answer_is_kept_when_a_hide_dialog_reaches_the_deadline(self) -> None:
         first = self._finding("k1", (10, 11))
         second = self._finding("k2", (12, 13))
