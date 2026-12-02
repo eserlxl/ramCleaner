@@ -627,6 +627,51 @@ class ReportTest(unittest.TestCase):
             main(["report", "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root)])
         sleep.assert_called_once_with(2.0)
 
+    def test_history_only_rules_use_one_snapshot(self) -> None:
+        workers = [{"pid": pid, "comm": "worker", "rss_kb": 256 * 1024} for pid in range(20, 24)]
+        proc_root, cgroup_root = build_tree(self.root, [
+            *workers,
+            {"pid": 10, "ppid": 20, "state": "Z"},
+            {"pid": 30, "uid": 0, "cgroup": "/system.slice/other.service", "rss_kb": 512 * 1024},
+        ])
+        self.history.parent.mkdir(parents=True)
+        self.history.write_text(json.dumps([{
+            "time": time.time() - 60, "boot_id": "boot-fixture", "procs": {},
+            "zombies": ["10:100"], "zombie_parents": {"10:100": "20:100"},
+        }]), encoding="utf-8")
+        args = ["--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                "--interval", "0.25"]
+        zombie = "Parent 20 (worker) does not reap zombie 10"
+        clones = "4 idle copies of worker"
+        for command in ("report", "clean"):
+            for rules, scans, expected in (
+                (["--rule", "growth"], 1, "Findings: none"),
+                (["--rule", "zombie"], 1, zombie),
+                (["--rule", "growth", "--rule", "zombie"], 1, zombie),
+                (["--rule", "idle-clones"], 2, clones),
+                (["--rule", "growth", "--rule", "idle-clones"], 2, clones),
+            ):
+                with (
+                    self.subTest(command=command, rules=rules),
+                    patch("ramcleaner.cli.scan_processes", wraps=scan_processes) as scan,
+                    patch("ramcleaner.cli.time.sleep") as sleep,
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("builtins.input", return_value="n") as prompt,
+                    redirect_stdout(io.StringIO()) as stdout,
+                    redirect_stderr(io.StringIO()),
+                ):
+                    self.assertEqual(main([command, *args, *rules]), 0)
+                    self.assertEqual(scan.call_count, scans)
+                    if scans == 2:
+                        sleep.assert_called_once_with(0.25)
+                    else:
+                        sleep.assert_not_called()
+                    self.assertIn(expected, stdout.getvalue())
+                    if command == "report":
+                        self.assertIn("  other.service  512 MiB", stdout.getvalue())
+                    elif expected != "Findings: none":
+                        prompt.assert_called_once_with("Stop it? [y/N/d/h/?] ")
+
     def test_version_prints_package_version_without_scanning(self) -> None:
         stdout = io.StringIO()
         with (

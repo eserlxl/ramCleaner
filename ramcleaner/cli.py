@@ -869,8 +869,11 @@ def _scan_and_detect(
     config: Config,
 ) -> tuple[dict[int, Proc], dict[int, Proc], list[Finding], list[dict]]:
     history = load_history(args.history_file)
-    first = scan_processes(proc_root=args.proc_root)
-    time.sleep(args.interval)
+    if args.rules is None or "idle-clones" in args.rules:
+        first = scan_processes(proc_root=args.proc_root)
+        time.sleep(args.interval)
+    else:
+        first = {}
     others: dict[int, Proc] = {}
     if args.command == "report":
         procs, others = scan_processes(proc_root=args.proc_root, all_users=True)

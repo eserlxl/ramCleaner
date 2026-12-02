@@ -64,7 +64,9 @@ report can say "charged to org.kde.yakuake, held by `codex app-server`".
 
 ## Detection rules
 
-A scan takes two samples `--interval` seconds apart (default 2.0; CPU ticks need a delta).
+Idle-clone detection compares CPU ticks across two samples taken `--interval` seconds apart
+(default 2.0). When `--rule` selects only `growth`, `zombie`, or both, `report` and `clean`
+take one live sample and compare it with recorded watch history.
 Every rule yields findings
 with an id, the processes involved, their RSS and swap, and a one-line reason.
 
@@ -103,8 +105,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    window; entries stamped later than the current scan (the clock was set back) are ignored for
    zombie and growth checks and dropped when `watch` saves `history.json`. Growth and zombie
    persistence use only history entries whose boot ID matches the one read from
-   `/proc/sys/kernel/random/boot_id`. If that ID is unavailable, the detector checks only for
-   idle clones using the two samples from the current scan.
+   `/proc/sys/kernel/random/boot_id`. If that ID is unavailable, only the idle-clones rule can
+   produce findings.
    Hide decisions follow the job, not the process: idle-clones, zombie and growth
    suppression keys are `<rule>:(<executable>, (<arguments>...))`, built from the full executable
    path (`cmdline[0]`, or `comm` when `cmdline` is empty or its first word is blank) and the full
