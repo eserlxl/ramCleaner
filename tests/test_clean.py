@@ -1461,9 +1461,9 @@ class CleanRuleFilterTest(unittest.TestCase):
         self.assertIn("zombie ", output)
         self.assertNotIn("idle-clones", output)
         self.assertIn("1 process stopped: 20", output)
-        # clean passes the finding, so the summary names what the stopped parent held.
         self.assertIn(
-            "1 process stopped: 20. Method: SIGTERM. Released about 0 MB RAM, 0 MB swap.",
+            "1 process stopped: 20. Method: SIGTERM. At scan time, readings for stopped processes "
+            "summed to 0 MB resident memory (RSS) and 0 MB swap.",
             output.splitlines(),
         )
 

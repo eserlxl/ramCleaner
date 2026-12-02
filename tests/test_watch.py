@@ -1295,12 +1295,15 @@ class WatchTest(unittest.TestCase):
                 self.assertIn("org.kde.yakuake tab 850422", summary)
                 self.assertNotIn("still_alive", body)
                 stopped = "4 processes stopped: 10, 11, 12, 13. Method: SIGTERM."
-                # Only pids 10-13 (256 MB RAM + 64 MB swap each) count; survivor 14 does not.
-                released = "Released about 1.0 GB RAM, 256 MB swap."
+                # Each of the four stopped pids had 256 MB RSS and 64 MB swap at scan time.
+                memory = (
+                    "At scan time, readings for stopped processes summed to "
+                    "1.0 GB resident memory (RSS) and 256 MB swap."
+                )
                 if still_alive:
-                    body_text = f"{stopped} Still running: 14. Skipped: 16 (protected). {released}"
+                    body_text = f"{stopped} Still running: 14. Skipped: 16 (protected). {memory}"
                 else:
-                    body_text = f"{stopped} {released}"
+                    body_text = f"{stopped} {memory}"
                 self.assertEqual(body, body_text)
                 self.assertIn(
                     f"org.kde.yakuake tab 850422: {body_text}",
@@ -1408,7 +1411,8 @@ class WatchTest(unittest.TestCase):
         self.assertTrue(lines[0].startswith("<5>idle-clones  "), lines)
         self.assertIn(
             f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
-            "Still running: 14. Released about 1.0 GB RAM, 256 MB swap.",
+            "Still running: 14. At scan time, readings for stopped processes summed to "
+            "1.0 GB resident memory (RSS) and 256 MB swap.",
             lines,
         )
 
@@ -1416,7 +1420,8 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn(
             f"<6>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
-            "Released about 1.0 GB RAM, 256 MB swap.",
+            "At scan time, readings for stopped processes summed to "
+            "1.0 GB resident memory (RSS) and 256 MB swap.",
             text.splitlines(),
         )
 
@@ -3080,21 +3085,31 @@ class FormatTest(unittest.TestCase):
             reason="", procs=procs,
         )
 
-    def test_format_stop_result_released_sums_only_stopped_pids(self) -> None:
+    def test_format_stop_result_sums_only_stopped_pids(self) -> None:
         result = StopResult("k", "SIGTERM", (10, 11), (12,), ())
         self.assertEqual(
             format_stop_result(result, self._sized_finding()),
             "2 processes stopped: 10, 11. Method: SIGTERM. Still running: 12. "
-            "Released about 2.5 GB RAM, 1.1 GB swap.",
+            "At scan time, readings for stopped processes summed to "
+            "2.5 GB resident memory (RSS) and 1.1 GB swap.",
         )
 
-    def test_format_stop_result_no_released_line_when_nothing_stopped(self) -> None:
+    def test_stop_summary_labels_scan_time_memory(self) -> None:
+        result = StopResult("k", "SIGTERM", (10,), (11,), ((12, "protected"),))
+        self.assertEqual(
+            format_stop_result(result, self._sized_finding()),
+            "1 process stopped: 10. Method: SIGTERM. Still running: 11. Skipped: 12 (protected). "
+            "At scan time, readings for stopped processes summed to "
+            "1.0 GB resident memory (RSS) and 512 MB swap.",
+        )
+
+    def test_format_stop_result_no_memory_line_when_nothing_stopped(self) -> None:
         result = StopResult("k", "SIGTERM", (), (10, 11), ((12, "pid reused"),))
         text = format_stop_result(result, self._sized_finding())
-        self.assertNotIn("Released", text)
+        self.assertNotIn("At scan time", text)
         self.assertEqual(text, format_stop_result(result))
 
-    def test_format_stop_result_no_released_line_for_reaped_zombies(self) -> None:
+    def test_format_stop_result_no_memory_line_for_reaped_zombies(self) -> None:
         finding = dataclasses.replace(
             self._sized_finding(), rule="zombie", zombies=((20, 5), (21, 6)),
         )

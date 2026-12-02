@@ -63,12 +63,13 @@ def format_stop_result(result: StopResult, finding: Finding | None = None) -> st
     if finding is not None and result.stopped:
         # Sizes are the scan-time figures of the processes that actually exited.
         stopped_pids = set(result.stopped)
-        released = [proc for proc in finding.procs if proc.pid in stopped_pids]
-        if released:
-            rss_kb = sum(proc.rss_kb for proc in released)
-            swap_kb = sum(proc.swap_kb for proc in released)
+        stopped_procs = [proc for proc in finding.procs if proc.pid in stopped_pids]
+        if stopped_procs:
+            rss_kb = sum(proc.rss_kb for proc in stopped_procs)
+            swap_kb = sum(proc.swap_kb for proc in stopped_procs)
             parts.append(
-                f"Released about {format_size(rss_kb)} RAM, {format_size(swap_kb)} swap."
+                "At scan time, readings for stopped processes summed to "
+                f"{format_size(rss_kb)} resident memory (RSS) and {format_size(swap_kb)} swap."
             )
     return " ".join(parts)
 
