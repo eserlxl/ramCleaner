@@ -667,7 +667,7 @@ class CleanTest(unittest.TestCase):
         sample_lines.append(f"  now  {format_size(712 * 1024)}")
         lines = stdout.getvalue().splitlines()
         self.assertTrue(lines[0].startswith("growth "))
-        self.assertIn("648 MiB RAM  64 MiB swap", lines[0])
+        self.assertIn("648 MiB RSS  64 MiB swap", lines[0])
         self.assertTrue(lines[1].startswith("  10  712 MiB  "))
         self.assertEqual(lines[2], "  stop: SIGTERM")
         self.assertEqual(lines[3], "  key: growth:('grower', ())")

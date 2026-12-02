@@ -36,6 +36,8 @@ options:
 
 Memory sizes and growth amounts use binary units. The display switches from whole KiB to whole MiB at 1,024 KiB and to GiB with one decimal place at 1,024 MiB.
 
+`RAM` on a measured owner row is the anonymous memory charged to its cgroup. On finding lines in `report`, the `clean` approval prompt, and the `watch` journal, `RSS` is the sum of `VmRSS` across the finding's processes. This sum includes file-backed pages and can count shared pages more than once.
+
 ## Subcommands
 
 ### `ramcleaner report`

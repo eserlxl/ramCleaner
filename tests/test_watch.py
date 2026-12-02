@@ -3455,9 +3455,9 @@ class FormatTest(unittest.TestCase):
     def test_format_finding_and_notification_size(self) -> None:
         small = self._finding(1023 * 1024)
         large = self._finding(1024 * 1024)
-        self.assertIn("1023 MiB RAM", format_finding(small))
+        self.assertIn("1023 MiB RSS", format_finding(small))
         self.assertIn("0 KiB swap", format_finding(small))
-        self.assertIn("1.0 GiB RAM", format_finding(large))
+        self.assertIn("1.0 GiB RSS", format_finding(large))
         self.assertEqual(format_size(1023 * 1024), "1023 MiB")
         self.assertEqual(format_size(1024 * 1024), "1.0 GiB")
         small_summary, _ = _format_notification(small)

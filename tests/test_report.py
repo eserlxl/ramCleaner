@@ -187,6 +187,27 @@ class ReportTest(unittest.TestCase):
             self.assertEqual(result.stdout, buf.getvalue())
             self.assertFalse(self.history.parent.exists())
 
+    def test_finding_rss_is_distinct_from_owner_anon(self) -> None:
+        cgroup = "/app.slice/workers.scope"
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [{"pid": pid, "comm": "worker", "rss_kb": 300 * 1024, "cgroup": cgroup}
+             for pid in range(10, 14)],
+            cgroups={cgroup: (32 * 1024**2, 0)},
+        )
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main([
+                "report", "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                "--interval", "0",
+            ])
+        self.assertEqual(rc, 0)
+        lines = stdout.getvalue().splitlines()
+        owner = next(line for line in lines if line.startswith("workers.scope "))
+        finding = next(line for line in lines if line.startswith("idle-clones "))
+        self.assertIn("32 MiB RAM", owner)
+        self.assertIn("4 pids  1.2 GiB RSS", finding)
+
     def test_closed_report_pipe_exits_quietly(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
         # Supply recent scans so a complete report has no history note on stderr.
