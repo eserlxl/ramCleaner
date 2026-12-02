@@ -26,7 +26,7 @@ from ramcleaner.detect import Finding, detect, format_size
 from ramcleaner.history import (
     append_scan,
     keep_corrupt_note,
-    load_history,
+    read_history_snapshot,
     write_json_atomic,
 )
 from ramcleaner.notify import _HIDE_HOURS, _UNTIL_REBOOT, findings_for_approval
@@ -366,7 +366,9 @@ def run_watch(
             print(f"{_journal_prefix(_LOG_ERR)}{_escape_unprintable(str(exc))}")
             return 1
 
-        history = load_history(history_path)
+        history = read_history_snapshot(history_path)
+        if isinstance(history.error, OSError):
+            history.handle_error(history_path)
         first = scan_processes(proc_root=args_like.proc_root)
         time.sleep(args_like.interval)
         if config.other_users_notify:
@@ -386,7 +388,7 @@ def run_watch(
             config,
             read_uptime(args_like.proc_root),
             clock_ticks(),
-            history,
+            history.entries,
             now=stamp,
             boot_id=boot_id,
             cgroup_root=args_like.cgroup_root,
@@ -418,7 +420,9 @@ def run_watch(
         if boot_id is not None:
             entry["boot_id"] = boot_id
         try:
-            append_scan(history_path, entry, keep_hours=config.history_hours, now=stamp)
+            append_scan(
+                history_path, entry, keep_hours=config.history_hours, now=stamp, snapshot=history
+            )
         except OSError as exc:
             print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {_escape_unprintable(str(exc))}")
             exit_code = 1

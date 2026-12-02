@@ -8,6 +8,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from ramcleaner.owner import _escape_unprintable
 
@@ -54,7 +55,6 @@ def _valid_entry(entry: object) -> bool:
 def keep_corrupt_note(path: str | Path) -> str:
     """Move an unparsable state file to <name>.corrupt and describe the outcome.
 
-    Called by watch when it reads the file, so its bytes survive for inspection.
     An older .corrupt copy is replaced. A failed rename is reported, never raised.
     """
     path = Path(path)
@@ -66,25 +66,46 @@ def keep_corrupt_note(path: str | Path) -> str:
     return f"; kept as {kept}"
 
 
-def load_history(
-    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
-) -> list[dict]:
+class HistorySnapshot(NamedTuple):
+    """Validated entries with any I/O error or corruption message from the read."""
+
+    entries: list[dict]
+    error: OSError | str | None = None
+
+    def handle_error(
+        self, path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
+    ) -> None:
+        error = self.error
+        if error is None:
+            return
+        if isinstance(error, OSError):
+            if for_update:
+                raise error
+        elif keep_corrupt:
+            error += keep_corrupt_note(path)
+        print(_escape_unprintable(f"Warning: cannot read history {path}: {error}"), file=sys.stderr)
+
+
+def read_history_snapshot(path: str | Path) -> HistorySnapshot:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(data, list) or not all(_valid_entry(entry) for entry in data):
             raise ValueError("invalid history entries")
-        return data
+        return HistorySnapshot(data)
     except FileNotFoundError:
-        return []
+        return HistorySnapshot([])
     except OSError as exc:
-        if for_update:
-            raise
-        error = str(exc)
+        return HistorySnapshot([], exc)
     except (ValueError, OverflowError, RecursionError) as exc:
-        note = keep_corrupt_note(path) if keep_corrupt else ""
-        error = f"{exc}{note}"
-    print(_escape_unprintable(f"Warning: cannot read history {path}: {error}"), file=sys.stderr)
-    return []
+        return HistorySnapshot([], str(exc))
+
+
+def load_history(
+    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
+) -> list[dict]:
+    snapshot = read_history_snapshot(path)
+    snapshot.handle_error(path, keep_corrupt=keep_corrupt, for_update=for_update)
+    return snapshot.entries
 
 
 def write_json_atomic(path: str | Path, data: object) -> None:
@@ -111,11 +132,16 @@ def write_json_atomic(path: str | Path, data: object) -> None:
             temp_path.unlink(missing_ok=True)
 
 
-def append_scan(path: str | Path, entry: dict, keep_hours: float, now: float) -> None:
+def append_scan(
+    path: str | Path, entry: dict, keep_hours: float, now: float, *,
+    snapshot: HistorySnapshot | None = None,
+) -> None:
+    """Append using a fresh read or a snapshot taken under the same writer lock."""
     path = Path(path)
     cutoff = now - keep_hours * 3600
-    # This run overwrites the file, so keep a corrupt one aside instead of losing it.
-    loaded = load_history(path, keep_corrupt=True, for_update=True)
-    entries = [item for item in [*loaded, entry] if cutoff <= item["time"] <= now]
+    if snapshot is None:
+        snapshot = read_history_snapshot(path)
+    snapshot.handle_error(path, keep_corrupt=True, for_update=True)
+    entries = [item for item in [*snapshot.entries, entry] if cutoff <= item["time"] <= now]
     entries.sort(key=lambda item: item["time"])
     write_json_atomic(path, entries)

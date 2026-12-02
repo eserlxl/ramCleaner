@@ -33,7 +33,7 @@ from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.cli import main
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
-from ramcleaner.history import load_history
+from ramcleaner.history import _valid_entry, load_history
 from ramcleaner.notify import (
     NotifySend,
     _format_notification,
@@ -694,6 +694,40 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
         self.assertEqual(history[0]["zombies"], ["30:200"])
         self.assertEqual(history[0]["zombie_parents"], {})
+
+    def test_watch_reads_history_once(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        kept = self.state_dir / "history.json.corrupt"
+        for prior in ({"time": 900, "procs": {}, "zombies": []}, None):
+            with self.subTest(prior=prior):
+                original = json.dumps([prior]).encode("utf-8")
+                self.history_file.write_bytes(original)
+                stderr = io.StringIO()
+                with (
+                    patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read,
+                    patch("ramcleaner.history._valid_entry", wraps=_valid_entry) as validate,
+                    redirect_stderr(stderr),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    rc = run_watch(
+                        self._args(), Config(), notifier=_FakeNotifier("later"), now=lambda: 1000.0
+                    )
+                self.assertEqual(rc, 0)
+                paths_read = [call.args[0] for call in read.call_args_list]
+                self.assertEqual(paths_read.count(self.history_file), 1)
+                validate.assert_called_once_with(prior)
+                history = load_history(self.history_file)
+                self.assertEqual(history[-1]["time"], 1000.0)
+                self.assertEqual(history[:-1], [] if prior is None else [prior])
+                if prior is None:
+                    self.assertEqual(kept.read_bytes(), original)
+                    self.assertEqual(
+                        stderr.getvalue(),
+                        f"Warning: cannot read history {self.history_file}: "
+                        f"invalid history entries; kept as {kept}\n",
+                    )
+                else:
+                    self.assertEqual(stderr.getvalue(), "")
 
     def test_history_records_second_scan_sizes_and_zombies(self) -> None:
         worker = self.root / "worker"
