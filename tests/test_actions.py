@@ -105,7 +105,7 @@ class ActionsTest(unittest.TestCase):
         if not pid_dir.is_dir():
             return True
         stat = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace")
-        _, _, state, _, _, _, ticks = _parse_stat(stat)
+        _, _, state, *_, ticks = _parse_stat(stat)
         if ticks != self.token_start_ticks[token]:
             return True
         if state == "Z":
@@ -307,6 +307,32 @@ class ActionsTest(unittest.TestCase):
             [(10, signal.SIGTERM), (11, signal.SIGTERM)],
         )
         self.assertEqual(self.runs, [])
+
+    def test_reaped_child_cpu_invalidates_idle_clone(self) -> None:
+        config = Config()
+        pids = (10, 11, 12, 13)
+        worker = {**self.specs[0], "swap_kb": 0, "cstime": 20}
+        for pid in pids:
+            write_proc(self.proc_root, {**worker, "pid": pid})
+        first = scan_processes(self.proc_root)
+
+        reaper = {**worker, "pid": 11, "cutime": 80}
+        write_proc(self.proc_root, reaper)
+        second = scan_processes(self.proc_root)
+        self.assertEqual((second[11].cpu_ticks, second[11].child_cpu_ticks), (0, 100))
+        self.assertEqual(
+            detect(first, second, config, 100000.0, 100, [], cgroup_root=self.cgroup_root), [],
+        )
+
+        third = scan_processes(self.proc_root)
+        finding, = detect(second, third, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        self.assertEqual(finding.pids, pids)
+
+        write_proc(self.proc_root, {**reaper, "cstime": 40})
+        result = self.stop(finding, config)
+        self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
+        self.assertEqual(result.stopped, (10, 12, 13))
+        self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in (10, 12, 13)])
 
     def test_waking_sibling_is_skipped_before_sigterm(self) -> None:
         sibling = {**self.specs[1], "cpu_ticks": 2}

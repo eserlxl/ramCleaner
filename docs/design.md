@@ -21,8 +21,9 @@ All input is read from `/proc` and `/sys/fs/cgroup`. The roots are parameters (`
 `cgroup_root`) so tests run against fixture trees.
 
 Per process: pid, ppid, state (`/proc/PID/stat`), comm, cmdline, uid, `VmRSS`, `VmSwap`
-(`/proc/PID/status`), cumulative CPU ticks (utime + stime) and start time, and the cgroup path
-(`/proc/PID/cgroup`, the v2 `0::` line). Processes that vanish mid-scan are skipped, never an error.
+(`/proc/PID/status`), cumulative CPU ticks for the process (`utime + stime`) and its reaped children
+(`cutime + cstime`), start time, and the cgroup path (`/proc/PID/cgroup`, the v2 `0::` line).
+Processes that vanish mid-scan are skipped, never an error.
 
 Per cgroup: the `anon` line of `memory.stat`, `memory.swap.current`, and `memory.zswap.current` (0
 when absent on kernels without zswap). RAM means anonymous memory; reclaimable page cache is
@@ -85,8 +86,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    live direct child shares its owner and controlling terminal and gains CPU ticks between
    samples. The child's PID, start ticks, and parent PID must match in both samples. Only the
    remaining workers count toward the thresholds and appear in the approval.
-   A group is a finding when it has at least `min_clones` members (default 4) that are idle
-   (no CPU ticks between the two samples), older than `min_age_hours` (default 6 h), and whose
+   An idle member must be in state `S` or `I` in both samples, with no change in either its own
+   CPU ticks or its reaped children's CPU ticks. A group qualifies when at least `min_clones`
+   idle members (default 4) are older than `min_age_hours` (default 6 h) and their combined
    RSS + swap totals at least `min_group_mb` (default 1024). A group whose executable and
    argument list start with the `command` of an `idle_group_limits` entry uses the first such
    entry's `min_group_mb` in place of the global one. Only the idle members are proposed
@@ -193,9 +195,9 @@ Stopping is per finding and only after approval.
   target is skipped as `protection unverified`. A residual exec window remains between that re-read and
   SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
-  skipped. For idle clones, ramCleaner also rechecks each worker's controlling terminal before
-  running a stop rule and immediately before sending `SIGTERM`. A worker that has changed
-  terminals is skipped as `no longer an idle clone`.
+  skipped. For idle clones, ramCleaner rechecks each worker's controlling terminal and both CPU
+  counters before running a stop rule and immediately before sending `SIGTERM`. If the terminal or
+  either counter has changed since the scan, ramCleaner skips the worker as `no longer an idle clone`.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
   sums the resident set size (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
   `StopResult.stopped`. Several processes can count the same shared page in their RSS, so this sum

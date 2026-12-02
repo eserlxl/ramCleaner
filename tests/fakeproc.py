@@ -60,7 +60,7 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
             link.symlink_to(target)
 
     # Fields after ')': [0]=state, [1]=ppid, [4]=tty_nr, [11]=utime, [12]=stime,
-    # [19]=starttime (field 22).
+    # [13]=cutime, [14]=cstime, [19]=starttime (field 22).
     tail_fields = [
         state,
         str(ppid),
@@ -69,7 +69,9 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
         *(["0"] * 6),
         str(utime),
         str(stime),
-        *(["0"] * 6),
+        str(spec.get("cutime", 0)),
+        str(spec.get("cstime", 0)),
+        *(["0"] * 4),
         str(start_ticks),
         *(["0"] * 30),
     ]

@@ -195,6 +195,7 @@ def _command_limit(
 def remained_idle(previous: Proc, current: Proc) -> bool:
     return (
         previous.cpu_ticks == current.cpu_ticks
+        and previous.child_cpu_ticks == current.child_cpu_ticks
         and previous.state in ("S", "I")
         and current.state in ("S", "I")
     )

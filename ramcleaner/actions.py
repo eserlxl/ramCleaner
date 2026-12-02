@@ -142,7 +142,9 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
     entry = proc_root / str(pid)
     try:
         with (entry / "stat").open(encoding="utf-8", errors="surrogateescape", newline="") as stat:
-            pid_num, comm, state, ppid, tty_nr, cpu_ticks, start_ticks = _parse_stat(stat.read())
+            (
+                pid_num, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks,
+            ) = _parse_stat(stat.read())
         cmdline, cmdline_bytes = _parse_cmdline((entry / "cmdline").read_bytes())
         status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
@@ -182,6 +184,7 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
         rss_kb=rss_kb,
         swap_kb=swap_kb,
         cpu_ticks=cpu_ticks,
+        child_cpu_ticks=child_cpu_ticks,
         start_ticks=start_ticks,
         cgroup=cgroup,
         innermost_pid=innermost_pid,
@@ -203,7 +206,7 @@ def _reapable_child(root: Path, pid: int, start_ticks: int, parent_pid: int) -> 
         fd = os.open(root / str(pid), os.O_PATH | os.O_DIRECTORY)
         opener = partial(os.open, dir_fd=fd)
         with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
-            child_pid, _, state, ppid, _, _, ticks = _parse_stat(stat.read())
+            child_pid, _, state, ppid, *_, ticks = _parse_stat(stat.read())
         if (child_pid, ticks, ppid, state) == (pid, start_ticks, parent_pid, "Z"):
             with open("status", "rb", opener=opener) as status:
                 for line in status:

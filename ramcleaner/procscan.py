@@ -37,9 +37,10 @@ class Proc:
     cmdline_bytes: tuple[bytes, ...] | None = None
     innermost_pid: int | None = None
     tty_nr: int = 0
+    child_cpu_ticks: int = 0  # cutime + cstime for reaped children
 
 
-def _parse_stat(text: str) -> tuple[int, str, str, int, int, int, int]:
+def _parse_stat(text: str) -> tuple[int, str, str, int, int, int, int, int]:
     # comm may contain spaces or parentheses, so split on first '(' and last ')'.
     lparen = text.index("(")
     rparen = text.rindex(")")
@@ -50,8 +51,9 @@ def _parse_stat(text: str) -> tuple[int, str, str, int, int, int, int]:
     ppid = int(rest[1])
     tty_nr = int(rest[4])
     cpu_ticks = int(rest[11]) + int(rest[12])
+    child_cpu_ticks = int(rest[13]) + int(rest[14])
     start_ticks = int(rest[19])
-    return pid, comm, state, ppid, tty_nr, cpu_ticks, start_ticks
+    return pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks
 
 
 def _parse_status(text: str) -> tuple[int | None, int, int, int | None, int]:
@@ -166,7 +168,9 @@ def scan_processes(
             with open(
                 "stat", encoding="utf-8", errors="surrogateescape", newline="", opener=opener,
             ) as stat:
-                pid, comm, state, ppid, tty_nr, cpu_ticks, start_ticks = _parse_stat(stat.read())
+                (
+                    pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks,
+                ) = _parse_stat(stat.read())
             with open("cmdline", "rb", opener=opener) as cmdline_file:
                 cmdline, cmdline_bytes = _parse_cmdline(cmdline_file.read())
         except OSError as exc:
@@ -195,6 +199,7 @@ def scan_processes(
             rss_kb=rss_kb,
             swap_kb=swap_kb,
             cpu_ticks=cpu_ticks,
+            child_cpu_ticks=child_cpu_ticks,
             start_ticks=start_ticks,
             cgroup=cgroup_path,
             innermost_pid=innermost_pid,
