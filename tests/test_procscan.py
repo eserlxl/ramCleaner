@@ -18,7 +18,7 @@ from ramcleaner.procscan import (
     read_uptime,
     scan_processes,
 )
-from tests.fakeproc import build_tree, write_proc
+from tests.fakeproc import build_tree, exe_id, write_proc
 
 
 class ProcscanTest(unittest.TestCase):
@@ -95,6 +95,26 @@ class ProcscanTest(unittest.TestCase):
             self.assertEqual(set(procs), {42})
             self.assertEqual(procs[42].comm, "app\ufffd")
             self.assertEqual(procs[42].cmdline, ("/usr/bin/app", "--arg=\ufffd"))
+
+    def test_command_identity_uses_raw_comm_and_first_argument(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [{"pid": 42, "uid": 1000, "comm": "app"}])
+            stat = proc_root / "42/stat"
+            original = stat.read_bytes()
+            readable = scan_processes(proc_root, uid=1000)[42].exe_id
+            self.assertEqual(readable, exe_id(proc_root, 42))
+
+            def command_id(comm: bytes, cmdline: bytes) -> str | None:
+                stat.write_bytes(original.replace(b"(app)", b"(" + comm + b")"))
+                (proc_root / "42/cmdline").write_bytes(cmdline)
+                with patch("ramcleaner.procscan.os.stat", side_effect=PermissionError):
+                    return scan_processes(proc_root, uid=1000)[42].exe_id
+
+            baseline = command_id(b"app\xff", b"worker\xff\0--one\0")
+            self.assertNotEqual(baseline, readable)
+            self.assertEqual(baseline, command_id(b"app\xff", b"worker\xff\0--two\0"))
+            self.assertNotEqual(baseline, command_id(b"app\xfe", b"worker\xff\0--one\0"))
+            self.assertNotEqual(baseline, command_id(b"app\xff", b"worker\xfe\0--one\0"))
 
     def test_cmdline_preserves_spaces_in_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import math
 import os
 from collections.abc import Callable
@@ -142,7 +143,9 @@ def scan_processes(
 
             exe_id = _file_id(pid_fd, "exe")
             cwd_id = _file_id(pid_fd, "cwd")
-            with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
+            with open(
+                "stat", encoding="utf-8", errors="surrogateescape", newline="", opener=opener,
+            ) as stat:
                 pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
             with open("cmdline", "rb", opener=opener) as cmdline_file:
                 cmdline, cmdline_bytes = _parse_cmdline(cmdline_file.read())
@@ -151,11 +154,21 @@ def scan_processes(
         finally:
             os.close(pid_fd)
 
+        comm_bytes = comm.encode("utf-8", errors="surrogateescape")
+        argv0 = cmdline_bytes[0] if cmdline_bytes else b""
+        # A dead process can retain its comm after releasing its executable and argv.
+        if exe_id is None and (argv0 or (comm_bytes and state not in ("Z", "X", "x"))):
+            digest = hashlib.blake2b(comm_bytes + b"\0" + argv0, digest_size=16).digest()
+            # History accepts two decimal fields. A device number never has leading zeros.
+            exe_id = f"00:{int.from_bytes(digest, 'big')}"
+
+        # Match text-mode stat reads when displaying the name.
+        display_comm = comm_bytes.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
         procs[pid] = Proc(
             pid=pid,
             ppid=ppid,
             state=state,
-            comm=comm,
+            comm=display_comm.decode("utf-8", errors="replace"),
             cmdline=cmdline,
             cmdline_bytes=cmdline_bytes,
             uid=real_uid,

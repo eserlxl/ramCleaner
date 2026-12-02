@@ -19,9 +19,10 @@ from ramcleaner.detect import (
     is_protected,
     job_key,
 )
+from ramcleaner.history import load_history, write_json_atomic
 from ramcleaner.procscan import oomd_spared, scan_processes
 from ramcleaner.watch import format_finding
-from tests.fakeproc import build_tree
+from tests.fakeproc import build_tree, write_proc
 
 
 class DetectFixture(unittest.TestCase):
@@ -259,8 +260,8 @@ class DetectTest(DetectFixture):
         self.assertEqual(self.findings(first=procs, second=procs, config=config), [])
 
         findings = self.findings(first=procs, second=procs, config=replace(config, min_clones=2))
-        self.assertCountEqual([f.pids for f in findings], [(10, 11), (12, 13), (14, 15)])
-        self.assertEqual(len({f.key for f in findings}), 3)
+        self.assertCountEqual([f.pids for f in findings], [(10, 11), (12, 13), (14, 15), (16, 17)])
+        self.assertEqual(len({f.key for f in findings}), 4)
 
         for cmdline in (
             ("python", "-BW", "ignore", "/opt/worker.py", "queue"),
@@ -651,6 +652,28 @@ class DetectTest(DetectFixture):
                     second={10: proc}, history=history, config=Config(min_growth_mb=0),
                 )
                 self.assertIn(f"grew by {expected} across", finding.reason)
+
+    def test_unreadable_exe_uses_command_identity(self) -> None:
+        worker = {"comm": "worker", "cmdline": ("/bin/worker",), "exe": None, "rss_kb": 700 * 1024}
+        proc_root, _ = build_tree(self.cgroup_root.parent, [
+            {**worker, "pid": pid} for pid in self.procs
+        ])
+        self.procs = scan_processes(proc_root)
+        path = proc_root.parent / "history.json"
+        write_json_atomic(path, self.growth_history())
+        history = load_history(path)
+        findings = self.findings(second=scan_processes(proc_root), history=history)
+        self.assertEqual(
+            [(f.rule, f.pids) for f in findings],
+            [("idle-clones", (10, 11, 12, 13, 14)), ("growth", (10,))],
+        )
+
+        for change in ({"comm": "other"}, {"cmdline": ("/opt/worker",)}):
+            with self.subTest(change=change):
+                write_proc(proc_root, {**worker, "pid": 10, **change})
+                findings = self.findings(second=scan_processes(proc_root), history=history)
+                self.assertEqual([(f.rule, f.pids) for f in findings],
+                                 [("idle-clones", (11, 12, 13, 14))])
 
     def test_exec_restarts_growth_series(self) -> None:
         proc = replace(self.procs[10], rss_kb=1200 * 1024, swap_kb=0)
