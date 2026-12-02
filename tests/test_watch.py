@@ -1119,6 +1119,26 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(notifier.asked), 1)
         self.assertEqual(load_ignored(self.ignored_file), {})
 
+    def test_unknown_boot_preserves_saved_hides(self) -> None:
+        boot_hide = {"zombie:saved": {"boot_id": "boot-a"}}
+        save_ignored(self.ignored_file, boot_hide | {"zombie:expired": 1000.0}, 900.0, "boot-a")
+        notifier = _FakeNotifier("1 hour")
+        with (
+            patch("ramcleaner.watch.read_boot_id", side_effect=(None, "boot-b")),
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
+            self.assertEqual(rc, 0)
+            finding, = notifier.asked[0]
+            timed_hide = {finding.ignore_key: 4600.0}
+            saved = load_ignored(self.ignored_file)
+            self.assertEqual(saved, boot_hide | timed_hide)
+            self.assertFalse(watch_module._active(saved["zombie:saved"], 1000.0, None))
+
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1001.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(load_ignored(self.ignored_file), timed_hide)
+
     def test_pruning_an_expired_entry_keeps_a_current_boot_entry(self) -> None:
         key = f"idle-clones:{('/usr/bin/bun', ('/opt/context-mode/start.mjs',))}"
         self.state_dir.mkdir(parents=True, exist_ok=True)

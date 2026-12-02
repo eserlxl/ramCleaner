@@ -135,6 +135,12 @@ def _active(val: float | dict[str, str], now: float, boot_id: str | None) -> boo
     return val > now
 
 
+def _expired(val: float | dict[str, str], now: float, boot_id: str | None) -> bool:
+    if isinstance(val, dict):
+        return boot_id is not None and val["boot_id"] != boot_id
+    return val <= now
+
+
 def load_ignored(
     path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
 ) -> dict[str, float | dict[str, str]]:
@@ -169,8 +175,8 @@ def save_ignored(
     now: float,
     boot_id: str | None = None,
 ) -> None:
-    active = {key: val for key, val in ignored.items() if _active(val, now, boot_id)}
-    write_json_atomic(path, active)
+    remaining = {key: val for key, val in ignored.items() if not _expired(val, now, boot_id)}
+    write_json_atomic(path, remaining)
 
 
 def _user_name(uid: int) -> str:
@@ -408,7 +414,7 @@ def run_watch(
             exit_code = 1
             ignored = {}
             hides_loaded = False
-        has_expired = any(not _active(val, stamp, boot_id) for val in ignored.values())
+        has_expired = any(_expired(val, stamp, boot_id) for val in ignored.values())
         unsuppressed = [
             finding
             for finding in findings

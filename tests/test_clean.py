@@ -1179,6 +1179,15 @@ class IgnoredHideKeyTest(unittest.TestCase):
         rc, out, _ = self._ignored()
         self.assertEqual(out, f"{self.KEY}  until reboot\n")
 
+    def test_until_reboot_reads_boot_once(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        self.ignored_file.write_text('{"zombie:old": {"boot_id": "old-boot"}}', encoding="utf-8")
+        with patch("ramcleaner.cli.read_boot_id", side_effect=("current-boot", None)) as read_id:
+            rc, _, err = self._ignored("--hide-key", self.KEY, "--until-reboot")
+        self.assertEqual((rc, err), (0, ""))
+        read_id.assert_called_once_with(str(self.proc_root))
+        self.assertEqual(load_ignored(self.ignored_file), {self.KEY: {"boot_id": "current-boot"}})
+
     def test_until_reboot_without_boot_id_fails(self) -> None:
         (self.proc_root / "sys/kernel/random/boot_id").unlink()
         rc, out, err = self._ignored("--hide-key", self.KEY, "--until-reboot")

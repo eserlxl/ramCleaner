@@ -701,7 +701,7 @@ def _hide_from_clean(
         print("not hidden (ignore_for_hours = 0)")
         return
     until = time.time() + config.ignore_for_hours * 3600
-    err = _record_hide(history_file, finding.ignore_key, until, proc_root)
+    err = _record_hide(history_file, finding.ignore_key, until, read_boot_id(proc_root))
     if err:
         print(f"{err}; not hidden")
 
@@ -710,7 +710,7 @@ def _record_hide(
     history_file: str | Path,
     key: str,
     value: float | dict[str, str],
-    proc_root: str | Path,
+    boot_id: str | None,
 ) -> str | None:
     # Records one suppression under watch.lock; None means saved; a non-empty string is
     # the failure reason (either another watch holds the lock or an OSError occurred).
@@ -729,12 +729,7 @@ def _record_hide(
             # This write overwrites the file, so keep an unparsable one aside first.
             ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
             ignored[key] = value
-            save_ignored(
-                ignored_path,
-                ignored,
-                time.time(),
-                read_boot_id(proc_root),
-            )
+            save_ignored(ignored_path, ignored, time.time(), boot_id)
     except OSError as exc:
         return f"cannot save hide: {exc}"
     print(f"hidden from watch until {_format_until(value)}")
@@ -754,8 +749,8 @@ def _hide_key(
         )
         return 2
     value: float | dict[str, str]
+    boot_id = read_boot_id(args.proc_root)
     if args.until_reboot:
-        boot_id = read_boot_id(args.proc_root)
         if boot_id is None:
             print("no boot id; not hidden", file=sys.stderr)
             return 1
@@ -774,7 +769,7 @@ def _hide_key(
                 )
                 return 1
         value = time.time() + hours * 3600
-    err = _record_hide(args.history_file, key, value, args.proc_root)
+    err = _record_hide(args.history_file, key, value, boot_id)
     if err:
         print(err, file=sys.stderr)
         return 1
