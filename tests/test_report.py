@@ -29,7 +29,7 @@ from ramcleaner.cli import (
     _print_service_state,
     main,
 )
-from ramcleaner.config import load_config
+from ramcleaner.config import Config, load_config
 from ramcleaner.detect import format_size, is_protected
 from ramcleaner.procscan import read_boot_id, scan_processes
 from tests.fakeproc import build_tree, exe_id, fixture_user
@@ -1582,6 +1582,28 @@ class CheckTest(unittest.TestCase):
             rc, out = self._check()
         self.assertEqual(rc, 1)
         self.assertIn("config: error: unreadable\n", out)
+
+    def test_dangling_config_is_reported_before_scanning(self) -> None:
+        self.config_file.parent.mkdir(parents=True)
+        self.config_file.symlink_to("missing.toml")
+
+        rc, out = self._check()
+        self.assertEqual(rc, 1)
+        self.assertIn("config: error:", out)
+        self.assertIn(str(self.config_file), out)
+
+        with (
+            patch("ramcleaner.cli.scan_processes") as scan,
+            redirect_stderr(io.StringIO()) as stderr,
+            self.assertRaises(SystemExit) as error,
+        ):
+            main(["report", "--interval", "0"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn(str(self.config_file), stderr.getvalue())
+        scan.assert_not_called()
+
+        self.config_file.unlink()
+        self.assertEqual(load_config(), Config())
 
     def test_timer_probe_failure_only_warns(self) -> None:
         for timer in (OSError("unavailable"), subprocess.TimeoutExpired("systemctl", 5)):

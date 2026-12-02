@@ -150,7 +150,11 @@ def load_config(path: str | Path | None = None) -> Config:
     try:
         raw_bytes = cfg_path.read_bytes()
     except FileNotFoundError:
-        return Config()
+        try:
+            cfg_path.lstat()  # A dangling symlink still has a directory entry.
+        except FileNotFoundError:
+            return Config()
+        raise
 
     try:
         data = tomllib.loads(raw_bytes.decode("utf-8"))
