@@ -37,14 +37,28 @@ Open one dedicated terminal tab and leave it open. Idle-clones groups processes 
 Start `min_clones` processes (4). Each allocates `min_group_mb / min_clones` MiB, which is 256. `bytearray` zeroes the allocation, so those pages count in `VmRSS`. Four of them meet `min_group_mb` (1024). The processes then sleep, which keeps them idle (`S`, no CPU ticks between the two samples):
 
 ```sh
-for _ in 1 2 3 4
-do
-python3 -c 'b = bytearray(256 * 1024 * 1024); import time; time.sleep(10**9)' &
-done
-ps -o pid,stat,rss= -p $(jobs -p)
+trial_pids=
+for_trial_jobs() {
+    for trial_pid in $(jobs -p); do
+        case " $trial_pids " in
+            *" $trial_pid "*)
+                kill -0 "$trial_pid" 2>/dev/null || continue
+                "$@" "$trial_pid"
+                ;;
+        esac
+    done
+}
+start_trial_sleepers() {
+    for _ in 1 2 3 4; do
+        python3 -c 'b = bytearray(256 * 1024 * 1024); import time; time.sleep(10**9)' &
+        trial_pids="$trial_pids $!"
+    done
+    for_trial_jobs ps -o pid=,stat=,rss= -p
+}
+start_trial_sleepers
 ```
 
-Wait until every row shows state `S` and an RSS of at least about 262144 KiB. A process still allocating is not idle, and a scan started before all four exist will miss the group.
+The tab saves each sleeper's PID (`$!`) at launch. `for_trial_jobs` runs its command for each saved PID that still belongs to a live job in this tab. Repeat `for_trial_jobs ps -o pid=,stat=,rss= -p` until all four rows show state `S` and an RSS of at least about 262144 KiB. A process still allocating is not idle, and a scan started before all four exist will miss the group.
 
 From the checkout shell:
 
@@ -73,17 +87,13 @@ Run `watch` again. Click **Stop** on the trial notification only. Click **Later*
 
 ## 3. Two findings, then Details
 
-Step 2 stopped the first workload tab's four sleepers. In that same first workload tab, run the four-sleeper loop again. Then open a second terminal tab and start another four of the same sleepers there. Each tab is its own cgroup, so the next scan has two idle-clones findings. The cleanup section later covers both tabs.
+Step 2 stopped the first workload tab's four sleepers. In that tab, start four more with the function from section 2.
 
 ```sh
-for _ in 1 2 3 4
-do
-python3 -c 'b = bytearray(256 * 1024 * 1024); import time; time.sleep(10**9)' &
-done
-ps -o pid,stat,rss= -p $(jobs -p)
+start_trial_sleepers
 ```
 
-Wait until both tabs show four rows in state `S` and an RSS of at least about 262144 KiB. From the checkout shell:
+In a second workload tab, run the full launch block from section 2 so that tab records its own four PIDs. Each tab is its own cgroup, so the next scan has two idle-clones findings. Wait until both tabs show four rows in state `S` and an RSS of at least about 262144 KiB. From the checkout shell, run the next scan.
 
 ```sh
 ./bin/ramcleaner watch --history-file "$T"/history.json
@@ -103,10 +113,10 @@ When a step does not match this guide, record:
 
 ## Cleanup
 
-When the sleeper processes are still running, terminate the background jobs in each workload tab (the first workload tab and the second tab from section 3):
+Run this in each workload tab to terminate its remaining trial sleepers.
 
 ```sh
-kill %1 %2 %3 %4
+for_trial_jobs kill
 ```
 
 Remove the throwaway directory from the checkout shell:

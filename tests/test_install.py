@@ -424,6 +424,45 @@ class TrialGuideTest(unittest.TestCase):
         for command in commands:
             parser.parse_args(command.split())
 
+    def test_trial_cleanup_selects_only_live_trial_jobs(self) -> None:
+        guide = (REPO_ROOT / "docs" / "trial.md").read_text(encoding="utf-8")
+
+        def first_shell_block(heading: str) -> str:
+            section = guide.split(f"\n## {heading}", 1)[1]
+            return section.split("```sh\n", 1)[1].split("\n```", 1)[0]
+
+        script = f"""\
+set -eu
+python3() {{ exec sleep 60; }}
+sleep 60 &
+unrelated=$!
+trap 'command kill $(jobs -p) 2>/dev/null || :; wait' EXIT
+{first_shell_block("2. ")}
+exited=$!
+echo jobs
+echo "$unrelated" "$exited"
+jobs -p
+command kill "$exited"
+wait "$exited" 2>/dev/null || :
+echo cleanup
+# Even a successful existence probe must not select a PID outside the job table.
+kill() {{ [ "$1" = -0 ] || printf '%s\\n' "$@"; }}
+{first_shell_block("Cleanup")}
+"""
+        result = subprocess.run(
+            ["sh", "-c", script], capture_output=True, text=True, timeout=10, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inspection, rest = result.stdout.split("jobs\n")
+        jobs, signals = rest.split("cleanup\n")
+        unrelated, exited, *pids = jobs.split()
+        self.assertIn(unrelated, pids)
+        sleepers = set(pids) - {unrelated}
+        self.assertEqual(len(sleepers), 4)
+        self.assertIn(exited, sleepers)
+        self.assertCountEqual([row.split()[0] for row in inspection.splitlines()], sleepers)
+        self.assertCountEqual(signals.split(), sleepers - {exited})
+
 
 class PackageVersionTest(unittest.TestCase):
     def test_changelog_released_headings(self) -> None:
