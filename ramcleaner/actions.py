@@ -328,10 +328,9 @@ def stop_finding(
                 return "protected", ()
         except (OSError, ValueError):
             return _PROTECTION_UNVERIFIED, ()
-        if (
-            sig == signal.SIGTERM
-            and finding.rule == "idle-clones"
-            and not remained_idle(scanned, current)
+        if finding.rule == "idle-clones" and sig in (None, signal.SIGTERM) and (
+            not remained_idle(scanned, current)
+            or resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
         ):
             return "no longer an idle clone", ()
         if finding.rule == "zombie":
@@ -400,13 +399,6 @@ def stop_finding(
                 skipped.append((pid, reason))
                 continue
             assert current is not None
-            if finding.rule == "idle-clones" and (
-                not remained_idle(scanned, current)
-                or resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
-            ):
-                close(pidfds.pop(pid))
-                skipped.append((pid, "no longer an idle clone"))
-                continue
             if finding.rule == "growth" and not is_growing(current, finding.samples, config):
                 close(pidfds.pop(pid))
                 skipped.append((pid, "growth subsided"))

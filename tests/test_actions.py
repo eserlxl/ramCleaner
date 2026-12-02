@@ -268,6 +268,33 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (10, 12))
         self.assertEqual(result.still_alive, ())
 
+    def test_owner_transfer_before_sigterm_spares_clone(self) -> None:
+        clone = {**self.specs[0], "cgroup": "/source.service"}
+        pids = (10, 11, 12)
+        for pid in pids:
+            write_proc(self.proc_root, {**clone, "pid": pid})
+        group = replace(
+            self.finding, pids=pids, procs=tuple(scan_processes(self.proc_root).values())
+        )
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if self.token_to_pid[token] == 10 and sig == signal.SIGTERM:
+                for pid, cgroup in ((11, "/destination.service"), (12, "/source.service/delegated")):
+                    write_proc(self.proc_root, {**clone, "pid": pid, "cgroup": cgroup})
+
+        result = stop_finding(
+            group, Config(term_timeout=1),
+            proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+            pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+            run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+        )
+
+        self.assertEqual(self.signals, [(10, signal.SIGTERM), (12, signal.SIGTERM)])
+        self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
+        self.assertEqual(result.stopped, (10, 12))
+        self.assertEqual(result.still_alive, ())
+
     def test_protection_is_checked_at_each_signal(self) -> None:
         last_sibling = {**self.specs[0], "pid": 12}
         write_proc(self.proc_root, last_sibling)
