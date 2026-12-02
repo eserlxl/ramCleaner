@@ -172,6 +172,14 @@ class InstallTest(unittest.TestCase):
             service = (unit_dir / "ramcleaner-watch.service").read_text(encoding="utf-8")
             self.assertIn("ExecStart=/usr/libexec/ramcleaner watch", service.splitlines())
 
+    def test_documented_timer_override_keeps_first_trigger(self) -> None:
+        guide = (REPO_ROOT / "docs" / "installation.md").read_text(encoding="utf-8")
+        directives = guide.partition("```ini\n[Timer]\n")[2].partition("\n```")[0]
+        self.assertEqual(
+            directives.splitlines(),
+            ["OnUnitActiveSec=", "OnBootSec=10min", "OnUnitActiveSec=<value>"],
+        )
+
     def test_split_prefix_example_is_discoverable(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             stage = Path(tmp) / "stage"

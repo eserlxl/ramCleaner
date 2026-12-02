@@ -109,10 +109,11 @@ systemctl --user edit ramcleaner-watch.timer
 ```ini
 [Timer]
 OnUnitActiveSec=
+OnBootSec=10min
 OnUnitActiveSec=<value>
 ```
 
-The empty `OnUnitActiveSec=` reset line is required because systemd adds timer entries together rather than replacing them, so omitting it keeps the shipped 15-minute trigger active alongside the new interval. Remember to keep `ask_timeout_minutes` below the new interval so unanswered notifications finish before the next scheduled scan.
+The empty `OnUnitActiveSec=` clears both inherited triggers, including the shipped 15-minute interval. `OnBootSec=10min` restores the first scan ten minutes after boot. Replace `<value>` with the interval for subsequent scans. Keep `ask_timeout_minutes` below the new interval so unanswered notifications finish before the next scheduled scan.
 
 ## Uninstall
 
