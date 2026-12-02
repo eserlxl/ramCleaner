@@ -3,8 +3,15 @@ from __future__ import annotations
 
 import os
 from collections.abc import Iterable, Mapping
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
+
+
+def fixture_user() -> AbstractContextManager:
+    """Give the CLI and its fake proc entries the same non-root UID."""
+    return patch.multiple(os, getuid=lambda: 1000, geteuid=lambda: 1000)
 
 
 def exe_id(proc_root: Path, pid: int) -> str:

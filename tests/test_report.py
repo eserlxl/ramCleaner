@@ -31,8 +31,8 @@ from ramcleaner.cli import (
 )
 from ramcleaner.config import load_config
 from ramcleaner.detect import format_size, is_protected
-from ramcleaner.procscan import scan_processes
-from tests.fakeproc import build_tree, exe_id
+from ramcleaner.procscan import read_boot_id, scan_processes
+from tests.fakeproc import build_tree, exe_id, fixture_user
 
 
 class ReportTest(unittest.TestCase):
@@ -49,6 +49,7 @@ class ReportTest(unittest.TestCase):
         self.assertIs(cli_module.stop_finding, actions_module.stop_finding)
 
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -164,8 +165,15 @@ class ReportTest(unittest.TestCase):
             self.assertIn("5 pids", findings[0])
             self.assertEqual(lines[-1], findings[0])
             self.assertFalse(self.history.parent.exists())
+            # The new interpreter needs the same UID as the fixture processes.
+            launcher = (
+                "import runpy\n"
+                "from tests.fakeproc import fixture_user\n"
+                "with fixture_user():\n"
+                "    runpy.run_module('ramcleaner', run_name='__main__', alter_sys=True)"
+            )
             result = subprocess.run(
-                [sys.executable, "-B", "-m", "ramcleaner", "report", "--top", "3",
+                [sys.executable, "-B", "-c", launcher, "report", "--top", "3",
                  "--interval", "0", "--proc-root", str(proc_root),
                  "--cgroup-root", str(cgroup_root)],
                 cwd=Path(__file__).resolve().parents[1],
@@ -526,26 +534,15 @@ class ReportTest(unittest.TestCase):
             encoding="utf-8",
         )
         ignored_out = io.StringIO()
+        ignored_argv = [
+            "--proc-root", str(proc_root), "ignored", "--history-file", str(history_file),
+        ]
         with redirect_stdout(ignored_out), redirect_stderr(io.StringIO()):
-            self.assertEqual(
-                main(["ignored", "--history-file", str(history_file)]),
-                0,
-            )
+            self.assertEqual(main(ignored_argv), 0)
         escaped_key = expected_idle_key.strip().split(": ", 1)[1]
         self.assertIn(f"{escaped_key}  until", ignored_out.getvalue())
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            self.assertEqual(
-                main(
-                    [
-                        "ignored",
-                        "--history-file",
-                        str(history_file),
-                        "--clear-key",
-                        escaped_key,
-                    ]
-                ),
-                0,
-            )
+            self.assertEqual(main([*ignored_argv, "--clear-key", escaped_key]), 0)
         self.assertEqual(json.loads(ignored_file.read_text(encoding="utf-8")), {})
 
         growth_proc_root, growth_cg_root = build_tree(
@@ -643,6 +640,7 @@ class ReportTest(unittest.TestCase):
         scan.assert_not_called()
 
     def test_help_version_and_history_override_need_no_home(self) -> None:
+        proc_root, _ = build_tree(self.root, [])
         (self.root / "ignored.json").write_text(
             json.dumps({"custom:key": time.time() + 3600}), encoding="utf-8"
         )
@@ -659,7 +657,8 @@ class ReportTest(unittest.TestCase):
                     self.assertIn(expected, stdout.getvalue())
 
             with redirect_stdout(io.StringIO()) as stdout:
-                rc = main(["ignored", "--history-file", str(self.root / "history.json")])
+                rc = main(["--proc-root", str(proc_root), "ignored",
+                           "--history-file", str(self.root / "history.json")])
             self.assertEqual(rc, 0)
             self.assertIn("custom:key  until ", stdout.getvalue())
 
@@ -1306,6 +1305,7 @@ class CheckTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.proc_root, _ = build_tree(self.root, [])
         self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
         environment = patch.dict(os.environ, {
             "HOME": str(self.root / "home"),
@@ -1402,10 +1402,22 @@ class CheckTest(unittest.TestCase):
 
         stdout = io.StringIO()
         with redirect_stdout(stdout), patch("ramcleaner.cli.scan_processes") as scan:
-            rc = _check_setup(run=run, which=which, monotonic=monotonic)
+            rc = _check_setup(run=run, which=which, proc_root=self.proc_root, monotonic=monotonic)
         scan.assert_not_called()
         self.assertFalse((self.root / "state").exists())
         return rc, stdout.getvalue()
+
+    def test_setup_uses_only_fixture_proc(self) -> None:
+        def read_fixture_boot_id(proc_root: str | Path) -> str | None:
+            self.assertEqual(Path(proc_root), self.proc_root)
+            boot_id = read_boot_id(proc_root)
+            self.assertEqual(boot_id, "boot-fixture")
+            return boot_id
+
+        with patch("ramcleaner.cli.read_boot_id", side_effect=read_fixture_boot_id) as read_id:
+            rc, _ = self._check()
+        self.assertEqual(rc, 0)
+        read_id.assert_called()
 
     def test_everything_present_exits_zero(self) -> None:
         rc, out = self._check()
@@ -1798,6 +1810,7 @@ class CheckTest(unittest.TestCase):
             rc = _check_setup(
                 run=fake_run,
                 which=lambda name, path=None: f"/usr/bin/{name}",
+                proc_root=self.proc_root,
                 monotonic=fake_monotonic,
             )
         scan.assert_not_called()
@@ -1839,6 +1852,7 @@ class CheckTest(unittest.TestCase):
             rc = _check_setup(
                 run=fake_run,
                 which=lambda name, path=None: f"/usr/bin/{name}",
+                proc_root=self.proc_root,
                 monotonic=fake_monotonic,
             )
         scan.assert_not_called()
@@ -1954,7 +1968,9 @@ class CheckTest(unittest.TestCase):
 
         stdout = io.StringIO()
         with redirect_stdout(stdout):
-            rc = _check_setup(run=fake_run, which=lambda name: f"/usr/bin/{name}")
+            rc = _check_setup(
+                run=fake_run, which=lambda name: f"/usr/bin/{name}", proc_root=self.proc_root
+            )
         self.assertEqual(rc, 0)
         self.assertEqual(len(seen_kwargs), 4)
         self.assertTrue(all(kw.get("errors") == "replace" for kw in seen_kwargs))
@@ -2076,6 +2092,7 @@ class CheckConfigValuesTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.proc_root, _ = build_tree(self.root, [])
         self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
         environment = patch.dict(os.environ, {
             "HOME": str(self.root / "home"),
@@ -2098,7 +2115,7 @@ class CheckConfigValuesTest(unittest.TestCase):
 
         stdout = io.StringIO()
         with redirect_stdout(stdout):
-            rc = _check_setup(run=run, which=which, proc_root=str(self.root / "proc"))
+            rc = _check_setup(run=run, which=which, proc_root=self.proc_root)
         out = stdout.getvalue()
         values = [
             line
@@ -2273,6 +2290,7 @@ class CheckHistoryTest(unittest.TestCase):
 
 class DetailsStopMethodTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -2777,6 +2795,7 @@ class DetailsStopMethodTest(unittest.TestCase):
 
 class ProtectSnippetTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -2906,6 +2925,7 @@ class CheckExampleConfigTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        self.proc_root, _ = build_tree(self.root, [])
         self.config_dir = self.root / "config" / "ramcleaner"
         self.config_file = self.config_dir / "config.toml"
         self.example_file = self.root / "share" / "ramcleaner" / "config.example.toml"
@@ -2936,7 +2956,7 @@ class CheckExampleConfigTest(unittest.TestCase):
             rc = _check_setup(
                 run=run,
                 which=which,
-                proc_root=str(self.root / "proc"),
+                proc_root=self.proc_root,
                 example_paths=example_paths,
             )
         return rc, stdout.getvalue()

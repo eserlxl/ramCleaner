@@ -23,11 +23,12 @@ from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
 from ramcleaner.procscan import scan_processes
 from ramcleaner.watch import load_ignored
-from tests.fakeproc import build_tree, exe_id, write_proc
+from tests.fakeproc import build_tree, exe_id, fixture_user, write_proc
 
 
 class CleanTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -68,25 +69,17 @@ class CleanTest(unittest.TestCase):
         stderr = io.StringIO()
         with (
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=False),
+            patch("ramcleaner.cli.load_config") as load,
             patch("ramcleaner.cli.scan_processes") as scan,
             redirect_stderr(stderr),
         ):
-            rc = main(
-                [
-                    "clean",
-                    "--interval",
-                    "0",
-                    "--proc-root",
-                    str(self.proc_root),
-                    "--cgroup-root",
-                    str(self.cgroup_root),
-                ]
-            )
+            rc = main(self._clean_argv())
         self.assertEqual(rc, 2)
-        self.assertIn(
-            "clean needs an interactive terminal; ramcleaner watch sends notifications",
+        self.assertEqual(
             stderr.getvalue(),
+            "clean needs an interactive terminal; ramcleaner watch sends notifications\n",
         )
+        load.assert_not_called()
         scan.assert_not_called()
 
     def test_root_identity_refuses_clean_and_watch_without_scanning(self) -> None:
@@ -860,6 +853,7 @@ class CleanTest(unittest.TestCase):
 
 class CleanHideTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -911,8 +905,6 @@ class CleanHideTest(unittest.TestCase):
         ):
             with (
                 self.subTest(command=command),
-                patch("ramcleaner.cli.os.getuid", return_value=1000),
-                patch("ramcleaner.cli.os.geteuid", return_value=1000),
                 patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
                 patch("ramcleaner.cli._scan_and_detect", side_effect=AssertionError("started scan")),
                 redirect_stderr(io.StringIO()) as err,
@@ -1413,6 +1405,7 @@ class IgnoredHideKeyTest(unittest.TestCase):
 
 class CleanRuleFilterTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -1838,6 +1831,7 @@ class HelpAnswerTest(unittest.TestCase):
 
 class CleanSkipHiddenTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)

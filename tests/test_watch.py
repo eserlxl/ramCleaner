@@ -54,7 +54,7 @@ from ramcleaner.watch import (
     run_watch,
     save_ignored,
 )
-from tests.fakeproc import build_tree, exe_id, write_proc
+from tests.fakeproc import build_tree, exe_id, fixture_user, write_proc
 
 
 class _FakeNotifier:
@@ -214,6 +214,7 @@ class WatchDefaultsTest(unittest.TestCase):
 
 class WatchTest(unittest.TestCase):
     def setUp(self) -> None:
+        self.enterContext(fixture_user())
         # Keep watch tests independent of the host's graphical session.
         session = patch.dict(
             run_watch.__kwdefaults__,
@@ -904,8 +905,6 @@ class WatchTest(unittest.TestCase):
         def assert_failure(path: Path) -> None:
             stderr = io.StringIO()
             with (
-                patch.object(os, "getuid", return_value=1000),
-                patch.object(os, "geteuid", return_value=1000),
                 patch("ramcleaner.cli.NotifySend", return_value=_FakeNotifier("later")),
                 redirect_stderr(stderr),
             ):
@@ -1449,7 +1448,6 @@ class WatchTest(unittest.TestCase):
         )
         with (
             patch("fcntl.flock", observe_flock),
-            patch("ramcleaner.cli.os", wraps=os, getuid=lambda: 1000, geteuid=lambda: 1000),
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
             patch("ramcleaner.cli.load_config", return_value=config),
             patch("ramcleaner.cli.stop_finding", stopper),
@@ -2599,11 +2597,11 @@ class WatchTest(unittest.TestCase):
         self.ignored_file.write_text(original, encoding="utf-8")
         stdout = io.StringIO()
         with (
-            patch("ramcleaner.cli.read_boot_id", return_value="boot-fixture"),
             patch("ramcleaner.cli.time.time", return_value=now),
             redirect_stdout(stdout),
         ):
-            rc = main(["ignored", "--history-file", str(self.history_file)])
+            rc = main(["--proc-root", str(self.proc_root), "ignored",
+                       "--history-file", str(self.history_file)])
         self.assertEqual(rc, 0)
         expected_iso = datetime.fromtimestamp(active_until).isoformat(timespec="seconds")
         self.assertEqual(
@@ -2761,6 +2759,8 @@ class WatchTest(unittest.TestCase):
 
         rc = main(
             [
+                "--proc-root",
+                str(self.proc_root),
                 "ignored",
                 "--history-file",
                 str(self.history_file),
@@ -3423,7 +3423,7 @@ class NotifySendTest(unittest.TestCase):
         config = Config(stop_rules=((r"start\.mjs", "codex app-server daemon stop '<&>\x1b'"),))
         dialog = Mock(return_value=subprocess.CompletedProcess([], 0, "1\n", ""))
         stopper = _FakeStopper()
-        with tempfile.TemporaryDirectory() as directory:
+        with fixture_user(), tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             proc_root, cgroup_root = build_tree(root, [
                 {"pid": pid, "comm": "bun", "cmdline": ("bun", "/opt/context-mode/start.mjs"),
