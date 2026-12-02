@@ -1932,6 +1932,49 @@ class CleanSkipHiddenTest(unittest.TestCase):
             *extra,
         ]
 
+    def test_unreadable_suppressions_abort_before_approval(self) -> None:
+        read_text = Path.read_text
+
+        def deny_ignored(path: Path, *args, **kwargs) -> str:
+            if path == self.ignored_file:
+                raise PermissionError("denied")
+            return read_text(path, *args, **kwargs)
+
+        hidden = json.dumps({self.first.ignore_key: {"boot_id": "boot-fixture"}}).encode()
+        for content, reader in (
+            (hidden, deny_ignored),
+            (b"{", read_text),
+            (b'{"job": false}', read_text),
+            (None, read_text),
+        ):
+            with self.subTest(content=content):
+                self.ignored_file.unlink(missing_ok=True)
+                if content is None:
+                    self.ignored_file.symlink_to("missing")
+                else:
+                    self.ignored_file.write_bytes(content)
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[self.first]),
+                    patch.object(Path, "read_text", reader),
+                    patch("builtins.input", return_value="y") as prompt,
+                    patch("ramcleaner.cli.stop_finding") as stop,
+                    patch("ramcleaner.watch.write_json_atomic") as write,
+                    redirect_stdout(io.StringIO()),
+                    redirect_stderr(io.StringIO()) as stderr,
+                ):
+                    rc = main(self._clean_argv("--skip-hidden"))
+                self.assertEqual(rc, 1)
+                self.assertIn(f"cannot read ignored {self.ignored_file}:", stderr.getvalue())
+                prompt.assert_not_called()
+                stop.assert_not_called()
+                write.assert_not_called()
+                if content is None:
+                    self.assertEqual(self.ignored_file.readlink(), Path("missing"))
+                else:
+                    self.assertEqual(self.ignored_file.read_bytes(), content)
+                self.assertEqual(set(self.state_dir.iterdir()), {self.ignored_file})
+
     def test_hide_skips_next_shared_key(self) -> None:
         second = replace(
             self.second,

@@ -148,12 +148,11 @@ def _expired(val: float | dict[str, str], now: float, boot_id: str | None) -> bo
     return val <= now
 
 
-def load_ignored(
-    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False,
-    protected_paths: set[Path] | None = None,
-) -> dict[str, float | dict[str, str]]:
+def read_ignored(path: str | Path) -> dict[str, float | dict[str, str]]:
+    """Read suppressions without modifying state. A missing file has no entries."""
+    path = Path(path)
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
         if not _valid_ignored(data):
             raise ValueError("invalid ignored entries")
         loaded: dict[str, float | dict[str, str]] = {}
@@ -165,12 +164,29 @@ def load_ignored(
                 loaded[key] = float(val)
         return loaded
     except FileNotFoundError:
+        try:
+            path.lstat()  # A dangling link still names a suppression file.
+        except FileNotFoundError:
+            if not any(parent.is_symlink() and not parent.exists() for parent in path.parents):
+                return {}
+        raise
+    except (OverflowError, RecursionError) as exc:
+        raise ValueError(str(exc)) from exc
+
+
+def load_ignored(
+    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False,
+    protected_paths: set[Path] | None = None,
+) -> dict[str, float | dict[str, str]]:
+    try:
+        return read_ignored(path)
+    except FileNotFoundError:
         return {}
     except OSError as exc:
         if for_update:
             raise
         error = str(exc)
-    except (ValueError, OverflowError, RecursionError) as exc:
+    except ValueError as exc:
         note = keep_corrupt_note(path, protected_paths=protected_paths) if keep_corrupt else ""
         error = f"{exc}{note}"
     print(_escape_unprintable(f"Warning: cannot read ignored {path}: {error}"), file=sys.stderr)

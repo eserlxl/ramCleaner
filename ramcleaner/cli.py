@@ -61,6 +61,7 @@ from ramcleaner.watch import (
     format_stop_result,
     load_ignored,
     other_user_groups,
+    read_ignored,
     run_watch,
     save_ignored,
 )
@@ -1088,11 +1089,15 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print(note, file=sys.stderr)
             return 3 if getattr(args, "exit_findings", False) and unsuppressed > 0 else 0
 
-        ignored = (
-            load_ignored(Path(args.history_file).parent / "ignored.json")
-            if args.skip_hidden and findings
-            else {}
-        )
+        ignored = {}
+        if args.skip_hidden and findings:
+            ignored_path = Path(args.history_file).parent / "ignored.json"
+            try:
+                ignored = read_ignored(ignored_path)
+            except (OSError, ValueError) as exc:
+                error = f"cannot read ignored {ignored_path}: {exc}"
+                print(_escape_unprintable(error), file=sys.stderr)
+                return 1
         boot_id = read_boot_id(args.proc_root) if ignored else None
         exit_code = 0
         prompted = False
