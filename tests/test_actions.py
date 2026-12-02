@@ -413,6 +413,22 @@ class ActionsTest(unittest.TestCase):
                 self.assertEqual(self.signals, [(10, signal.SIGTERM)])
                 self.assertEqual(direct, StopResult(finding.key, "SIGTERM", (10,), (), (excluded,)))
 
+    def test_inline_python_cwd_change_blocks_stop(self) -> None:
+        worker = {
+            **self.specs[0], "comm": "python3", "cmdline": ("python3", "-c", "import worker"),
+        }
+        for pid in range(10, 14):
+            write_proc(self.proc_root, {**worker, "pid": pid})
+        procs = scan_processes(self.proc_root)
+        config = Config()
+        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+
+        write_proc(self.proc_root, {**worker, "pid": 11, "cwd": self.root})
+        result = self.stop(finding, config)
+        self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
+        self.assertEqual(result.stopped, (10, 12, 13))
+        self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in (10, 12, 13)])
+
     def test_relative_node_preload_cwd_rechecked(self) -> None:
         worker = {
             **self.specs[0], "comm": "node",

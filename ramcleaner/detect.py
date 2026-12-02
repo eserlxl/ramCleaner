@@ -87,7 +87,7 @@ def _may_run_relative_script(command: tuple[str, ...]) -> bool:
                 # Short switches can be combined. W and X consume an option value.
                 for index, switch in enumerate(arg[1:], start=1):
                     if switch in ("c", "m"):
-                        return switch == "m"  # Module lookup can start in cwd.
+                        return True  # Both modes can import from the working directory.
                     if switch in ("W", "X"):
                         if index == len(arg) - 1:
                             next(args, None)

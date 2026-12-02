@@ -285,15 +285,34 @@ class DetectTest(DetectFixture):
         self.assertCountEqual([f.pids for f in findings], [(10, 11), (12, 13), (14, 15), (16, 17)])
         self.assertEqual(len({f.key for f in findings}), 4)
 
-        for cmdline in (
-            ("python", "-BW", "ignore", "/opt/worker.py", "queue"),
-            ("python", "-c", "pass"),
-            ("helper", "--worker"),
+        same_binary_group = [(10, 11, 14, 15, 18, 19)]
+        for cmdline, expected in (
+            (("python", "-BW", "ignore", "/opt/worker.py", "queue"), same_binary_group),
+            (("python", "-c", "pass"), []),
+            (("helper", "--worker"), same_binary_group),
         ):
             with self.subTest(cmdline=cmdline):
                 samples = {pid: replace(proc, cmdline=cmdline) for pid, proc in procs.items()}
-                finding, = self.findings(first=samples, second=samples, config=config)
-                self.assertEqual(finding.pids, (10, 11, 14, 15, 18, 19))
+                findings = self.findings(first=samples, second=samples, config=config)
+                self.assertEqual([finding.pids for finding in findings], expected)
+
+    def test_inline_python_uses_project_cwd(self) -> None:
+        root = self.cgroup_root.parent
+        for project in ("a", "b"):
+            (root / project).mkdir()
+        for projects, expected in (
+            (("a", "a", "b", "b"), []),
+            (("a",) * 4, [(10, 11, 12, 13)]),
+        ):
+            with self.subTest(projects=projects):
+                proc_root, _ = build_tree(root, [
+                    {"pid": pid, "comm": "python3", "cmdline": ("python3", "-c", "import worker"),
+                     "cwd": root / project, "rss_kb": 512 * 1024}
+                    for pid, project in enumerate(projects, 10)
+                ])
+                procs = scan_processes(proc_root)
+                findings = self.findings(first=procs, second=procs)
+                self.assertEqual([finding.pids for finding in findings], expected)
 
     def test_relative_node_preload_respects_cwd(self) -> None:
         root = self.cgroup_root.parent
