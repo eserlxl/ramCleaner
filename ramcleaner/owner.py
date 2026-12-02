@@ -61,6 +61,7 @@ class OwnerUsage:
     cgroup_zswap_bytes: int | None
     held_by: Proc
     mixed_users: bool = False
+    ram_is_upper_bound: bool = False
 
     @property
     def ram_bytes(self) -> int:
@@ -246,31 +247,35 @@ def group_by_owner(
             )
         )
 
-    # Inclusive cgroup counters contain every descendant. Reduce deepest-first
-    # so each ancestor subtracts a descendant's exclusive totals once.
-    reduced: list[OwnerUsage] = []
-    for usage in sorted(usages, key=lambda u: u.cgroup.count("/"), reverse=True):
-        reduced.append(_without_nested(usage, reduced))
-    usages = reduced
+    # Charge each owner to its closest measured ancestor. A measured owner's
+    # inclusive counters already cover every owner below it.
+    nested_by_parent: dict[Path, list[OwnerUsage]] = {
+        Path(u.cgroup): [] for u in usages if u.cgroup_bytes is not None
+    }
+    for usage in usages:
+        for ancestor in Path(usage.cgroup).parents:
+            if ancestor in nested_by_parent:
+                nested_by_parent[ancestor].append(usage)
+                break
+    usages = [_without_nested(u, nested_by_parent.get(Path(u.cgroup), [])) for u in usages]
     usages.sort(key=lambda u: (-u.total_bytes, u.cgroup))
     return usages
 
 
-def _without_nested(usage: OwnerUsage, usages: list[OwnerUsage]) -> OwnerUsage:
-    # A terminal's scope counts its tabs' memory too; each tab is reported on its own row.
+def _without_nested(usage: OwnerUsage, nested: list[OwnerUsage]) -> OwnerUsage:
     if (
-        usage.cgroup_bytes is None
+        not nested
+        or usage.cgroup_bytes is None
         or usage.cgroup_swap_bytes is None
         or usage.cgroup_zswap_bytes is None
     ):
         return usage
-    prefix = usage.cgroup.rstrip("/") + "/"
-    nested = [u for u in usages if u.cgroup.startswith(prefix)]
-    if not nested:
-        return usage
+    # VmRSS includes file-backed pages. Only deduct known anonymous memory.
+    nested_anon = sum(u.cgroup_bytes for u in nested if u.cgroup_bytes is not None)
     return replace(
         usage,
-        cgroup_bytes=max(usage.cgroup_bytes - sum(u.ram_bytes for u in nested), 0),
+        cgroup_bytes=max(usage.cgroup_bytes - nested_anon, 0),
         cgroup_swap_bytes=max(usage.cgroup_swap_bytes - sum(u.swap_bytes for u in nested), 0),
         cgroup_zswap_bytes=max(usage.cgroup_zswap_bytes - sum(u.zswap_bytes for u in nested), 0),
+        ram_is_upper_bound=any(u.cgroup_bytes is None for u in nested),
     )

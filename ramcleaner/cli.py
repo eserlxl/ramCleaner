@@ -248,6 +248,8 @@ def _format_row(usage: OwnerUsage) -> str:
         # The header promises anonymous memory; VmRSS also counts file-backed pages.
         reason = "mixed-user cgroup" if usage.mixed_users else "cgroup memory unreadable"
         row += f"  (VmRSS: {reason})"
+    elif usage.ram_is_upper_bound:
+        row += "  (RAM estimate, upper bound includes unmeasured descendants)"
     return row
 
 

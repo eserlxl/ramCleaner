@@ -242,8 +242,34 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(usages[0].owner.label, "org.kde.konsole tab 20")
         self.assertEqual(usages[0].held_by.comm, "claude")
         terminal = by_label["org.kde.konsole"]
-        self.assertEqual(terminal.ram_bytes, (1000 - 800) * 1024**2 - 5000 * 1024)
+        self.assertEqual(terminal.ram_bytes, (1000 - 800) * 1024**2)
+        self.assertTrue(terminal.ram_is_upper_bound)
         self.assertEqual(terminal.swap_bytes, 100 * 1024**2)
+
+    def test_file_backed_child_preserves_parent_accounting(self) -> None:
+        parent = "/system.slice/parent.service"
+        child = f"{parent}/child.scope"
+        mib = 1024**2
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, cgroup_root = build_tree(
+                tmp,
+                [
+                    {"pid": 10, "cgroup": parent, "rss_kb": 100 * 1024},
+                    {"pid": 20, "cgroup": child, "rss_kb": 700 * 1024},
+                ],
+                cgroups={parent: (800 * mib, 0)},
+            )
+            # The child's 700 MiB are file-backed in the parent's inclusive counters.
+            (cgroup_root / parent.lstrip("/") / "memory.stat").write_text(
+                f"anon {100 * mib}\nfile {700 * mib}\n", encoding="utf-8"
+            )
+            usages = group_by_owner(scan_processes(proc_root), cgroup_root)
+
+        by_cg = {u.cgroup: u for u in usages}
+        self.assertIsNone(by_cg[child].cgroup_bytes)
+        self.assertEqual(by_cg[child].ram_bytes, 700 * mib)
+        self.assertEqual(by_cg[parent].ram_bytes, 100 * mib)
+        self.assertTrue(by_cg[parent].ram_is_upper_bound)
 
     def test_three_level_hierarchy_subtracts_each_descendant_once(self) -> None:
         parent = (
@@ -295,8 +321,9 @@ class OwnerTest(unittest.TestCase):
         )
         self.assertEqual([u.cgroup for u in usages], [child, grandchild, parent])
         self.assertEqual([u.total_bytes for u in usages], [750 * mib, 450 * mib, 300 * mib])
+        self.assertFalse(any(u.ram_is_upper_bound for u in usages))
 
-    def test_unreadable_grandchild_falls_back_and_is_subtracted_once(self) -> None:
+    def test_measured_child_covers_unreadable_grandchild_for_parent(self) -> None:
         parent = (
             "/user.slice/user-1000.slice/user@1000.service/app.slice/"
             "app-org.kde.konsole-2469.scope"
@@ -329,8 +356,10 @@ class OwnerTest(unittest.TestCase):
         by_cg = {u.cgroup: u for u in usages}
         self.assertEqual(
             [by_cg[parent].ram_bytes, by_cg[child].ram_bytes, by_cg[grandchild].ram_bytes],
-            [200 * mib, 500 * mib, 300 * mib],
+            [200 * mib, 800 * mib, 300 * mib],
         )
+        self.assertFalse(by_cg[parent].ram_is_upper_bound)
+        self.assertTrue(by_cg[child].ram_is_upper_bound)
         self.assertEqual(
             [by_cg[parent].swap_bytes, by_cg[child].swap_bytes, by_cg[grandchild].swap_bytes],
             [100 * mib, 250 * mib, 150 * mib],
@@ -378,8 +407,9 @@ class OwnerTest(unittest.TestCase):
         by_cg = {u.cgroup: u for u in usages}
         self.assertEqual(
             [by_cg[parent].ram_bytes, by_cg[child].ram_bytes, by_cg[grandchild].ram_bytes],
-            [200 * mib, 500 * mib, 300 * mib],
+            [700 * mib, 500 * mib, 300 * mib],
         )
+        self.assertTrue(by_cg[parent].ram_is_upper_bound)
         self.assertEqual(
             [by_cg[parent].swap_bytes, by_cg[child].swap_bytes, by_cg[grandchild].swap_bytes],
             [100 * mib, 250 * mib, 150 * mib],
@@ -392,8 +422,8 @@ class OwnerTest(unittest.TestCase):
             ],
             [140 * mib, 0 * mib, 60 * mib],
         )
-        self.assertEqual([u.cgroup for u in usages], [child, grandchild, parent])
-        self.assertEqual([u.total_bytes for u in usages], [750 * mib, 450 * mib, 300 * mib])
+        self.assertEqual([u.cgroup for u in usages], [parent, child, grandchild])
+        self.assertEqual([u.total_bytes for u in usages], [800 * mib, 750 * mib, 450 * mib])
         self.assertIsNone(by_cg[child].cgroup_bytes)
 
     def test_missing_unified_cgroup_falls_back_to_process_rss_without_root_cgroup_stats(self) -> None:

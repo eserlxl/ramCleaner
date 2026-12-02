@@ -743,7 +743,7 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(rows[1].startswith("bar"))
         self.assertTrue(rows[1].endswith("  (VmRSS: cgroup memory unreadable)"))
 
-    def test_report_marks_only_unreadable_mixed_hierarchy_rows(self) -> None:
+    def test_report_marks_ram_estimate_and_vmrss_in_mixed_hierarchy(self) -> None:
         parent = (
             "/user.slice/user-1000.slice/user@1000.service/app.slice/"
             "app-org.kde.konsole-2469.scope"
@@ -774,16 +774,20 @@ class ReportTest(unittest.TestCase):
             ])
         self.assertEqual(rc, 0)
         rows = stdout.getvalue().splitlines()[1:4]
-        marker = "  (VmRSS: cgroup memory unreadable)"
-        self.assertTrue(rows[0].startswith("org.kde.konsole tab 20"))
-        self.assertTrue(rows[0].endswith(marker))
-        self.assertNotIn("zswap", rows[0])
-        self.assertTrue(rows[1].startswith("org.kde.konsole tab 21"))
-        self.assertNotIn(marker, rows[1])
-        self.assertIn("in zswap", rows[1])
-        self.assertTrue(rows[2].startswith("org.kde.konsole  "))
-        self.assertNotIn(marker, rows[2])
-        self.assertIn("in zswap", rows[2])
+        self.assertEqual(
+            [" ".join(row.split()) for row in rows],
+            [
+                (
+                    "org.kde.konsole konsole (pid 10) 700.0 MB RAM 100.0 MB swap "
+                    "140.0 MB in zswap (RAM estimate, upper bound includes unmeasured descendants)"
+                ),
+                (
+                    "org.kde.konsole tab 20 bash (pid 20) 500.0 MB RAM 250.0 MB swap "
+                    "(VmRSS: cgroup memory unreadable)"
+                ),
+                "org.kde.konsole tab 21 agent (pid 21) 300.0 MB RAM 150.0 MB swap 60.0 MB in zswap",
+            ],
+        )
 
     def test_report_top_limits_owner_rows(self) -> None:
         app_slice = "/user.slice/user-1000.slice/user@1000.service/app.slice"
