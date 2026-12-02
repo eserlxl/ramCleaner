@@ -90,6 +90,19 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(resolve_owner(worker + "/a"), expected)
         self.assertEqual(resolve_owner(worker + "/b"), expected)
 
+    def test_delegated_scope_and_vte_children_keep_owner(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        tab = f"{base}/app-gnome-org.gnome.Terminal.slice/vte-spawn-0e9b3c1a.scope"
+        for path, owner in (
+            ("/system.slice/batch.service/jobs.scope", Owner(unit="jobs.scope")),
+            (tab, Owner(app="org.gnome.Terminal", tab="0e9b3c1a")),
+            (f"{tab}/jobs.scope", Owner(unit="jobs.scope")),
+            (f"{tab}/work.slice", Owner(unit="work.slice")),
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(resolve_owner(path), (owner, path))
+                self.assertEqual(resolve_owner(f"{path}/workers/pool"), (owner, path))
+
     def test_nested_units_under_user_manager_keep_their_own_owner(self) -> None:
         manager = "/user.slice/user-1000.slice/user@1000.service"
         leaf = f"{manager}/work.slice/a.service"

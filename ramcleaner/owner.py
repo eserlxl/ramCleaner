@@ -127,35 +127,35 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
         owner_cg = "/" + "/".join(parts[:owner_end])
         return Owner(app=app_name, unit=None, tab=tab), owner_cg
 
+    # Plain directories inherit their unit. A nested slice inside a service or
+    # scope is an owner too, while the leading slice hierarchy only groups units.
+    unit_idx: int | None = None
+    in_user_slice = False
+    for idx, part in enumerate(parts):
+        if part in ("app.slice", "session.slice", "background.slice"):
+            in_user_slice = True
+            unit_idx = None
+        elif part.endswith((".service", ".scope")) or (
+            unit_idx is not None and part.endswith(".slice")
+        ):
+            unit_idx = idx
+
+    if unit_idx is not None:
+        parts = parts[: unit_idx + 1]
+    owner_cg = "/" + "/".join(parts)
     if len(parts) >= 2:
         vm = _VTE_TAB_SCOPE_RE.match(parts[-1])
         sm = _APP_SLICE_RE.match(parts[-2])
         if vm is not None and sm is not None:
-            owner_cg = "/" + "/".join(parts)
             return (
                 Owner(app=_app_id(sm.group(1)), unit=None, tab=vm.group(1)),
                 owner_cg,
             )
 
-    slice_idx: int | None = None
-    for idx, part in enumerate(parts):
-        if part in ("app.slice", "session.slice", "background.slice"):
-            slice_idx = idx
-
-    # A service's delegated child cgroups are still that service's memory, but a
-    # nested unit (service, scope or slice) is its own owner.
-    stop_before = slice_idx if slice_idx is not None else -1
-    for idx in range(len(parts) - 1, stop_before, -1):
-        part = parts[idx]
-        if part.endswith(".service"):
-            unit = _decode_escaped(part[: -len(".service")]) if slice_idx is not None else part
-            owner_cg = "/" + "/".join(parts[: idx + 1])
-            return Owner(app=None, unit=unit, tab=None), owner_cg
-        if part.endswith((".scope", ".slice")):
-            break
-
-    owner_cg = "/" + "/".join(parts)
-    return Owner(app=None, unit=parts[-1], tab=None), owner_cg
+    unit = parts[-1]
+    if in_user_slice and unit.endswith(".service"):
+        unit = _decode_escaped(unit.removesuffix(".service"))
+    return Owner(unit=unit), owner_cg
 
 
 def _pick_held_by(members: list[Proc]) -> Proc:
