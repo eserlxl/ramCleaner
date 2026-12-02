@@ -70,8 +70,8 @@ class Config:
 
 
 def _default_config_path() -> Path:
-    xdg = os.environ.get("XDG_CONFIG_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".config"
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME", ""))
+    base = xdg if xdg.is_absolute() else Path.home() / ".config"
     return base / "ramcleaner" / "config.toml"
 
 

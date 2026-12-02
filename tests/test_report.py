@@ -13,7 +13,7 @@ import time
 import tomllib
 import unittest
 from collections.abc import Callable
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -1533,6 +1533,31 @@ class CheckTest(unittest.TestCase):
                     rc, out = self._check(environment="DISPLAY=:0\n" + environment)
                 self.assertEqual(rc, 0)
                 self.assertNotIn("session:", out)
+
+    def test_relative_xdg_bases_use_home_defaults(self) -> None:
+        home = Path.home()
+        config = home / ".config" / "ramcleaner" / "config.toml"
+        history = home / ".local" / "state" / "ramcleaner" / "history.json"
+        config.parent.mkdir(parents=True)
+        config.write_text("min_clones = 7\n", encoding="utf-8")
+        shell = {"XDG_CONFIG_HOME": "config", "XDG_STATE_HOME": "state"}
+        session = "XDG_CONFIG_HOME=timer-config\nXDG_STATE_HOME=timer-state\n"
+        for cwd in (self.root, home):
+            with self.subTest(cwd=cwd), chdir(cwd), patch.dict(os.environ, shell):
+                rc, out = self._check(environment=session)
+                self.assertEqual(rc, 0)
+                self.assertIn(f"config: {config} (found)\n", out)
+                self.assertIn("config:   min_clones = 7\n", out)
+                self.assertIn(f"history: {history} (no watch scans recorded yet)\n", out)
+                self.assertNotIn("session:", out)
+
+        rc, out = self._check(environment=session)
+        self.assertEqual(rc, 0)
+        for name, shell_dir, timer_dir in (
+            ("XDG_CONFIG_HOME", self.config_file.parent, config.parent),
+            ("XDG_STATE_HOME", self.root / "state" / "ramcleaner", history.parent),
+        ):
+            self.assertIn(self._session_warning(name, shell_dir, timer_dir), out)
 
     def test_session_mismatch_escapes_paths(self) -> None:
         environment = (

@@ -11,8 +11,8 @@ from pathlib import Path
 
 
 def default_history_path() -> Path:
-    xdg = os.environ.get("XDG_STATE_HOME")
-    base = Path(xdg) if xdg else Path.home() / ".local" / "state"
+    xdg = Path(os.environ.get("XDG_STATE_HOME", ""))
+    base = xdg if xdg.is_absolute() else Path.home() / ".local" / "state"
     return base / "ramcleaner" / "history.json"
 
 

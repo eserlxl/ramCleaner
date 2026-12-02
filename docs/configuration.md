@@ -2,13 +2,17 @@
 
 ## Configuration file path
 
-ramCleaner reads `$XDG_CONFIG_HOME/ramcleaner/config.toml` when `XDG_CONFIG_HOME` is set and non-empty, or `~/.config/ramcleaner/config.toml` otherwise.
+ramCleaner reads `$XDG_CONFIG_HOME/ramcleaner/config.toml` when `XDG_CONFIG_HOME` is an absolute path. If the variable is unset, empty, or relative, ramCleaner reads `~/.config/ramcleaner/config.toml`.
 
 `make install` places a commented example at `$(PREFIX)/share/ramcleaner/config.example.toml`. After `make install PREFIX="$HOME/.local"`, copy it into place:
 
 ```sh
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner"
-cp ~/.local/share/ramcleaner/config.example.toml "${XDG_CONFIG_HOME:-$HOME/.config}/ramcleaner/config.toml"
+case "${XDG_CONFIG_HOME:-}" in
+    /*) config_dir="$XDG_CONFIG_HOME/ramcleaner" ;;
+    *)  config_dir="$HOME/.config/ramcleaner" ;;
+esac
+mkdir -p "$config_dir"
+cp ~/.local/share/ramcleaner/config.example.toml "$config_dir/config.toml"
 ```
 
 The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key has a default. Unknown keys, invalid TOML syntax, incorrect types, and out-of-range values make `report`, `clean`, and `watch` exit with status `2` before scanning. `ramcleaner check` prints the error as `config: error: <message>` and exits `1`. An unknown key close to a valid one adds a hint, as in `Unknown configuration key: protect (did you mean 'protected'?)`; the key is still rejected.

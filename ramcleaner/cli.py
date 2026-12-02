@@ -577,8 +577,7 @@ def _systemd_environment(run) -> dict[str, str] | None:
     return environment
 
 
-# Mirrors _default_config_path and default_history_path: an empty or unset
-# variable falls back to the default under HOME.
+# Only absolute XDG paths override the defaults under HOME in both environments.
 _SESSION_PATH_VARIABLES = (
     ("XDG_CONFIG_HOME", (".config",), _default_config_path),
     ("XDG_STATE_HOME", (".local", "state"), default_history_path),
@@ -589,8 +588,8 @@ def _print_session_paths(session: dict[str, str]) -> None:
     # The timer's watch runs with the user manager's environment, not the shell's.
     for name, default, shell_path in _SESSION_PATH_VARIABLES:
         shell_dir = shell_path().parent
-        value = session.get(name)
-        base = Path(value) if value else Path.home().joinpath(*default)
+        xdg = Path(session.get(name, ""))
+        base = xdg if xdg.is_absolute() else Path.home().joinpath(*default)
         timer_dir = base / "ramcleaner"
         if timer_dir != shell_dir:
             print(
