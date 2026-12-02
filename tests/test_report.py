@@ -1703,7 +1703,7 @@ class CheckTest(unittest.TestCase):
     def test_session_config_dir_mismatch_names_both_paths(self) -> None:
         environment = (
             "DISPLAY=:0\n"
-            "XDG_CONFIG_HOME=/elsewhere/config\n"
+            f"XDG_CONFIG_HOME={self.root / 'elsewhere'}\n"
             f"XDG_STATE_HOME={self.root / 'state'}\n"
         )
         rc, out = self._check(environment=environment)
@@ -1712,7 +1712,7 @@ class CheckTest(unittest.TestCase):
             self._session_warning(
                 "XDG_CONFIG_HOME",
                 self.root / "config" / "ramcleaner",
-                Path("/elsewhere/config/ramcleaner"),
+                self.root / "elsewhere" / "ramcleaner",
             ),
             out,
         )
@@ -1785,7 +1785,7 @@ class CheckTest(unittest.TestCase):
             executable = directory / "bin" / name
             executable.parent.mkdir(parents=True)
             executable.touch(mode=0o755)
-        config = shell_home / ".config/ramcleaner/config.toml"
+        config = manager_home / ".config/ramcleaner/config.toml"
         config.parent.mkdir(parents=True)
         config.write_text(
             'stop_rules = [["app", "./bin/stop"], ["other", "helper"]]\n', encoding="utf-8"
@@ -1816,6 +1816,48 @@ class CheckTest(unittest.TestCase):
                     self.assertIn(warning, out)
                 self.assertNotIn(f"session: {found} not found", out)
                 self.assertIn(f"session: {missing} not found", out)
+
+    def test_timer_diagnostics_use_manager_config(self) -> None:
+        timer_config_home = self.root / "timer-config"
+        timer_file = timer_config_home / "ramcleaner" / "config.toml"
+        for path, command, minutes in (
+            (self.config_file, "shellctl", 1),
+            (timer_file, "timerctl", 30),
+        ):
+            path.parent.mkdir(parents=True)
+            path.write_text(
+                f'stop_rules = [["app", "{command}"]]\nask_timeout_minutes = {minutes}\n',
+                encoding="utf-8",
+            )
+
+        with patch("ramcleaner.cli.load_config", wraps=load_config) as load:
+            rc, out = self._check(
+                environment=(
+                    f"DISPLAY=:0\nPATH=/usr/bin\nXDG_CONFIG_HOME={timer_config_home}\n"
+                    f"XDG_STATE_HOME={self.root / 'state'}\n"
+                ),
+                session_missing=("timerctl",),
+                service=_service_show(
+                    active="activating", exited="", started_monotonic=1_000_000_000
+                ),
+                monotonic=lambda: 1900.0,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(load.call_count, 2)
+        self.assertIn(
+            f"config: {self.config_file} (found)\n"
+            "config:   ask_timeout_minutes = 1\n"
+            "config:   stop_rules = (('app', 'shellctl'),)\n",
+            out,
+        )
+        self.assertIn(
+            self._session_warning("XDG_CONFIG_HOME", self.config_file.parent, timer_file.parent),
+            out,
+        )
+        self.assertIn(("timerctl", "/usr/bin"), self.which_calls)
+        self.assertNotIn(("shellctl", "/usr/bin"), self.which_calls)
+        self.assertIn("session: timerctl not found on the systemd user session PATH ", out)
+        self.assertIn("service: ramcleaner-watch.service running for 15 min\n", out)
 
     def test_session_mismatch_escapes_paths(self) -> None:
         environment = (
@@ -2104,7 +2146,7 @@ class CheckTest(unittest.TestCase):
         )
         rc, out = self._check(
             missing=("codex",),
-            environment="DISPLAY=:0\nPATH=/usr/bin\n",
+            environment=f"DISPLAY=:0\nPATH=/usr/bin\nXDG_CONFIG_HOME={self.root / 'config'}\n",
         )
         self.assertEqual(rc, 0)
         self.assertIn(
@@ -2121,9 +2163,10 @@ class CheckTest(unittest.TestCase):
             encoding="utf-8",
         )
         rc, out = self._check(
-            environment="DISPLAY=:0\nPATH=/usr/bin\n",
+            environment=f"DISPLAY=:0\nPATH=/usr/bin\nXDG_CONFIG_HOME={self.root / 'config'}\n",
         )
         self.assertEqual(rc, 0)
+        self.assertIn(("/usr/bin/codex", "/usr/bin"), self.which_calls)
         self.assertNotIn("not found on the systemd user session PATH", out)
 
     def test_session_path_missing_notifier_warns(self) -> None:
@@ -2139,6 +2182,7 @@ class CheckTest(unittest.TestCase):
         )
 
     def test_session_path_lookup_distinguishes_shell_path(self) -> None:
+        environment = f"DISPLAY=:0\nPATH=/opt/session\nXDG_CONFIG_HOME={self.root / 'config'}\n"
         self.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.config_file.write_text(
             'stop_rules = [["app", "codex app-server daemon stop"]]\n',
@@ -2146,7 +2190,7 @@ class CheckTest(unittest.TestCase):
         )
         rc, out = self._check(
             session_missing=("codex",),
-            environment="DISPLAY=:0\nPATH=/opt/session\n",
+            environment=environment,
         )
         self.assertEqual(rc, 0)
         self.assertIn(
@@ -2161,7 +2205,7 @@ class CheckTest(unittest.TestCase):
             self.config_file.unlink(missing_ok=True)
             rc, out = self._check(
                 session_missing=("zenity",),
-                environment="DISPLAY=:0\nPATH=/opt/session\n",
+                environment=environment,
             )
             self.assertEqual(rc, 0)
             self.assertIn("zenity: /usr/bin/zenity\n", out)
@@ -2177,7 +2221,7 @@ class CheckTest(unittest.TestCase):
             self.config_file.unlink(missing_ok=True)
             rc, out = self._check(
                 missing=("notify-send",),
-                environment="DISPLAY=:0\nPATH=/opt/session\n",
+                environment=environment,
             )
             self.assertEqual(rc, 1)
             self.assertIn(
@@ -2195,7 +2239,7 @@ class CheckTest(unittest.TestCase):
             )
             rc, out = self._check(
                 session_missing=("codex",),
-                environment="DISPLAY=:0\nPATH=/opt/session\n",
+                environment=environment,
             )
             self.assertEqual(rc, 1)
             self.assertIn("config: error: Unknown configuration key: bogus\n", out)

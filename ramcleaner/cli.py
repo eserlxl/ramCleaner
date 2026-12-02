@@ -483,6 +483,7 @@ def _check_setup(
     else:
         session = _systemd_environment(run)
         service, service_error = _service_properties(run)
+        timer_config = config
         if session is not None:
             if zenity and not (session.get("DISPLAY") or session.get("WAYLAND_DISPLAY")):
                 print(
@@ -491,11 +492,23 @@ def _check_setup(
                     "unavailable for timer runs; import DISPLAY or WAYLAND_DISPLAY "
                     "with systemctl --user import-environment)"
                 )
-            _print_session_paths(session)
+            timer_config_path = _check_session_path(
+                session, "XDG_CONFIG_HOME", ".config", config_path
+            )
+            _check_session_path(session, "XDG_STATE_HOME", ".local/state", default_history_path())
+            if timer_config_path != config_path:
+                try:
+                    timer_config = load_config(timer_config_path)
+                except (ConfigError, OSError) as exc:
+                    print(
+                        f"session: timer config {_escape_unprintable(str(timer_config_path))} "
+                        f"(warning: {_escape_unprintable(str(exc))})"
+                    )
+                    timer_config = None
             if "PATH" in session:
                 directory = service.get("WorkingDirectory", "") if service_error is None else None
                 session_notify_send = _check_session_executables(
-                    session, directory, config, notify_send, zenity, which
+                    session, directory, timer_config, notify_send, zenity, which
                 )
                 if session_notify_send and not _same_executable(notify_send, session_notify_send):
                     check_notify_actions(session_notify_send, "session: notify-send")
@@ -539,7 +552,9 @@ def _check_setup(
                         print(timer_line)
             else:
                 print(f"{timer_line} (warning: watch does not run periodically)")
-        budget_s = (config.ask_timeout_minutes * 60 + 600) if config is not None else None
+        budget_s = (
+            timer_config.ask_timeout_minutes * 60 + 600 if timer_config is not None else None
+        )
         _print_service_state(service, service_error, budget_s=budget_s, monotonic=monotonic)
     return 1 if failed else 0
 
@@ -589,33 +604,27 @@ def _systemd_environment(run) -> dict[str, str] | None:
     return environment
 
 
-# Only absolute XDG paths override the defaults under HOME in both environments.
-_SESSION_PATH_VARIABLES = (
-    ("XDG_CONFIG_HOME", (".config",), _default_config_path),
-    ("XDG_STATE_HOME", (".local", "state"), default_history_path),
-)
-
-
 def _session_home(session: dict[str, str]) -> Path:
     home = Path(session.get("HOME", ""))
     return home if home.is_absolute() else Path.home()
 
 
-def _print_session_paths(session: dict[str, str]) -> None:
-    # The timer's watch runs with the user manager's environment, not the shell's.
-    for name, default, shell_path in _SESSION_PATH_VARIABLES:
-        shell_dir = shell_path().parent
-        xdg = Path(session.get(name, ""))
-        base = xdg if xdg.is_absolute() else _session_home(session).joinpath(*default)
-        timer_dir = base / "ramcleaner"
-        if timer_dir != shell_dir:
-            print(
-                f"session: {name} differs (shell "
-                f"{_escape_unprintable(str(shell_dir))}, timer "
-                f"{_escape_unprintable(str(timer_dir))}) (warning: the timer uses "
-                "the other path; set it in ~/.config/environment.d/ or run "
-                f"systemctl --user import-environment {name})"
-            )
+def _check_session_path(
+    session: dict[str, str], name: str, default_dir: str, shell_path: Path
+) -> Path:
+    """Report a directory mismatch and return the path used by the timer."""
+    xdg = Path(session.get(name, ""))
+    base = xdg if xdg.is_absolute() else _session_home(session) / default_dir
+    timer_dir = base / "ramcleaner"
+    if timer_dir != shell_path.parent:
+        print(
+            f"session: {name} differs (shell "
+            f"{_escape_unprintable(str(shell_path.parent))}, timer "
+            f"{_escape_unprintable(str(timer_dir))}) (warning: the timer uses "
+            "the other path; set it in ~/.config/environment.d/ or run "
+            f"systemctl --user import-environment {name})"
+        )
+    return timer_dir / shell_path.name
 
 
 def _same_executable(first: str, second: str) -> bool:
