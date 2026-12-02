@@ -900,6 +900,58 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.signals, [])
 
+    def test_daemon_rule_respects_excluded_members(self) -> None:
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        spared_dir = self.cgroup_root / self.procs[11].cgroup.lstrip("/")
+        skipped_peer = (10, "rule skipped for unverified member")
+
+        def getxattr(path: str | Path, name: str) -> bytes:
+            return b"1" if Path(path) == spared_dir and name == "user.oomd_omit" else b"0"
+
+        with patch("ramcleaner.procscan.os.getxattr", getxattr):
+            protected = self.stop(config=config)
+        self.assertEqual(
+            protected,
+            StopResult(self.finding.key, "skipped", (), (), ((11, "protected"), skipped_peer)),
+        )
+        self._assert_stop_partition(protected)
+
+        error = OSError(errno.EMFILE, "Too many open files")
+        open_pidfd = self.fake_pidfd_open
+
+        def limited_open(pid: int) -> int:
+            if pid == 11:
+                raise error
+            return open_pidfd(pid)
+
+        with patch.object(self, "fake_pidfd_open", limited_open):
+            unverified = self.stop(config=config)
+        self.assertEqual(
+            unverified,
+            StopResult(
+                self.finding.key, "skipped", (), (), (skipped_peer,),
+                errors=((11, f"pidfd unavailable: {error}"),),
+            ),
+        )
+        self._assert_stop_partition(unverified)
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+
+        verified = self.stop(config=config)
+        self.assertEqual(verified.stopped, self.finding.pids)
+        self.assertEqual(self.runs, [(["fixture-stop"], False, 60)])
+        self.assertEqual(self.signals, [])
+        self._assert_stop_partition(verified)
+
+        # A member that already exited does not block the rule for the rest.
+        self.runs.clear()
+        write_proc(self.proc_root, self.specs[0])
+        shutil.rmtree(self.proc_root / "11", ignore_errors=True)
+        exited = self.stop(config=config)
+        self.assertEqual(exited.skipped, ((11, "gone"),))
+        self.assertEqual(self.runs, [(["fixture-stop"], False, 60)])
+        self._assert_stop_partition(exited)
+
     def test_stop_rule_waits_beyond_default_term_timeout(self) -> None:
         def run(
             argv: list[str],

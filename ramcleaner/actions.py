@@ -277,7 +277,7 @@ def stop_finding(
             return "pid reused", ()
         if scanned.uid != caller_uid or current.uid != caller_uid:
             return "not permitted", ()
-        # Block finding-wide stop rules even if is_protected would short-circuit.
+        # Report unmappable cgroups even if is_protected would short-circuit.
         if _has_parent_component(current.cgroup) or _has_parent_component(scanned.cgroup):
             return _PROTECTION_UNVERIFIED, ()
         try:
@@ -380,9 +380,8 @@ def stop_finding(
         # clean's follow-up after a rule left survivors skips the rule and sends SIGTERM itself.
         matched_command = match_stop_rule(targets, config) if use_stop_rules else None
         if matched_command is not None:
-            if (finding.rule == "zombie" and (skipped or errors)) or any(
-                reason == _PROTECTION_UNVERIFIED for _, reason in skipped
-            ):
+            # An exited member cannot be hit by the rule; any other exclusion could be.
+            if errors or any(reason != "gone" for _, reason in skipped):
                 # The rule receives no PID list and could also stop an excluded member.
                 skipped.extend((proc.pid, "rule skipped for unverified member") for proc in targets)
                 return StopResult(
