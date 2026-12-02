@@ -214,6 +214,35 @@ class DetectTest(DetectFixture):
                 self.assertEqual(self.findings(first=first, second=second), [])
         self.assertTrue(self.findings(first=self.procs, second=self.procs))
 
+    def test_idle_clones_respect_controlling_terminal(self) -> None:
+        pane_a = (10, 11, 12, 13)
+        pane_b = (20, 21, 22, 23)
+        detached = (50, 51, 52, 53)
+        terminals = (
+            (34817, pane_a), (34818, pane_b), (34819, (30,)), (34820, (40,)), (0, detached),
+        )
+        proc_root, cgroup_root = build_tree(self.cgroup_root.parent / "panes", [
+            {"pid": pid, "comm": "python3", "cmdline": ("python3",), "tty_nr": tty_nr,
+             "cgroup": "/app.slice/tmux.service", "rss_kb": 256 * 1024}
+            for tty_nr, pids in terminals for pid in pids
+        ])
+        procs = scan_processes(proc_root)
+        one_per_pane = {pid: procs[pid] for pid in (10, 20, 30, 40)}
+        self.assertEqual(
+            self.findings(first=one_per_pane, second=one_per_pane, cgroup_root=cgroup_root), [],
+        )
+
+        findings = self.findings(first=procs, second=procs, cgroup_root=cgroup_root)
+        self.assertCountEqual([f.pids for f in findings], [pane_a, pane_b, detached])
+        self.assertEqual(len({f.key for f in findings}), 3)
+        self.assertEqual({f.ignore_key for f in findings}, {job_key("idle-clones", procs[10])})
+
+        shared = {pid: procs[pid] for pid in pane_a}
+        before_move = {**shared, 10: replace(shared[10], tty_nr=34818)}
+        self.assertEqual(
+            self.findings(first=before_move, second=shared, cgroup_root=cgroup_root), [],
+        )
+
     def test_idle_clones_with_different_executable_paths_stay_apart(self) -> None:
         procs = {
             pid: replace(self.procs[pid], comm="helper", cmdline=(executable, "--worker"))

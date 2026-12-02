@@ -105,7 +105,7 @@ class ActionsTest(unittest.TestCase):
         if not pid_dir.is_dir():
             return True
         stat = (pid_dir / "stat").read_text(encoding="utf-8", errors="replace")
-        _, _, state, _, _, ticks = _parse_stat(stat)
+        _, _, state, _, _, _, ticks = _parse_stat(stat)
         if ticks != self.token_start_ticks[token]:
             return True
         if state == "Z":
@@ -363,6 +363,36 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
         self.assertEqual(result.stopped, (10, 12))
         self.assertEqual(result.still_alive, ())
+
+    def test_clone_terminal_change_blocks_sigterm(self) -> None:
+        worker = {**self.specs[0], "tty_nr": 34817}
+        for pid in range(10, 14):
+            write_proc(self.proc_root, {**worker, "pid": pid})
+        procs = scan_processes(self.proc_root)
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        moved = {**worker, "pid": 11, "tty_nr": 34818}
+        write_proc(self.proc_root, moved)
+        blocked = self.stop(finding, config)
+        self.assertIn((11, "no longer an idle clone"), blocked.skipped)
+        self.assertEqual(self.runs, [])
+
+        write_proc(self.proc_root, {**worker, "pid": 11})
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if self.token_to_pid[token] == 10 and sig == signal.SIGTERM:
+                write_proc(self.proc_root, moved)
+
+        result = stop_finding(
+            finding, config, use_stop_rules=False,
+            proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+            pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+            run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+        )
+        self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
+        self.assertEqual(result.stopped, (10, 12, 13))
+        self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in (10, 12, 13)])
 
     def test_first_stop_rechecks_clone_command_and_cwd(self) -> None:
         alias = self.root / "cwd-alias"

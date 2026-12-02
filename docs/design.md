@@ -70,9 +70,11 @@ take one live sample and compare it with recorded watch history.
 Every rule yields findings
 with an id, the processes involved, their RSS and swap, and a one-line reason.
 
-1. **Idle clones.** Group processes by owner cgroup, full executable path (`cmdline[0]`, or
-   `comm` when `cmdline` is empty or its first word is blank), and the full argument list
-   (`cmdline` after the executable).
+1. **Idle clones.** Group processes by owner cgroup, controlling terminal (`tty_nr` in
+   `/proc/PID/stat`), full executable path (`cmdline[0]`, or `comm` when `cmdline` is empty
+   or its first word is blank), and the full argument list (`cmdline` after the executable).
+   The terminal must match in both samples. Qualifying tmux panes get separate approval keys.
+   Workers without a controlling terminal share the value `0`.
    Clone counts and popup approvals distinguish the original argv bytes, even when different
    invalid UTF-8 sequences display as the same replacement character (`�`).
    Python `-c` and `-m` workers must also share a working directory because imports can resolve
@@ -186,7 +188,9 @@ Stopping is per finding and only after approval.
   target is skipped as `protection unverified`. A residual exec window remains between that re-read and
   SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
-  skipped.
+  skipped. For idle clones, ramCleaner also rechecks each worker's controlling terminal before
+  running a stop rule and immediately before sending `SIGTERM`. A worker that has changed
+  terminals is skipped as `no longer an idle clone`.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
   sums the resident set size (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
   `StopResult.stopped`. Several processes can count the same shared page in their RSS, so this sum

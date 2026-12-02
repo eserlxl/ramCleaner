@@ -59,12 +59,14 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
         if target is not None:
             link.symlink_to(target)
 
-    # Fields after ')': [0]=state, [1]=ppid, [2..10]=9 zeros, [11]=utime, [12]=stime,
-    # [13..18]=6 zeros, [19]=starttime (field 22).
+    # Fields after ')': [0]=state, [1]=ppid, [4]=tty_nr, [11]=utime, [12]=stime,
+    # [19]=starttime (field 22).
     tail_fields = [
         state,
         str(ppid),
-        *(["0"] * 9),
+        "0", "0",  # pgrp, session
+        str(spec.get("tty_nr", 0)),
+        *(["0"] * 6),
         str(utime),
         str(stime),
         *(["0"] * 6),

@@ -263,7 +263,7 @@ def _idle_clone_findings(
     uptime_s: float,
     clk_tck: int,
 ) -> Iterator[Finding]:
-    clones: dict[tuple[str, tuple[str, ...]], dict[tuple[str, str | None], list[Proc]]] = {}
+    clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str | None], list[Proc]]] = {}
     for proc in eligible.values():
         previous = first.get(proc.pid)
         if (
@@ -271,6 +271,7 @@ def _idle_clone_findings(
             and previous.start_ticks == proc.start_ticks
             and proc.exe_id is not None
             and previous.exe_id == proc.exe_id
+            and previous.tty_nr == proc.tty_nr
             and remained_idle(previous, proc)
             and uptime_s - proc.start_ticks / clk_tck > config.min_age_hours * 3600
             and not _is_browser_child(proc)
@@ -282,10 +283,10 @@ def _idle_clone_findings(
                 if cwd_id is None or cwd_id != previous.cwd_id:
                     continue
             _, owner_cgroup = resolve_owner(proc.cgroup)
-            contexts = clones.setdefault((owner_cgroup, command), {})
+            contexts = clones.setdefault((owner_cgroup, command, proc.tty_nr), {})
             contexts.setdefault((proc.exe_id, cwd_id), []).append(proc)
 
-    for (owner_cgroup, command), contexts in clones.items():
+    for (owner_cgroup, command, tty_nr), contexts in clones.items():
         for identity, members in contexts.items():
             min_group_mb = _command_limit(
                 config.idle_group_limits, _command(members[0]), config.min_group_mb,
@@ -296,7 +297,9 @@ def _idle_clone_findings(
                 continue
             owner, _ = resolve_owner(owner_cgroup)
             key = f"idle-clones:{owner_cgroup}:{(command[0], command[1:])}"
-            # Answers use this scan's key. Qualify it when owner and argv are ambiguous.
+            if tty_nr:
+                key += f":tty={tty_nr}"
+            # Distinguish different executables or working directories on the same terminal.
             if len(contexts) > 1:
                 key += f":{identity}"
             ordered = tuple(sorted(members, key=lambda proc: proc.pid))
