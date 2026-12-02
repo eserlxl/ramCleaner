@@ -930,6 +930,41 @@ class WatchTest(unittest.TestCase):
                 uptime.write_bytes(raw)
                 assert_failure(uptime)
 
+    def test_descriptor_exhaustion_preserves_watch_history(self) -> None:
+        history = (
+            b'[{"time": 1, "boot_id": "boot-fixture", "procs": {"20:100": 0, "30:200": 0}, '
+            b'"zombies": ["30:200"], "zombie_parents": {"30:200": "20:100"}}]\n'
+        )
+        self.state_dir.mkdir(parents=True)
+        real_open = os.open
+
+        def limited_open(target, error, path, *args, **kwargs):
+            if os.fspath(path) == target:
+                raise OSError(error, os.strerror(error), target)
+            return real_open(path, *args, **kwargs)
+
+        for target in (str(self.proc_root / "30"), "status"):
+            for error in (errno.EMFILE, errno.ENFILE):
+                self.history_file.write_bytes(history)
+                notifier = _FakeNotifier("later")
+                stderr = io.StringIO()
+                with (
+                    self.subTest(target=target, errno=error),
+                    patch("ramcleaner.procscan.os.open", partial(limited_open, target, error)),
+                    patch("ramcleaner.cli.NotifySend", return_value=notifier),
+                    redirect_stderr(stderr),
+                ):
+                    rc = main(["watch", "--interval", "0", "--proc-root", str(self.proc_root),
+                               "--cgroup-root", str(self.cgroup_root),
+                               "--history-file", str(self.history_file)])
+                    self.assertEqual(rc, 1)
+                    self.assertIn("cannot scan processes", stderr.getvalue())
+                    self.assertIn(os.strerror(error), stderr.getvalue())
+                    self.assertIn(target, stderr.getvalue())
+                    self.assertEqual(self.history_file.read_bytes(), history)
+                    self.assertEqual(notifier.asked, [])
+                    self.assertEqual(notifier.informed, [])
+
     def test_boot_id_recorded_when_readable(self) -> None:
         notifier = _FakeNotifier("ignore")
         with (

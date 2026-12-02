@@ -134,12 +134,9 @@ def scan_processes(
         if not entry.name.isdigit():
             continue
         # Pin the PID directory across the ownership check and the remaining reads.
+        pid_fd = None
         try:
             pid_fd = os.open(entry, os.O_PATH | os.O_DIRECTORY)
-        except OSError:
-            continue
-
-        try:
             opener = partial(os.open, dir_fd=pid_fd)
             with open("status", encoding="utf-8", errors="replace", opener=opener) as status:
                 real_uid, rss_kb, swap_kb, threads = _parse_status(status.read())
@@ -166,10 +163,16 @@ def scan_processes(
                 pid, comm, state, ppid, cpu_ticks, start_ticks = _parse_stat(stat.read())
             with open("cmdline", "rb", opener=opener) as cmdline_file:
                 cmdline, cmdline_bytes = _parse_cmdline(cmdline_file.read())
-        except (OSError, ValueError, IndexError):
+        except OSError as exc:
+            if exc.errno in (errno.EMFILE, errno.ENFILE):
+                path = entry if pid_fd is None else entry / (exc.filename or "")
+                raise ScanError(exc.errno, exc.strerror or str(exc), str(path)) from exc
+            continue
+        except (ValueError, IndexError):
             continue
         finally:
-            os.close(pid_fd)
+            if pid_fd is not None:
+                os.close(pid_fd)
 
         comm, comm_bytes = _parse_comm(comm)
         if exe_id is None:
