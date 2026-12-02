@@ -251,6 +251,29 @@ class DetectTest(DetectFixture):
                 finding, = self.findings(first=first, second=second)
                 self.assertEqual(finding.pids, (4100, 4101, 4102, 4103, 4104))
 
+    def test_io_blocked_descendant_spares_idle_helper(self) -> None:
+        helper = replace(
+            self.procs[10], comm="backup-helper", cmdline=("/usr/bin/backup-helper",),
+            start_ticks=(100000 - 8 * 3600) * 100, swap_kb=0,
+        )
+        sleeping = {pid: replace(helper, pid=pid) for pid in range(4100, 4104)}
+        tar = replace(
+            helper, pid=4199, ppid=4100, comm="tar", cmdline=("/usr/bin/tar",),
+            exe_id="1:99", start_ticks=99990 * 100,
+        )
+        sleeping[tar.pid] = tar
+        finding, = self.findings(first=sleeping, second=sleeping)
+        self.assertEqual(finding.pids, (4100, 4101, 4102, 4103))
+
+        blocked = {**sleeping, tar.pid: replace(tar, state="D")}
+        extra = {4104: replace(helper, pid=4104)}
+        for first, second in ((blocked, blocked), (blocked, sleeping), (sleeping, blocked)):
+            with self.subTest(first=first[tar.pid].state, second=second[tar.pid].state):
+                self.assertEqual(self.findings(first=first, second=second), [])
+                finding, = self.findings(first=first | extra, second=second | extra)
+                self.assertEqual(finding.pids, (4101, 4102, 4103, 4104))
+                self.assertEqual(finding.rss_kb, 1024**2)
+
     def test_build_activity_excludes_waiting_helper(self) -> None:
         helper = replace(self.procs[10], tty_nr=34817, rss_kb=256 * 1024, swap_kb=0)
         helpers = {pid: replace(helper, pid=pid) for pid in range(4100, 4104)}

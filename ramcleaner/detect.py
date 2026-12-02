@@ -290,6 +290,8 @@ def _idle_clone_findings(
             if (
                 proc.cpu_ticks > previous.cpu_ticks
                 or proc.child_cpu_ticks > previous.child_cpu_ticks
+                or previous.state == "D"
+                or proc.state == "D"
             ):
                 active_pids.add(proc.pid)
 
