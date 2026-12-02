@@ -1605,6 +1605,35 @@ class CheckTest(unittest.TestCase):
         self.config_file.unlink()
         self.assertEqual(load_config(), Config())
 
+    def test_dangling_config_directory_fails_before_scan(self) -> None:
+        config_dir = self.config_file.parent
+        target = self.root / "dotfiles"
+        config_dir.parent.mkdir()
+        config_dir.symlink_to(target, target_is_directory=True)
+
+        rc, out = self._check()
+        self.assertEqual(rc, 1)
+        self.assertIn("config: error:", out)
+        self.assertIn(str(self.config_file), out)
+
+        with (
+            fixture_user(),
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli._scan_and_detect") as scan,
+            patch("ramcleaner.cli.run_watch") as watch,
+        ):
+            for command in ("report", "clean", "watch"):
+                with self.subTest(command=command), redirect_stderr(io.StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as error:
+                        main([command])
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn(str(self.config_file), stderr.getvalue())
+        scan.assert_not_called()
+        watch.assert_not_called()
+
+        target.mkdir()
+        self.assertEqual(load_config(), Config())
+
     def test_timer_probe_failure_only_warns(self) -> None:
         for timer in (OSError("unavailable"), subprocess.TimeoutExpired("systemctl", 5)):
             with self.subTest(timer=timer):

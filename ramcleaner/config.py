@@ -153,7 +153,8 @@ def load_config(path: str | Path | None = None) -> Config:
         try:
             cfg_path.lstat()  # A dangling symlink still has a directory entry.
         except FileNotFoundError:
-            return Config()
+            if not any(parent.is_symlink() and not parent.exists() for parent in cfg_path.parents):
+                return Config()
         raise
 
     try:
