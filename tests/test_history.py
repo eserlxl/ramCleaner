@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from ramcleaner.history import (
     append_scan,
@@ -49,6 +49,53 @@ class HistoryTest(unittest.TestCase):
             replace.assert_called_once()
             self.assertEqual(load_history(path), [boundary, current])
             self.assertEqual(list(path.parent.iterdir()), [path])
+
+    def test_atomic_write_sync_order_and_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.json"
+            calls = Mock()
+            calls.replace.side_effect = os.replace
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=tmp, delete=False
+            ) as stream:
+                source = Path(stream.name)
+                calls.flush.side_effect = stream.flush
+
+                def fsync(fd: int) -> None:
+                    if os.path.samefile(fd, path.parent):
+                        calls.directory_fsync()
+                    else:
+                        self.assertTrue(os.path.samefile(fd, source))
+                        self.assertEqual(json.loads(source.read_text(encoding="utf-8")), "old")
+                        calls.file_fsync()
+
+                with (
+                    patch("ramcleaner.history.tempfile.NamedTemporaryFile", return_value=stream),
+                    patch.object(stream, "flush", calls.flush),
+                    patch("ramcleaner.history.os.fsync", fsync),
+                    patch("ramcleaner.history.os.replace", calls.replace),
+                ):
+                    write_json_atomic(path, "old")
+            self.assertEqual(calls.mock_calls, [
+                call.flush(),
+                call.file_fsync(),
+                call.replace(source, path),
+                call.directory_fsync(),
+            ])
+
+            for effects, expected in (
+                ([OSError("file fsync failed")], "old"),
+                ([None, OSError("directory fsync failed")], "new"),
+            ):
+                with self.subTest(error=effects[-1]):
+                    with (
+                        patch("ramcleaner.history.os.fsync", side_effect=effects),
+                        self.assertRaises(OSError) as raised,
+                    ):
+                        write_json_atomic(path, "new")
+                    self.assertIs(raised.exception, effects[-1])
+                    self.assertEqual(json.loads(path.read_text(encoding="utf-8")), expected)
+                    self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_failed_replace_preserves_history_and_removes_temp_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

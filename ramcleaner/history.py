@@ -97,7 +97,15 @@ def write_json_atomic(path: str | Path, data: object) -> None:
         ) as stream:
             temp_path = Path(stream.name)
             json.dump(data, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
         os.replace(temp_path, path)
+        temp_path = None
+        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
     finally:
         if temp_path is not None:
             temp_path.unlink(missing_ok=True)
