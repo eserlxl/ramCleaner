@@ -1057,6 +1057,30 @@ class WatchTest(unittest.TestCase):
                 else:
                     self.assertEqual(stored[ignore_key], expected)
 
+    def test_shared_key_retry_blocks_implicit_hide(self) -> None:
+        unanswered = Finding(
+            "unanswered", "zombie", "worker", (41,), 1024, 0, "zombie child", job="shared"
+        )
+        sibling = dataclasses.replace(unanswered, key="sibling", pids=(42,))
+        watch = partial(run_watch, self._args(), Config(), stopper=_FakeStopper())
+
+        for retry in ("timeout", "unavailable"):
+            for findings in ([unanswered, sibling], [sibling, unanswered]):
+                with (
+                    self.subTest(retry=retry, first=findings[0].key),
+                    patch("ramcleaner.watch.detect", return_value=findings),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.ignored_file.unlink(missing_ok=True)
+                    notifier = _FakeNotifier({unanswered.key: retry, sibling.key: ""})
+                    self.assertEqual(watch(notifier=notifier, now=lambda: 1000.0), 0)
+                    self.assertEqual(load_ignored(self.ignored_file), {})
+
+                    notifier.answers = {unanswered.key: retry, sibling.key: "6 hours"}
+                    self.assertEqual(watch(notifier=notifier, now=lambda: 1001.0), 0)
+                    self.assertEqual(notifier.asked, [findings, findings])
+                    self.assertEqual(load_ignored(self.ignored_file), {"shared": 1001.0 + 6 * 3600})
+
     def test_suppression_starts_when_answers_return(self) -> None:
         config = Config(ignore_for_hours=2)
         for answer, hours in (

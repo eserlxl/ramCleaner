@@ -468,13 +468,14 @@ def run_watch(
             raise
         answered_at = float(now())
         suppressed_any = False
-        # Findings of one job share ignore_key; a dismissal must not override Later, a
-        # cancelled Hide, or a Hide of that job, in either order. Stop says nothing about asking.
-        explicit_keys = {
+        # A retry or explicit Hide takes precedence even if a sibling is dismissed first.
+        keys_blocking_default_hide = {
             finding.ignore_key
             for finding in pending
             if answers.get(finding.key, "") in {
                 "later",
+                "timeout",
+                "unavailable",
                 "cancel",
                 _UNTIL_REBOOT,
                 *_HIDE_HOURS,
@@ -503,7 +504,7 @@ def run_watch(
             elif answer in _HIDE_HOURS:
                 ignored[finding.ignore_key] = answered_at + _HIDE_HOURS[answer] * 3600
                 suppressed_any = True
-            elif finding.ignore_key not in explicit_keys:
+            elif finding.ignore_key not in keys_blocking_default_hide:
                 # Dismissal, a missing or failed zenity, or any other answer.
                 ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                 suppressed_any = True
