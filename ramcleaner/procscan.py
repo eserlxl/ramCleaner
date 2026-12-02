@@ -186,7 +186,10 @@ def read_cgroup_memory(
     try:
         stats = (cg_dir / "memory.stat").read_text(encoding="utf-8").splitlines()
         anon = next(int(line.split()[1]) for line in stats if line.split()[:1] == ["anon"])
-        swap = int((cg_dir / "memory.swap.current").read_text(encoding="utf-8").strip())
+        try:
+            swap = int((cg_dir / "memory.swap.current").read_text(encoding="utf-8").strip())
+        except FileNotFoundError:
+            swap = 0
         try:
             zswap = int((cg_dir / "memory.zswap.current").read_text(encoding="utf-8").strip())
         except FileNotFoundError:

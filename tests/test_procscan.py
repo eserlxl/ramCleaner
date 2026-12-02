@@ -360,6 +360,13 @@ class ProcscanTest(unittest.TestCase):
                     (cg_dir / "memory.stat").write_text(contents, encoding="utf-8")
                     self.assertIsNone(read_cgroup_memory(cgroup_root, cg_path))
 
+    def test_missing_swap_file_keeps_anon(self) -> None:
+        cg_path = "/app.slice/app-foo.scope"
+        with tempfile.TemporaryDirectory() as tmp:
+            _, cgroup_root = build_tree(tmp, [], cgroups={cg_path: (4096, 0, 1024)})
+            (cgroup_root / cg_path.lstrip("/") / "memory.swap.current").unlink()
+            self.assertEqual(read_cgroup_memory(cgroup_root, cg_path), (4096, 0, 1024))
+
     def test_parent_components_block_cgroup_lookups(self) -> None:
         root = Path("fixture/cgroup")
         with (
