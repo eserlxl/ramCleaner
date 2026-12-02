@@ -859,6 +859,30 @@ class CleanHideTest(unittest.TestCase):
             ],
         )
 
+    def test_state_writers_reject_history_alias_before_opening_lock(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        self.ignored_file.write_bytes(b"{broken hides")
+        history = self.state_dir / "scans.json"
+        history.hardlink_to(self.ignored_file)
+        for command in (
+            ["clean"],
+            ["ignored", "--clear"],
+            ["ignored", "--clear-key", "key"],
+            ["ignored", "--hide-key", "key", "--hours", "1"],
+        ):
+            with (
+                self.subTest(command=command),
+                patch("ramcleaner.cli.os.getuid", return_value=1000),
+                patch("ramcleaner.cli.os.geteuid", return_value=1000),
+                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                patch("ramcleaner.cli._scan_and_detect", side_effect=AssertionError("started scan")),
+                redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(main([*command, "--history-file", str(history)]), 2)
+                self.assertIn("--history-file", err.getvalue())
+                self.assertEqual(set(self.state_dir.iterdir()), {history, self.ignored_file})
+                self.assertEqual(self.ignored_file.read_bytes(), b"{broken hides")
+
     def test_hide_writes_ignore_key_with_configured_expiry_without_stopping(self) -> None:
         config_path = self.root / "config" / "ramcleaner" / "config.toml"
         config_path.parent.mkdir(parents=True)

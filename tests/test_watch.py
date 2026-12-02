@@ -1995,6 +1995,52 @@ class WatchTest(unittest.TestCase):
         finally:
             boot.write_text(saved_boot, encoding="utf-8")
 
+    def test_history_aliases_rejected_before_state_io(self) -> None:
+        args = self._args()
+        notifier = _FakeNotifier("later")
+
+        def assert_rejected(history: Path, reserved: str) -> None:
+            args.history_file = history
+            with (
+                patch.object(Path, "open", side_effect=AssertionError("opened a state file")),
+                redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(run_watch(args, Config(), notifier=notifier), 2)
+            self.assertIn("--history-file", err.getvalue())
+            self.assertIn(reserved, err.getvalue())
+
+        names = ("watch.lock", "ignored.json", "ignored.json.corrupt")
+        for name in names:
+            with self.subTest(missing=name):
+                assert_rejected(self.state_dir / "unused" / ".." / name, name)
+        self.assertFalse(self.state_dir.exists())
+
+        self.state_dir.mkdir(parents=True)
+        for index, name in enumerate(names):
+            with self.subTest(reserved=name):
+                reserved = self.state_dir / name
+                symlink = self.state_dir / f"symlink-{index}.json"
+                symlink.symlink_to(name)
+                assert_rejected(symlink, name)
+                reserved.write_bytes(b"{}")
+                inode = reserved.stat().st_ino
+                hardlink = self.state_dir / f"hardlink-{index}.json"
+                hardlink.hardlink_to(reserved)
+                for history in (reserved, symlink, hardlink):
+                    assert_rejected(history, name)
+                self.assertEqual(reserved.stat().st_ino, inode)
+                self.assertEqual(reserved.read_bytes(), b"{}")
+
+        custom = self.state_dir / "scans.json"
+        args.history_file = custom
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(run_watch(args, Config(), notifier=notifier), 0)
+        self.assertEqual(len(load_history(custom)), 1)
+
+        recovery = self.state_dir / "scans.json.corrupt"
+        recovery.hardlink_to(self.state_dir / "watch.lock")
+        assert_rejected(custom, "watch.lock")
+
     def test_held_lock_returns_0_without_scanning(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self.state_dir / "watch.lock"

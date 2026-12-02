@@ -41,6 +41,7 @@ from ramcleaner.procscan import (
 )
 from ramcleaner.watch import (
     _active,
+    _check_state_paths,
     _raise_on_sigterm,
     format_finding,
     format_stop_result,
@@ -829,9 +830,12 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         ignored_path = state_dir / "ignored.json"
         if args.hide_key is None and (args.hours is not None or args.until_reboot):
             parser.error("--hours and --until-reboot need --hide-key")
+        clearing = args.clear or args.clear_key is not None
+        if (clearing or args.hide_key is not None) and not _check_state_paths(history_path):
+            return 2
         if args.hide_key is not None:
             return _hide_key(parser, args)
-        if args.clear or args.clear_key is not None:
+        if clearing:
             try:
                 state_dir.mkdir(parents=True, exist_ok=True)
                 lock_path = state_dir / "watch.lock"
@@ -899,6 +903,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 "clean needs an interactive terminal; ramcleaner watch sends notifications",
                 file=sys.stderr,
             )
+            return 2
+        if args.command == "clean" and not _check_state_paths(Path(args.history_file)):
             return 2
         try:
             config = load_config()

@@ -273,6 +273,40 @@ def _in_quiet_hours(stamp: float, quiet_hours: tuple[str, ...]) -> bool:
     return minute >= start or minute < end
 
 
+def _check_state_paths(history_path: Path) -> bool:
+    state_dir = history_path.parent
+    paths = (
+        history_path,
+        state_dir / f"{history_path.name}.corrupt",
+        state_dir / "watch.lock",
+        state_dir / "ignored.json",
+        state_dir / "ignored.json.corrupt",
+    )
+    seen: dict[str | tuple[int, int], Path] = {}
+    try:
+        for path in paths:
+            # Names also cover missing files and dangling links. Inodes catch hard links.
+            identities: list[str | tuple[int, int]] = [os.path.realpath(path)]
+            try:
+                info = path.stat()
+            except FileNotFoundError:
+                pass
+            else:
+                identities.append((info.st_dev, info.st_ino))
+            for identity in identities:
+                if identity in seen:
+                    print(
+                        f"invalid --history-file: {str(seen[identity])!r} conflicts with {str(path)!r}",
+                        file=sys.stderr,
+                    )
+                    return False
+                seen[identity] = path
+    except OSError as exc:
+        print(f"cannot validate --history-file: {exc}", file=sys.stderr)
+        return False
+    return True
+
+
 def run_watch(
     args_like: Any,
     config: Config,
@@ -285,6 +319,8 @@ def run_watch(
     read_memory_pressure: Callable[[str | Path], float | None] = read_memory_pressure,
 ) -> int:
     history_path = Path(args_like.history_file)
+    if not _check_state_paths(history_path):
+        return 2
     state_dir = history_path.parent
     lock_path = state_dir / "watch.lock"
     try:
