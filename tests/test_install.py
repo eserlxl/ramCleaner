@@ -157,6 +157,33 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_install_preserves_service_symlink_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            destdir = Path(tmp) / "stage"
+            service = destdir / "usr/lib/systemd/user/ramcleaner-watch.service"
+            service.parent.mkdir(parents=True)
+            target = Path(tmp) / "private.service"
+            original = b"[Service]\nExecStart=/usr/bin/private-watch\n"
+            target.write_bytes(original)
+            target.chmod(0o600)
+            service.symlink_to(target)
+
+            result = subprocess.run(
+                ["make", "install", f"DESTDIR={destdir}", "PREFIX=/usr", "BINDIR=/usr/libexec"],
+                cwd=REPO_ROOT, env=self._clean_env(),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(target.read_bytes(), original)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            mode = service.lstat().st_mode
+            self.assertTrue(stat.S_ISREG(mode))
+            self.assertEqual(stat.S_IMODE(mode), 0o644)
+            self.assertIn(
+                "ExecStart=/usr/libexec/ramcleaner watch",
+                service.read_text(encoding="utf-8").splitlines(),
+            )
+
     def test_timer_install_is_one_static_copy(self) -> None:
         timer_name = "ramcleaner-watch.timer"
         with tempfile.TemporaryDirectory() as destdir:

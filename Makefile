@@ -31,8 +31,13 @@ install:
 		install -m 644 config.example.toml "$$DESTDIR$$LIBDIR/config.example.toml"; \
 	fi
 	install -m 755 bin/ramcleaner "$$DESTDIR$$BINDIR/ramcleaner"
-	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$BINDIR"
-	chmod 644 "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service"
+	set -e; \
+	unit="$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service"; \
+	tmp=$$(umask 077 && mktemp -- "$$unit.XXXXXX"); \
+	trap 'rm -f -- "$$tmp"' EXIT; \
+	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$$tmp" "$$BINDIR"; \
+	chmod 644 "$$tmp"; \
+	mv -fT -- "$$tmp" "$$unit"
 	install -m 644 systemd/ramcleaner-watch.timer "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
 
 uninstall:
