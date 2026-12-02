@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -13,6 +14,10 @@ from pathlib import Path
 
 import ramcleaner
 import ramcleaner.cli
+from ramcleaner.config import load_config
+from ramcleaner.detect import detect
+from ramcleaner.procscan import scan_processes
+from tests.fakeproc import build_tree
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -412,32 +417,71 @@ class InstallTest(unittest.TestCase):
 
 
 class TrialGuideTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.guide = (REPO_ROOT / "docs" / "trial.md").read_text(encoding="utf-8")
+
+    def _first_shell_block(self, heading: str) -> str:
+        section = self.guide.split(f"\n## {heading}", 1)[1]
+        return section.split("```sh\n", 1)[1].split("\n```", 1)[0]
+
     def test_documented_commands_parse(self) -> None:
-        text = (REPO_ROOT / "docs" / "trial.md").read_text(encoding="utf-8")
         parser = ramcleaner.cli._build_parser()
         commands = [
             line.removeprefix("./bin/ramcleaner ")
-            for line in text.splitlines()
+            for line in self.guide.splitlines()
             if line.startswith("./bin/ramcleaner ")
         ]
         self.assertGreater(len(commands), 0)
         for command in commands:
             parser.parse_args(command.split())
 
+    def test_trial_commands_make_two_small_groups(self) -> None:
+        setup = self._first_shell_block("Throwaway directory")
+        settings = setup.split("<<'TOML'\n", 1)[1].split("\nTOML", 1)[0]
+        commands = [
+            tuple(shlex.split(line)[1:])
+            for line in self._first_shell_block("3. ").splitlines()
+            if line.startswith("start_trial_sleepers ")
+        ]
+        self.assertEqual(len(commands), 2)
+        launch = self._first_shell_block("2. ")
+        allocation = re.search(r'b"x" \* \((\d+) \* 1024 \* 1024\)', launch)
+        self.assertIsNotNone(allocation)
+        buffer_mib = int(allocation[1])
+        self.assertLess(8 * buffer_mib, 1024)
+
+        first_pid = max(os.getpid(), os.getppid()) + 1
+        processes = [
+            {"pid": first_pid + 4 * group + member, "comm": "python3", "cmdline": command,
+             "rss_kb": buffer_mib * 1024, "cgroup": "/trial.scope"}
+            for group, command in enumerate([*commands, ("python3", "-", "unrelated")])
+            for member in range(4)
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "config.toml"
+            config_path.write_text(settings, encoding="utf-8")
+            config = load_config(config_path)
+            self.assertEqual(config.min_group_mb, 1024)
+            proc_root, cgroup_root = build_tree(tmp, processes)
+            procs = scan_processes(proc_root)
+            findings = detect(
+                procs, procs, config, uptime_s=10, clk_tck=100, history=[], cgroup_root=cgroup_root,
+            )
+
+        self.assertCountEqual(
+            [(finding.rule, finding.pids) for finding in findings],
+            [("idle-clones", tuple(range(first_pid, first_pid + 4))),
+             ("idle-clones", tuple(range(first_pid + 4, first_pid + 8)))],
+        )
+
     def test_trial_cleanup_selects_only_live_trial_jobs(self) -> None:
-        guide = (REPO_ROOT / "docs" / "trial.md").read_text(encoding="utf-8")
-
-        def first_shell_block(heading: str) -> str:
-            section = guide.split(f"\n## {heading}", 1)[1]
-            return section.split("```sh\n", 1)[1].split("\n```", 1)[0]
-
         script = f"""\
 set -eu
 python3() {{ exec sleep 60; }}
 sleep 60 &
 unrelated=$!
 trap 'command kill $(jobs -p) 2>/dev/null || :; wait' EXIT
-{first_shell_block("2. ")}
+{self._first_shell_block("2. ")}
 exited=$!
 echo jobs
 echo "$unrelated" "$exited"
@@ -447,7 +491,7 @@ wait "$exited" 2>/dev/null || :
 echo cleanup
 # Even a successful existence probe must not select a PID outside the job table.
 kill() {{ [ "$1" = -0 ] || printf '%s\\n' "$@"; }}
-{first_shell_block("Cleanup")}
+{self._first_shell_block("Cleanup")}
 """
         result = subprocess.run(
             ["sh", "-c", script], capture_output=True, text=True, timeout=10, check=False,

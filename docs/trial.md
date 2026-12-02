@@ -11,11 +11,17 @@ Every ramCleaner command below passes `--history-file "$T"/history.json`. `histo
 ```sh
 T=$(mktemp -d)
 mkdir -p "$T"/config/ramcleaner
-printf '%s\n' 'min_age_hours = 0' > "$T"/config/ramcleaner/config.toml
+cat > "$T"/config/ramcleaner/config.toml <<'TOML'
+min_age_hours = 0
+idle_group_limits = [
+    { command = ["python3", "-", "ramcleaner-trial-a"], min_group_mb = 32 },
+    { command = ["python3", "-", "ramcleaner-trial-b"], min_group_mb = 32 },
+]
+TOML
 export XDG_CONFIG_HOME="$T"/config
 ```
 
-The throwaway file sets only `min_age_hours`. `min_clones` stays at its default of 4 and `min_group_mb` stays at its default of 1024. A process joins an idle-clones group only when its age is greater than `min_age_hours` hours; the built-in default is 6, so processes started in the next step would not qualify until then. `min_age_hours = 0` means age must be greater than 0. The real configuration (`~/.config/ramcleaner/config.toml`, or a `XDG_CONFIG_HOME` value already set in the shell) is not modified.
+The throwaway file sets `min_age_hours = 0` so new sleepers meet the age check as soon as their age is positive. The default is 6 hours. Each tagged trial command gets a 32 MiB group threshold. Other commands use the default `min_group_mb` of 1024 MiB. The default `min_clones` is 4. The real configuration (`~/.config/ramcleaner/config.toml`, or a `XDG_CONFIG_HOME` value already set in the shell) is not modified.
 
 Run the commands in this same shell so `$T` stays set and they keep that `XDG_CONFIG_HOME`. When this shell already depended on another `XDG_CONFIG_HOME`, restore that value after the trial (closing the shell drops the export).
 
@@ -32,9 +38,9 @@ From the repository root. At each `Stop it? [y/N/d/h/?] ` prompt, answer `n` so 
 
 ## 2. Idle clones, Hide, then Stop
 
-Open one dedicated terminal tab and leave it open. Idle-clones groups processes that share an owner cgroup, an executable, and the same argument list. Each terminal tab is its own cgroup, so all four processes have to be started in that same tab.
+Use the checkout shell for the sleepers as well. Idle-clones groups processes that share an owner cgroup, an executable, and the same argument list. The last argument in `python3 - ramcleaner-trial-a` names this group.
 
-Start `min_clones` processes (4). Each allocates `min_group_mb / min_clones` MiB, which is 256. `bytearray` zeroes the allocation, so those pages count in `VmRSS`. Four of them meet `min_group_mb` (1024). The processes then sleep, which keeps them idle (`S`, no CPU ticks between the two samples):
+Start four copies of the command. Each reads the Python program from standard input, fills an 8 MiB buffer, and sleeps. The four buffers alone meet the group's 32 MiB threshold.
 
 ```sh
 trial_pids=
@@ -50,17 +56,19 @@ for_trial_jobs() {
 }
 start_trial_sleepers() {
     for _ in 1 2 3 4; do
-        python3 -c 'b = bytearray(256 * 1024 * 1024); import time; time.sleep(10**9)' &
+        "$@" <<'PY' &
+import time
+buffer = b"x" * (8 * 1024 * 1024)
+time.sleep(10**9)
+PY
         trial_pids="$trial_pids $!"
     done
     for_trial_jobs ps -o pid=,stat=,rss= -p
 }
-start_trial_sleepers
+start_trial_sleepers python3 - ramcleaner-trial-a
 ```
 
-The tab saves each sleeper's PID (`$!`) at launch. `for_trial_jobs` runs its command for each saved PID that still belongs to a live job in this tab. Repeat `for_trial_jobs ps -o pid=,stat=,rss= -p` until all four rows show state `S` and an RSS of at least about 262144 KiB. A process still allocating is not idle, and a scan started before all four exist will miss the group.
-
-From the checkout shell:
+The shell saves each sleeper's PID (`$!`) at launch. `for_trial_jobs` runs its command for each saved PID that still belongs to a live job in this shell. Repeat `for_trial_jobs ps -o pid=,stat=,rss= -p` until all four rows show state `S` and an RSS of at least 8192 KiB each. Then run the scan.
 
 ```sh
 ./bin/ramcleaner watch --history-file "$T"/history.json
@@ -83,17 +91,18 @@ Run `watch` again. Click **Stop** on the trial notification only. Click **Later*
 ./bin/ramcleaner watch --history-file "$T"/history.json
 ```
 
-**Stop** does not pass `--force`. The four sleepers should exit. A follow-up notification reports how many processes stopped. In the workload tab, the same PIDs should be gone.
+**Stop** does not pass `--force`. The four sleepers should exit. A follow-up notification reports how many processes stopped. Confirm that `for_trial_jobs ps -o pid=,stat=,rss= -p` shows no remaining sleepers.
 
 ## 3. Two findings, then Details
 
-Step 2 stopped the first workload tab's four sleepers. In that tab, start four more with the function from section 2.
+After Step 2 stops the first four sleepers, start both groups in the same shell. The distinct final arguments give each group its own finding even when all eight sleepers share one owner cgroup.
 
 ```sh
-start_trial_sleepers
+start_trial_sleepers python3 - ramcleaner-trial-a
+start_trial_sleepers python3 - ramcleaner-trial-b
 ```
 
-In a second workload tab, run the full launch block from section 2 so that tab records its own four PIDs. Each tab is its own cgroup, so the next scan has two idle-clones findings. Wait until both tabs show four rows in state `S` and an RSS of at least about 262144 KiB. From the checkout shell, run the next scan.
+The eight buffers total 64 MiB, plus memory for the Python interpreters. Wait until `for_trial_jobs ps -o pid=,stat=,rss= -p` shows eight rows in state `S` with at least 8192 KiB RSS each, then run the next scan.
 
 ```sh
 ./bin/ramcleaner watch --history-file "$T"/history.json
@@ -109,11 +118,11 @@ When a step does not match this guide, record:
 - Whether a notification appeared, which action was clicked, the Hide duration if any, any `Warning:` line (`notify-send` unavailable or failed, `zenity` unavailable or failed), and any `another watch is running` line.
 - The `ignored` listing before `--clear`.
 - After **Stop**: the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence; `watch` prints the same line to the journal) and whether the four PIDs were still alive.
-- When no idle-clones finding appears: state, RSS, and cgroup of the four PIDs, whether they were all started in one tab, and whether the shell running `watch` had `XDG_CONFIG_HOME` pointing at the throwaway config (`min_age_hours = 0`).
+- For a missing idle-clones finding, record the arguments, state, RSS, and cgroup of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
 
 ## Cleanup
 
-Run this in each workload tab to terminate its remaining trial sleepers.
+Run this in the shell that launched the sleepers to terminate any remaining trial jobs.
 
 ```sh
 for_trial_jobs kill
