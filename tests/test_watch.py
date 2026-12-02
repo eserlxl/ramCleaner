@@ -2217,6 +2217,21 @@ class WatchTest(unittest.TestCase):
         scan.assert_not_called()
         self.assertEqual(notifier.asked, [])
 
+    def test_watch_reports_flock_io_error(self) -> None:
+        error = OSError(errno.EIO, "Input/output error")
+        with (
+            patch("fcntl.flock", side_effect=error),
+            patch("ramcleaner.watch.scan_processes") as scan,
+            redirect_stdout(io.StringIO()) as out,
+            redirect_stderr(io.StringIO()) as err,
+        ):
+            rc = run_watch(self._args(), Config(), notifier=_FakeNotifier())
+
+        self.assertEqual(rc, 1)
+        self.assertEqual(out.getvalue().splitlines(), [f"cannot lock watch.lock: {error}"])
+        self.assertEqual(err.getvalue(), "")
+        scan.assert_not_called()
+
     def test_shared_lock_prevents_watch_without_writing_history(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self.state_dir / "watch.lock"

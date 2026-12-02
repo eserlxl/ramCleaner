@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
-import fcntl
 import os
 import re
 import shlex
@@ -52,9 +51,11 @@ from ramcleaner.procscan import (
     scan_processes,
 )
 from ramcleaner.watch import (
+    WatchLockBusy,
     _active,
     _check_state_paths,
     _raise_on_sigterm,
+    acquire_watch_lock,
     format_finding,
     format_stop_result,
     load_ignored,
@@ -744,18 +745,14 @@ def _record_hide(
     history_path = Path(history_file)
     state_dir = history_path.parent
     ignored_path = state_dir / "ignored.json"
-    lock_path = state_dir / "watch.lock"
     try:
-        state_dir.mkdir(parents=True, exist_ok=True)
-        with lock_path.open("a", encoding="utf-8") as lock_file:
-            try:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return "another watch is running"
+        with acquire_watch_lock(state_dir):
             # This write overwrites the file, so keep an unparsable one aside first.
             ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
             ignored[key] = value
             save_ignored(ignored_path, ignored, time.time(), boot_id)
+    except WatchLockBusy as exc:
+        return str(exc)
     except OSError as exc:
         return f"cannot save hide: {exc}"
     print(f"hidden from watch until {_format_until(value)}")
@@ -861,14 +858,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             return _hide_key(parser, args)
         if clearing:
             try:
-                state_dir.mkdir(parents=True, exist_ok=True)
-                lock_path = state_dir / "watch.lock"
-                with lock_path.open("a", encoding="utf-8") as lock_file:
-                    try:
-                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        print("another watch is running", file=sys.stderr)
-                        return 1
+                with acquire_watch_lock(state_dir):
                     ignored = load_ignored(ignored_path, keep_corrupt=args.clear, for_update=True)
                     if args.clear:
                         save_ignored(ignored_path, {}, 0.0)
@@ -893,6 +883,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         read_boot_id(args.proc_root),
                     )
                 return 0
+            except WatchLockBusy as exc:
+                print(exc, file=sys.stderr)
+                return 1
             except OSError as exc:
                 print(f"cannot update ignored.json: {exc}", file=sys.stderr)
                 return 1

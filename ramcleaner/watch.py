@@ -11,9 +11,9 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TextIO
 
 from ramcleaner.actions import (
     StopResult,
@@ -319,6 +319,28 @@ def _check_state_paths(history_path: Path) -> bool:
     return True
 
 
+class WatchLockBusy(Exception):
+    """Another writer holds watch.lock."""
+
+
+@contextmanager
+def acquire_watch_lock(state_dir: Path) -> Iterator[TextIO]:
+    """Hold the exclusive writer lock or raise WatchLockBusy on contention."""
+    try:
+        lock_file = open_watch_lock(state_dir / "watch.lock")
+    except OSError as exc:
+        raise OSError(f"cannot open watch.lock: {exc}") from exc
+
+    with lock_file:
+        try:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise WatchLockBusy("another watch is running") from exc
+        except OSError as exc:
+            raise OSError(f"cannot lock watch.lock: {exc}") from exc
+        yield lock_file
+
+
 def run_watch(
     args_like: Any,
     config: Config,
@@ -334,19 +356,15 @@ def run_watch(
     if not _check_state_paths(history_path):
         return 2
     state_dir = history_path.parent
-    lock_path = state_dir / "watch.lock"
-    try:
-        lock_file = open_watch_lock(lock_path)
-    except OSError as exc:
-        print(f"{_journal_prefix(_LOG_ERR)}cannot open watch.lock: {exc}")
-        return 1
-
-    with lock_file:
+    with ExitStack() as stack:
         try:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            print("another watch is running", file=sys.stderr)
+            lock_file = stack.enter_context(acquire_watch_lock(state_dir))
+        except WatchLockBusy as exc:
+            print(exc, file=sys.stderr)
             return 0
+        except OSError as exc:
+            print(f"{_journal_prefix(_LOG_ERR)}{exc}")
+            return 1
 
         history = load_history(history_path)
         first = scan_processes(proc_root=args_like.proc_root)

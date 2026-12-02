@@ -1272,6 +1272,32 @@ class IgnoredHideKeyTest(unittest.TestCase):
         self.assertEqual(err, "another watch is running\n")
         self.assertFalse(self.ignored_file.exists())
 
+    def test_hide_writers_accept_read_only_lock(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        lock_path = self.state_dir / "watch.lock"
+        lock_path.touch(mode=0o444)
+        keep = {"zombie:keep": 7200.0}
+        self.ignored_file.write_text(json.dumps(keep), encoding="utf-8")
+        real_open = Path.open
+
+        def open_read_only_lock(path: Path, mode: str = "r", *args, **kwargs):
+            # Enforce the mode even when the tests run as root.
+            if path == lock_path and any(flag in mode for flag in "awx+"):
+                raise PermissionError(errno.EACCES, "Permission denied", str(path))
+            return real_open(path, mode, *args, **kwargs)
+
+        with patch.object(Path, "open", open_read_only_lock):
+            for args, expected in (
+                (("--hide-key", self.KEY, "--hours", "1"), {**keep, self.KEY: 4600.0}),
+                (("--clear-key", self.KEY), keep),
+                (("--clear",), {}),
+            ):
+                with self.subTest(args=args):
+                    rc, _, err = self._ignored(*args, now=1000.0)
+                    self.assertEqual((rc, err), (0, ""))
+                    stored = json.loads(self.ignored_file.read_text(encoding="utf-8"))
+                    self.assertEqual(stored, expected)
+
     def test_hide_key_on_unwritable_state_dir_fails_without_traceback(self) -> None:
         with patch(
             "ramcleaner.cli.save_ignored",
