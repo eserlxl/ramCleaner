@@ -126,7 +126,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    while the current boot id equals `<id>`, and is dropped on the next save after the boot id
    changes. A file that stores only numbers loads unchanged.
 
-Processes in the protected list are never proposed: pid 1, the user's systemd manager, the
+ramCleaner protects PID 1 in every PID namespace. During scanning and stop revalidation, it checks
+both the scan-visible PID and the last `NSpid` value in the target's `/proc/PID/status`.
+Other protected processes include the user's systemd manager, the
 compositor, shell and session manager of KDE, GNOME, Cinnamon, Xfce, MATE, LXQt, Sway,
 Hyprland, COSMIC and Pantheon (`kwin_wayland`, `kwin_x11`, `Xwayland`, `Xorg`, `plasmashell`,
 `ksmserver`, `gnome-shell`, `gnome-session-b`, `cinnamon`, `cinnamon-sessio`, `xfwm4`,

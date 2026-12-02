@@ -158,9 +158,9 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
             raise
         cgroup = _UNKNOWN_CGROUP
     try:
-        parsed_uid, rss_kb, swap_kb, threads = _parse_status(status_text)
+        parsed_uid, rss_kb, swap_kb, innermost_pid, threads = _parse_status(status_text)
     except (ValueError, IndexError):
-        parsed_uid, rss_kb, swap_kb, threads = None, 0, 0, -1
+        parsed_uid, rss_kb, swap_kb, innermost_pid, threads = None, 0, 0, None, -1
     uid = -1 if parsed_uid is None or parsed_uid < 0 else parsed_uid
     comm, comm_bytes = _parse_comm(comm)
     if scanned_exe_id is None:
@@ -183,6 +183,7 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
         cpu_ticks=cpu_ticks,
         start_ticks=start_ticks,
         cgroup=cgroup,
+        innermost_pid=innermost_pid,
         threads=threads,
         exe_id=exe_id,
     )

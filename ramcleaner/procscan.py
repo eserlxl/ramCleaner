@@ -35,6 +35,7 @@ class Proc:
     exe_id: str | None = None
     cwd_id: str | None = None
     cmdline_bytes: tuple[bytes, ...] | None = None
+    innermost_pid: int | None = None
 
 
 def _parse_stat(text: str) -> tuple[int, str, str, int, int, int]:
@@ -51,10 +52,11 @@ def _parse_stat(text: str) -> tuple[int, str, str, int, int, int]:
     return pid, comm, state, ppid, cpu_ticks, start_ticks
 
 
-def _parse_status(text: str) -> tuple[int | None, int, int, int]:
+def _parse_status(text: str) -> tuple[int | None, int, int, int | None, int]:
     uid: int | None = None
     rss_kb = 0
     swap_kb = 0
+    innermost_pid = None
     threads = 1
     for line in text.splitlines():
         if line.startswith("Uid:"):
@@ -69,11 +71,13 @@ def _parse_status(text: str) -> tuple[int | None, int, int, int]:
             parts = line.split()
             if len(parts) >= 2:
                 swap_kb = int(parts[1])
+        elif line.startswith("NSpid:"):
+            innermost_pid = int(line.removeprefix("NSpid:").split()[-1])
         elif line.startswith("Threads:"):
             parts = line.split()
             if len(parts) >= 2:
                 threads = int(parts[1])
-    return uid, rss_kb, swap_kb, threads
+    return uid, rss_kb, swap_kb, innermost_pid, threads
 
 
 def _parse_cmdline(raw: bytes) -> tuple[tuple[str, ...], tuple[bytes, ...]]:
@@ -139,7 +143,7 @@ def scan_processes(
             pid_fd = os.open(entry, os.O_PATH | os.O_DIRECTORY)
             opener = partial(os.open, dir_fd=pid_fd)
             with open("status", encoding="utf-8", errors="replace", opener=opener) as status:
-                real_uid, rss_kb, swap_kb, threads = _parse_status(status.read())
+                real_uid, rss_kb, swap_kb, innermost_pid, threads = _parse_status(status.read())
             if real_uid is None or (real_uid != target_uid and not all_users):
                 continue
 
@@ -149,7 +153,7 @@ def scan_processes(
                 # Other users are grouped by owner for memory reporting.
                 pid = int(entry.name)
                 others[pid] = Proc(
-                    pid=pid, uid=real_uid, cgroup=cgroup_path,
+                    pid=pid, uid=real_uid, cgroup=cgroup_path, innermost_pid=innermost_pid,
                     rss_kb=rss_kb, swap_kb=swap_kb,
                     ppid=0, state="", comm="", cmdline=(), cpu_ticks=0, start_ticks=0,
                 )
@@ -190,6 +194,7 @@ def scan_processes(
             cpu_ticks=cpu_ticks,
             start_ticks=start_ticks,
             cgroup=cgroup_path,
+            innermost_pid=innermost_pid,
             threads=threads,
             exe_id=exe_id,
             cwd_id=cwd_id,

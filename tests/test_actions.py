@@ -259,6 +259,37 @@ class ActionsTest(unittest.TestCase):
             self.assertEqual(allowed.stopped, self.finding.pids)
             live.fake_run.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
 
+    def test_namespace_init_is_protected_in_scan_and_stop(self) -> None:
+        for child, parent in ((30, 10), (31, 11)):
+            write_proc(self.proc_root, {"pid": child, "ppid": parent, "state": "Z"})
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        history = [{
+            "time": 0.0, "boot_id": "boot-fixture",
+            "zombie_parents": {"30:100": "10:100", "31:100": "11:100"},
+        }]
+
+        def scan_findings() -> list[Finding]:
+            procs = scan_processes(self.proc_root)
+            return detect(
+                {}, procs, config, 100000.0, 100, history, now=1.0, boot_id="boot-fixture",
+                cgroup_root=self.cgroup_root, rules={"zombie"},
+            )
+
+        approved = next(finding for finding in scan_findings() if finding.pids == (10,))
+        for pid, nested_pids in ((10, "4\t1"), (11, "5\t2")):
+            with (self.proc_root / f"{pid}/status").open("a", encoding="ascii") as status:
+                status.write(f"NSpid:\t{pid}\t{nested_pids}\n")
+
+        control, = scan_findings()
+        self.assertEqual(control.pids, (11,))
+        for use_rules in (False, True):
+            with self.subTest(use_stop_rules=use_rules):
+                result = self.stop(approved, config, force=True, use_stop_rules=use_rules)
+                self.assertEqual(result.skipped, ((10, "protected"),))
+                self.assertEqual(self.signals, [])
+                self.assertEqual(self.runs, [])
+        self.assertEqual(self.stop(control, config, use_stop_rules=False).stopped, (11,))
+
     def test_sigterm_stops_processes(self) -> None:
         result = self.stop()
         self.assertEqual(

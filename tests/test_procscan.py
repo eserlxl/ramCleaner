@@ -263,7 +263,7 @@ class ProcscanTest(unittest.TestCase):
                     pid_dir: Path = pid_dir,
                     replacement: Path = replacement,
                     proc_root: Path = proc_root,
-                ) -> tuple[int | None, int, int, int]:
+                ) -> tuple[int | None, int, int, int | None, int]:
                     pid_dir.rename(proc_root / "retired")
                     replacement.rename(pid_dir)
                     return _parse_status(text)
