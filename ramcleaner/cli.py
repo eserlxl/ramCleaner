@@ -280,6 +280,14 @@ def _format_row(usage: OwnerUsage) -> str:
     return row
 
 
+def _format_terminal_finding(finding: Finding) -> str:
+    if finding.rule == "growth" and finding.procs:
+        label = command_label(*command_key(finding.procs[0]))
+        reason = f"{_escape_unprintable(label)} — {finding.reason}"
+        finding = dataclasses.replace(finding, reason=reason)
+    return format_finding(finding)
+
+
 def _print_growth_samples(finding: Finding) -> None:
     # The last pair is the live sample, not a recorded scan.
     for stamp, kb in finding.samples[:-1]:
@@ -1090,7 +1098,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             print("Findings:" if findings else "Findings: none")
             unsuppressed = 0
             for finding in findings:
-                print(format_finding(finding))
+                print(_format_terminal_finding(finding))
                 hidden = ignored.get(finding.ignore_key)
                 if hidden is not None and _active(hidden, now, boot_id):
                     print(f"  hidden by watch until {_format_until(hidden)}")
@@ -1120,7 +1128,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         prompted = False
         for finding in findings:
             pids = ", ".join(str(pid) for pid in finding.pids)
-            print(f"{format_finding(finding)}  PIDs: {pids}")
+            print(f"{_format_terminal_finding(finding)}  PIDs: {pids}")
             hidden = ignored.get(finding.ignore_key)
             if hidden is not None and _active(hidden, time.time(), boot_id):
                 print(f"  hidden by watch until {_format_until(hidden)}; skipped")

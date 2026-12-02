@@ -380,6 +380,37 @@ class ReportTest(unittest.TestCase):
         self.assertIn("Findings: none", stdout.getvalue())
         self.assertNotIn("zombie", stdout.getvalue())
 
+    def test_plain_growth_rows_name_commands(self) -> None:
+        scripts = {5100: "export.py", 5101: "index.py", 5102: "daily\x1b.py"}
+        proc_root, cgroup_root = build_tree(self.root, [
+            {"pid": pid, "comm": "python3", "rss_kb": 700 * 1024,
+             "cmdline": ("/usr/bin/python3", "-u", f"/jobs/{script}"),
+             "cgroup": "/app.slice/app-org.kde.konsole-1.scope/tab(20).scope"}
+            for pid, script in scripts.items()
+        ])
+        now = 1_700_000_000
+        exe_ids = {f"{pid}:100": exe_id(proc_root, pid) for pid in scripts}
+        history = self.root / "history.json"
+        history.write_text(json.dumps([
+            {"time": now - hours * 3600, "boot_id": "boot-fixture", "zombies": [],
+             "procs": dict.fromkeys(exe_ids, size * 1024), "exe_ids": exe_ids}
+            for hours, size in ((4, 100), (3, 300), (2, 500), (1, 700))
+        ]), encoding="utf-8")
+
+        stdout = io.StringIO()
+        with patch("ramcleaner.cli.time.time", return_value=now), redirect_stdout(stdout):
+            rc = main([
+                "report", "--rule", "growth", "--proc-root", str(proc_root),
+                "--cgroup-root", str(cgroup_root), "--history-file", str(history),
+            ])
+        self.assertEqual(rc, 0)
+        rows = [line for line in stdout.getvalue().splitlines() if line.startswith("growth ")]
+        self.assertCountEqual(rows, [
+            "growth  org.kde.konsole tab 20  1 pid  700 MiB RSS  0 KiB swap  "
+            f"python3 {script} — RSS + swap grew by 600 MiB across 5 scans in 4 h"
+            for script in ("export.py", "index.py", r"daily\x1b.py")
+        ])
+
     def test_report_growth_history_prints_samples(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,

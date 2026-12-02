@@ -21,7 +21,7 @@ from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.cli import main
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
-from ramcleaner.procscan import scan_processes
+from ramcleaner.procscan import Proc, scan_processes
 from ramcleaner.watch import load_ignored
 from tests.fakeproc import build_tree, exe_id, fixture_user, write_proc
 
@@ -663,6 +663,43 @@ class CleanTest(unittest.TestCase):
             "  key: idle-clones:('bun', ('/opt/context-mode/start.mjs',))\n",
             output,
         )
+
+    def test_growth_prompt_names_command_before_input(self) -> None:
+        scripts = {5100: "export.py", 5101: "index.py"}
+        findings = []
+        for pid, script in scripts.items():
+            proc = Proc(
+                pid=pid, ppid=1, state="S", comm="python3", uid=1000,
+                cmdline=("/usr/bin/python3", f"/jobs/{script}"), rss_kb=700 * 1024, swap_kb=0,
+                cpu_ticks=0, start_ticks=100,
+                cgroup="/app.slice/app-org.kde.konsole-1.scope/tab(20).scope",
+            )
+            findings.append(Finding(
+                key=f"growth:{pid}", rule="growth", owner_label="org.kde.konsole tab 20",
+                pids=(pid,), rss_kb=proc.rss_kb, swap_kb=0,
+                reason="RSS + swap grew by 600 MiB", procs=(proc,),
+            ))
+
+        stdout = io.StringIO()
+        rows_at_input = []
+
+        def decline(_prompt: str) -> str:
+            rows_at_input.append(stdout.getvalue().splitlines()[-1])
+            return "n"
+
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=findings),
+            patch("builtins.input", side_effect=decline),
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main([*self._clean_argv(), "--rule", "growth"]), 0)
+        self.assertCountEqual(rows_at_input, [
+            "growth  org.kde.konsole tab 20  1 pid  700 MiB RSS  0 KiB swap  "
+            f"python3 {script} — RSS + swap grew by 600 MiB  PIDs: {pid}"
+            for pid, script in scripts.items()
+        ])
 
     def test_details_on_growth_finding_prints_samples(self) -> None:
         proc_root, cgroup_root = build_tree(

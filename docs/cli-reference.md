@@ -38,6 +38,8 @@ Memory sizes and growth amounts use binary units. The display switches from whol
 
 `RAM` on a measured owner row is the anonymous memory charged to its cgroup. On finding lines in `report`, the `clean` approval prompt, and the `watch` journal, `RSS` is the sum of `VmRSS` across the finding's processes. This sum includes file-backed pages and can count shared pages more than once.
 
+In `report` and `clean`, each growth finding names the scanned command (for example, `python3 export.py`) before the RSS + swap increase. `clean` shows the target PID on that same line before asking whether to stop the process.
+
 ## Subcommands
 
 ### `ramcleaner report`
