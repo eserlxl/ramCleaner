@@ -88,8 +88,10 @@ def _validate_stop_rule(pattern: str, command: str) -> tuple[str, str]:
         raise ConfigError(
             f"Invalid command in 'stop_rules': {command!r} ({exc})"
         ) from exc
-    if not tokens:
+    if not tokens or not tokens[0]:
         raise ConfigError(f"Empty command in 'stop_rules': {command!r}")
+    if any("\x00" in token for token in tokens):
+        raise ConfigError(f"NUL byte in 'stop_rules' command: {command!r}")
     return (pattern, command)
 
 

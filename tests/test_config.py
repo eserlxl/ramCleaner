@@ -414,11 +414,11 @@ class ConfigTest(unittest.TestCase):
 
             cfg_path.write_text(
                 '[stop_rules]\n'
-                '"app3" = "stop-app3"\n',
+                '"app3" = "stop-app3 \'\'"\n',
                 encoding="utf-8",
             )
             cfg = load_config(cfg_path)
-            self.assertEqual(cfg.stop_rules, (("app3", "stop-app3"),))
+            self.assertEqual(cfg.stop_rules, (("app3", "stop-app3 ''"),))
 
     def test_invalid_stop_rules_pattern_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -453,13 +453,16 @@ class ConfigTest(unittest.TestCase):
     def test_invalid_stop_rules_command_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"
-            for cmd in ('""', '"   "', '"echo \'unbalanced"'):
+            for cmd in (
+                "", "   ", "echo 'unbalanced", "''", "'' arg",
+                r"ec\u0000ho", r"echo ok a\u0000b",
+            ):
                 with self.subTest(cmd=cmd):
                     cfg_path.write_text(
-                        f"stop_rules = [['valid-pattern', {cmd}]]\n",
+                        f'stop_rules = [["valid-pattern", "{cmd}"]]\n',
                         encoding="utf-8",
                     )
-                    with self.assertRaises(ConfigError):
+                    with self.assertRaisesRegex(ConfigError, "stop_rules"):
                         load_config(cfg_path)
 
     def test_protected_name_longer_than_comm_raises_config_error(self) -> None:
