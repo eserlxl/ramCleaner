@@ -221,6 +221,36 @@ class DetectTest(DetectFixture):
             second[4200] = other
             self.assertEqual(self.findings(first=first, second=second), [finding])
 
+    def test_idle_helper_with_cpu_active_child_is_excluded(self) -> None:
+        helper = replace(
+            self.procs[10], tty_nr=34817, start_ticks=(100000 - 8 * 3600) * 100,
+            rss_kb=240 * 1024, swap_kb=60 * 1024,
+        )
+        first = {pid: replace(helper, pid=pid) for pid in range(4100, 4104)}
+        child = replace(
+            self.procs[11], pid=4199, ppid=4100, tty_nr=helper.tty_nr, comm="gzip",
+            cmdline=("/usr/bin/gzip",), exe_id="1:99", start_ticks=99990 * 100,
+        )
+        first[child.pid] = child
+        active = replace(child, cpu_ticks=child.cpu_ticks + 200)
+        second = {**first, child.pid: active}
+        self.assertEqual(self.findings(first=first, second=second), [])
+
+        first[4104] = second[4104] = replace(helper, pid=4104)
+        finding, = self.findings(first=first, second=second)
+        self.assertEqual(finding.pids, (4101, 4102, 4103, 4104))
+        self.assertEqual(finding.procs, tuple(second[pid] for pid in finding.pids))
+        self.assertEqual(finding.rss_kb + finding.swap_kb, 1200 * 1024)
+
+        for change in (
+            {"tty_nr": 34818}, {"cgroup": "/other.scope"}, {"ppid": 4101},
+            {"start_ticks": child.start_ticks + 1}, {"state": "Z"}, {"cpu_ticks": child.cpu_ticks},
+        ):
+            with self.subTest(change=change):
+                second[child.pid] = replace(active, **change)
+                finding, = self.findings(first=first, second=second)
+                self.assertEqual(finding.pids, (4100, 4101, 4102, 4103, 4104))
+
     def test_seven_hour_clones_exceed_six_hour_minimum(self) -> None:
         procs = {
             pid: replace(proc, start_ticks=(100000 - 7 * 3600) * 100)

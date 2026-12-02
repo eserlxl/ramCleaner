@@ -264,10 +264,23 @@ def _idle_clone_findings(
     uptime_s: float,
     clk_tck: int,
 ) -> Iterator[Finding]:
-    parents = set()
+    clone_parents = set()
+    parents_with_active_children = set()
     candidates = []
     for proc in second.values():
-        if proc.state in ("Z", "X", "x") or proc.exe_id is None:
+        if proc.state in ("Z", "X", "x"):
+            continue
+        _, owner_cgroup = resolve_owner(proc.cgroup)
+        previous = first.get(proc.pid)
+        if (
+            previous is not None
+            and previous.start_ticks == proc.start_ticks
+            and previous.ppid == proc.ppid
+            and proc.cpu_ticks > previous.cpu_ticks
+        ):
+            parents_with_active_children.add((proc.ppid, owner_cgroup, proc.tty_nr))
+
+        if proc.exe_id is None:
             continue
         command = _command(proc, lossless=True)
         cwd_id = None
@@ -275,13 +288,11 @@ def _idle_clone_findings(
             cwd_id = proc.cwd_id
             if cwd_id is None:
                 continue
-        _, owner_cgroup = resolve_owner(proc.cgroup)
         group = owner_cgroup, command, proc.tty_nr
         identity = proc.exe_id, cwd_id
         # Even a busy or newly forked worker identifies its matching parent as a supervisor.
-        parents.add((proc.ppid, group, identity))
+        clone_parents.add((proc.ppid, group, identity))
 
-        previous = first.get(proc.pid)
         if (
             proc.pid in eligible
             and previous is not None
@@ -297,7 +308,11 @@ def _idle_clone_findings(
 
     clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str | None], list[Proc]]] = {}
     for proc, group, identity in candidates:
-        if (proc.pid, group, identity) in parents:
+        owner_cgroup, _, tty_nr = group
+        if (
+            (proc.pid, group, identity) in clone_parents
+            or (proc.pid, owner_cgroup, tty_nr) in parents_with_active_children
+        ):
             continue
         contexts = clones.setdefault(group, {})
         contexts.setdefault(identity, []).append(proc)
