@@ -321,6 +321,12 @@ def stop_finding(
                 return "protected", ()
         except (OSError, ValueError):
             return _PROTECTION_UNVERIFIED, ()
+        if (
+            sig == signal.SIGTERM
+            and finding.rule == "idle-clones"
+            and not remained_idle(scanned, current)
+        ):
+            return "no longer an idle clone", ()
         if finding.rule == "zombie":
             if current.state in ("Z", "X", "x", "T", "t"):
                 return "parent cannot reap", ()

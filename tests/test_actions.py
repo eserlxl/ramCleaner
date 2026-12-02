@@ -239,6 +239,35 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(self.runs, [])
 
+    def test_waking_sibling_is_skipped_before_sigterm(self) -> None:
+        sibling = {**self.specs[1], "cpu_ticks": 2}
+        write_proc(self.proc_root, sibling)
+        write_proc(self.proc_root, {**sibling, "pid": 12})
+        group = replace(
+            self.finding, pids=(10, 11, 12), procs=tuple(scan_processes(self.proc_root).values())
+        )
+        self.ignore_sigterm.add(10)
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if self.token_to_pid[token] == 10 and sig == signal.SIGTERM:
+                write_proc(self.proc_root, {**self.specs[0], "cpu_ticks": 1})
+                write_proc(self.proc_root, {**sibling, "cpu_ticks": 7})
+
+        result = stop_finding(
+            group, Config(term_timeout=1),
+            proc_root=self.proc_root, cgroup_root=self.cgroup_root, force=True,
+            pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+            run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+        )
+
+        self.assertEqual(
+            self.signals, [(10, signal.SIGTERM), (12, signal.SIGTERM), (10, signal.SIGKILL)]
+        )
+        self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
+        self.assertEqual(result.stopped, (10, 12))
+        self.assertEqual(result.still_alive, ())
+
     def test_protection_is_checked_at_each_signal(self) -> None:
         last_sibling = {**self.specs[0], "pid": 12}
         write_proc(self.proc_root, last_sibling)
