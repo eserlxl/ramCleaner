@@ -1251,6 +1251,7 @@ class CheckTest(unittest.TestCase):
         timer_enabled: str | Exception = "enabled",
         enabled: str | Exception | None = None,
         monotonic: Callable[[], float] = time.monotonic,
+        session_which: Callable[..., str | None] | None = None,
     ) -> tuple[int, str]:
         if enabled is not None:
             timer_enabled = enabled
@@ -1276,6 +1277,8 @@ class CheckTest(unittest.TestCase):
                     or f"session:{name}" in missing
                 ):
                     return None
+                if session_which is not None:
+                    return session_which(name, path=path)
             if "/" in name:
                 return name
             return f"/usr/bin/{name}"
@@ -1341,14 +1344,14 @@ class CheckTest(unittest.TestCase):
             [
                 ["/usr/bin/notify-send", "--help"],
                 ["systemctl", "--user", "show-environment"],
-                ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
-                ["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"],
                 [
                     "systemctl", "--user", "show", "ramcleaner-watch.service",
                     "-p", "ActiveState", "-p", "Result",
                     "-p", "ExecMainStatus", "-p", "ExecMainExitTimestamp",
-                    "-p", "ExecMainStartTimestampMonotonic",
+                    "-p", "ExecMainStartTimestampMonotonic", "-p", "WorkingDirectory",
                 ],
+                ["systemctl", "--user", "is-active", "ramcleaner-watch.timer"],
+                ["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"],
             ],
         )
 
@@ -1558,6 +1561,46 @@ class CheckTest(unittest.TestCase):
             ("XDG_STATE_HOME", self.root / "state" / "ramcleaner", history.parent),
         ):
             self.assertIn(self._session_warning(name, shell_dir, timer_dir), out)
+
+    def test_timer_paths_use_manager_home_and_service_cwd(self) -> None:
+        shell_home = Path.home()
+        manager_home = self.root / "manager home"
+        workdir = self.root / "service:workdir"
+        for directory, name in ((manager_home, "stop"), (workdir, "helper")):
+            executable = directory / "bin" / name
+            executable.parent.mkdir(parents=True)
+            executable.touch(mode=0o755)
+        config = shell_home / ".config/ramcleaner/config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text(
+            'stop_rules = [["app", "./bin/stop"], ["other", "helper"]]\n', encoding="utf-8"
+        )
+
+        session = f"HOME=$'{manager_home}'\nXDG_STATE_HOME=relative\nPATH=bin\n"
+        shell = {"XDG_CONFIG_HOME": "", "XDG_STATE_HOME": ""}
+        for working_directory, shell_cwd, found, missing in (
+            ("", workdir, "./bin/stop", "helper"),
+            (str(workdir), manager_home, "helper", "./bin/stop"),
+        ):
+            with (
+                self.subTest(working_directory=working_directory),
+                chdir(shell_cwd),
+                patch.dict(os.environ, shell),
+            ):
+                rc, out = self._check(
+                    environment=session,
+                    service=f"{SERVICE_FINISHED}WorkingDirectory={working_directory}\n",
+                    session_which=shutil.which,
+                )
+                self.assertEqual(rc, 0)
+                for name, subdir in (
+                    ("XDG_CONFIG_HOME", ".config/ramcleaner"),
+                    ("XDG_STATE_HOME", ".local/state/ramcleaner"),
+                ):
+                    warning = self._session_warning(name, shell_home / subdir, manager_home / subdir)
+                    self.assertIn(warning, out)
+                self.assertNotIn(f"session: {found} not found", out)
+                self.assertIn(f"session: {missing} not found", out)
 
     def test_session_mismatch_escapes_paths(self) -> None:
         environment = (

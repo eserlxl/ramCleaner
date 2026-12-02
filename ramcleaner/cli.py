@@ -471,6 +471,7 @@ def _check_setup(
         print("timer: systemctl missing (warning: watch does not run periodically)")
     else:
         session = _systemd_environment(run)
+        service, service_error = _service_properties(run)
         if session is not None:
             if zenity and not (session.get("DISPLAY") or session.get("WAYLAND_DISPLAY")):
                 print(
@@ -481,8 +482,9 @@ def _check_setup(
                 )
             _print_session_paths(session)
             if "PATH" in session:
+                directory = service.get("WorkingDirectory", "") if service_error is None else None
                 _check_session_executables(
-                    session["PATH"], config, notify_send, zenity, which
+                    session, directory, config, notify_send, zenity, which
                 )
         try:
             completed = run(
@@ -528,7 +530,7 @@ def _check_setup(
                     "(warning: watch does not run periodically)"
                 )
         budget_s = (config.ask_timeout_minutes * 60 + 600) if config is not None else None
-        _print_service_state(run, budget_s=budget_s, monotonic=monotonic)
+        _print_service_state(service, service_error, budget_s=budget_s, monotonic=monotonic)
     return 1 if failed else 0
 
 
@@ -584,12 +586,17 @@ _SESSION_PATH_VARIABLES = (
 )
 
 
+def _session_home(session: dict[str, str]) -> Path:
+    home = Path(session.get("HOME", ""))
+    return home if home.is_absolute() else Path.home()
+
+
 def _print_session_paths(session: dict[str, str]) -> None:
     # The timer's watch runs with the user manager's environment, not the shell's.
     for name, default, shell_path in _SESSION_PATH_VARIABLES:
         shell_dir = shell_path().parent
         xdg = Path(session.get(name, ""))
-        base = xdg if xdg.is_absolute() else Path.home().joinpath(*default)
+        base = xdg if xdg.is_absolute() else _session_home(session).joinpath(*default)
         timer_dir = base / "ramcleaner"
         if timer_dir != shell_dir:
             print(
@@ -602,50 +609,64 @@ def _print_session_paths(session: dict[str, str]) -> None:
 
 
 def _check_session_executables(
-    session_path: str,
+    session: dict[str, str],
+    working_directory: str | None,
     config: Config | None,
     notify_send: str | None,
     zenity: str | None,
     which,
 ) -> None:
+    # None marks a failed probe. An empty setting or "~" selects the user's home.
+    cwd = (working_directory or "").removeprefix("-")
+    if working_directory is not None and cwd in ("", "~"):
+        cwd = str(_session_home(session))
+    session_path = session["PATH"]
+    directories = session_path.split(os.pathsep)
+    absolute_search_path = all(os.path.isabs(entry) for entry in directories)
+
+    def check(exe: str) -> None:
+        if os.path.dirname(exe):
+            lookup = os.path.join(cwd, exe)
+            if not os.path.isabs(lookup):
+                return
+            found = which(lookup, path=session_path)
+        elif absolute_search_path:
+            found = which(exe, path=session_path)
+        elif os.path.isabs(cwd):
+            found = any(
+                which(os.path.join(cwd, entry, exe), path=session_path) for entry in directories
+            )
+        else:
+            # A failed service probe leaves cwd-dependent searches unresolved.
+            return
+        if not found:
+            print(
+                f"session: {_escape_unprintable(exe)} not found on the systemd user "
+                "session PATH (warning: set PATH in ~/.config/environment.d/ or use "
+                "an absolute path)"
+            )
+
     if config is not None:
         for _, command in config.stop_rules:
             try:
                 tokens = shlex.split(command)
             except (ValueError, TypeError):
                 continue
-            if not tokens:
-                continue
-            exe = tokens[0]
-            if not which(exe, path=session_path):
-                print(
-                    f"session: {_escape_unprintable(exe)} not found on the systemd user "
-                    "session PATH (warning: set PATH in ~/.config/environment.d/ or use "
-                    "an absolute path)"
-                )
+            if tokens:
+                check(tokens[0])
     for name, shell_found in (("notify-send", notify_send), ("zenity", zenity)):
-        if shell_found and not which(name, path=session_path):
-            print(
-                f"session: {_escape_unprintable(name)} not found on the systemd user "
-                "session PATH (warning: set PATH in ~/.config/environment.d/ or use "
-                "an absolute path)"
-            )
+        if shell_found:
+            check(name)
 
 
-def _print_service_state(
-    run,
-    *,
-    budget_s: float | None = None,
-    monotonic: Callable[[], float] = time.monotonic,
-) -> None:
-    # An active timer can still start a service that fails every run.
+def _service_properties(run) -> tuple[dict[str, str], str | None]:
     try:
         completed = run(
             [
                 "systemctl", "--user", "show", "ramcleaner-watch.service",
                 "-p", "ActiveState", "-p", "Result",
                 "-p", "ExecMainStatus", "-p", "ExecMainExitTimestamp",
-                "-p", "ExecMainStartTimestampMonotonic",
+                "-p", "ExecMainStartTimestampMonotonic", "-p", "WorkingDirectory",
             ],
             capture_output=True,
             text=True,
@@ -654,14 +675,26 @@ def _print_service_state(
             check=False,
         )
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-        print(f"service: unknown (warning: systemctl failed: {exc})")
-        return
+        return {}, f"systemctl failed: {exc}"
     if completed.returncode != 0:
-        print(f"service: unknown (warning: systemctl show exited {completed.returncode})")
-        return
+        return {}, f"systemctl show exited {completed.returncode}"
     fields = dict(
         line.split("=", 1) for line in completed.stdout.splitlines() if "=" in line
     )
+    return fields, None
+
+
+def _print_service_state(
+    fields: dict[str, str],
+    error: str | None,
+    *,
+    budget_s: float | None = None,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> None:
+    # An active timer can still start a service that fails every run.
+    if error is not None:
+        print(f"service: unknown (warning: {error})")
+        return
     keys = ("ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestamp")
     if any(key not in fields for key in keys):
         print("service: unknown (warning: unparsable systemctl show output)")
