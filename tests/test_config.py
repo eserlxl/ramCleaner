@@ -331,6 +331,27 @@ class ConfigTest(unittest.TestCase):
                     ):
                         load_config(cfg_path)
 
+    def test_duration_upper_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for key, maximum in (
+                ("min_age_hours", 876_000),
+                ("history_hours", 876_000),
+                ("term_timeout", 3_153_600_000),
+                ("ignore_for_hours", 876_000),
+                ("ask_timeout_minutes", 35_790),
+            ):
+                with self.subTest(key=key):
+                    cfg_path.write_text(f"{key} = {maximum}\n", encoding="utf-8")
+                    self.assertEqual(getattr(load_config(cfg_path), key), maximum)
+                    cfg_path.write_text(f"{key} = {maximum + 1}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, key):
+                        load_config(cfg_path)
+
+            cfg_path.write_text("term_timeout = " + "9" * 5000 + "\n", encoding="utf-8")
+            with self.assertRaises(ConfigError):
+                load_config(cfg_path)
+
     def test_other_users_notify_accepts_bool_and_rejects_int(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

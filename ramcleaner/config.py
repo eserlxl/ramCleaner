@@ -15,6 +15,9 @@ class ConfigError(ValueError):
     """Raised when the configuration file has an unknown key or wrong value type."""
 
 
+MAX_DURATION_HOURS = 100 * 365 * 24
+MAX_DURATION_SECONDS = MAX_DURATION_HOURS * 3600
+
 _INT_MINIMUMS: dict[str, int] = {
     "min_clones": 2,
     "min_age_hours": 0,
@@ -26,6 +29,14 @@ _INT_MINIMUMS: dict[str, int] = {
     "ask_timeout_minutes": 1,
     "other_users_min_mb": 0,
     "min_memory_pressure": 0,
+}
+_INT_MAXIMUMS = {
+    "min_age_hours": MAX_DURATION_HOURS,
+    "history_hours": MAX_DURATION_HOURS,
+    "term_timeout": MAX_DURATION_SECONDS,
+    "ignore_for_hours": MAX_DURATION_HOURS,
+    # notify-send takes signed 32-bit milliseconds and the popup gets one extra minute.
+    "ask_timeout_minutes": (2**31 - 1) // 60_000 - 1,
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify", "defer_when_idle"})
@@ -140,7 +151,7 @@ def load_config(path: str | Path | None = None) -> Config:
 
     try:
         data = tomllib.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+    except ValueError as exc:  # Invalid UTF-8, malformed TOML, or an overlong decimal integer.
         raise ConfigError(f"Invalid TOML in {cfg_path}: {exc}") from exc
 
     kwargs: dict[str, Any] = {}
@@ -157,6 +168,9 @@ def load_config(path: str | Path | None = None) -> Config:
             min_val = _INT_MINIMUMS[key]
             if val < min_val:
                 raise ConfigError(f"Expected integer >= {min_val} for key '{key}'")
+            max_val = _INT_MAXIMUMS.get(key)
+            if max_val is not None and val > max_val:
+                raise ConfigError(f"Expected integer <= {max_val} for key '{key}'")
             kwargs[key] = val
         elif key in _BOOL_KEYS:
             if not isinstance(val, bool):

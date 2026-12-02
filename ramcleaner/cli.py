@@ -4,7 +4,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import fcntl
-import math
 import os
 import re
 import shlex
@@ -18,7 +17,14 @@ from pathlib import Path
 
 from ramcleaner import __version__
 from ramcleaner.actions import match_stop_rule, stop_finding
-from ramcleaner.config import Config, ConfigError, _default_config_path, load_config
+from ramcleaner.config import (
+    MAX_DURATION_HOURS,
+    MAX_DURATION_SECONDS,
+    Config,
+    ConfigError,
+    _default_config_path,
+    load_config,
+)
 from ramcleaner.detect import (
     GROWTH_MIN_RECORDED_SCANS,
     Finding,
@@ -52,6 +58,20 @@ from ramcleaner.watch import (
     save_ignored,
 )
 
+MAX_HIDE_HOURS = MAX_DURATION_HOURS
+# An absolute sleep deadline also needs room for uptime on 32-bit systems.
+_MAX_INTERVAL_SECONDS = min(MAX_DURATION_SECONDS, sys.maxsize // 2)
+
+
+def _interval_seconds(text: str) -> float:
+    try:
+        seconds = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"invalid number of seconds: {text!r}") from None
+    if not 0 <= seconds <= _MAX_INTERVAL_SECONDS:
+        raise argparse.ArgumentTypeError(f"must be between 0 and {_MAX_INTERVAL_SECONDS} seconds")
+    return seconds
+
 
 def _add_scan_options(
     subparser: argparse.ArgumentParser,
@@ -59,7 +79,7 @@ def _add_scan_options(
 ) -> None:
     subparser.add_argument(
         "--interval",
-        type=float,
+        type=_interval_seconds,
         default=2.0,
         help="Seconds between CPU samples (default: 2.0).",
     )
@@ -88,9 +108,6 @@ def _positive_int(text: str) -> int:
     if value <= 0:
         raise argparse.ArgumentTypeError(f"must be a positive integer: {text!r}")
     return value
-
-
-MAX_HIDE_HOURS = 876000  # 100 years; larger values overflow time arithmetic
 
 
 def _hide_hours(text: str) -> int:
@@ -891,8 +908,6 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         return 0
 
     if args.command in ("report", "clean", "watch"):
-        if not math.isfinite(args.interval) or args.interval < 0:
-            parser.error("--interval must be finite and non-negative")
         # As root the scan would offer system services as findings; report stays allowed.
         if args.command in ("clean", "watch") and 0 in (os.getuid(), os.geteuid()):
             print(

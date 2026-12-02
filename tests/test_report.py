@@ -620,16 +620,20 @@ class ReportTest(unittest.TestCase):
                 self.assertIn(phrase, docs)
 
     def test_report_rejects_invalid_intervals_before_scanning(self) -> None:
-        for interval in ("-1", "nan", "inf"):
+        maximum = min(3_153_600_000, sys.maxsize // 2)
+        args = cli_module._build_parser().parse_args(["report", "--interval", str(maximum)])
+        self.assertEqual(args.interval, maximum)
+        for interval in ("-1", "nan", "inf", str(maximum + 0.5), "1e20"):
             with self.subTest(interval=interval):
                 with (
-                    patch("ramcleaner.cli.scan_processes") as scan,
+                    patch(
+                        "ramcleaner.cli.scan_processes", side_effect=AssertionError("unexpected scan")
+                    ),
                     redirect_stderr(io.StringIO()),
                     self.assertRaises(SystemExit) as error,
                 ):
                     main(["report", "--interval", interval])
                 self.assertEqual(error.exception.code, 2)
-                scan.assert_not_called()
 
     def test_report_rejects_invalid_config_before_scanning(self) -> None:
         config_file = self.root / "config" / "ramcleaner" / "config.toml"
@@ -637,6 +641,7 @@ class ReportTest(unittest.TestCase):
         for text, key in (
             ("bogus = 1\n", "bogus"),
             ("history_hours = 0\n", "history_hours"),
+            ("ask_timeout_minutes = 35791\n", "ask_timeout_minutes"),
             ('stop_rules = [["(", "true"]]\n', "stop_rules"),
         ):
             with self.subTest(key=key):
