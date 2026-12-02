@@ -6,6 +6,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -99,6 +100,7 @@ class InstallTest(unittest.TestCase):
 
             example = destdir / "usr" / "share" / "ramcleaner" / "config.example.toml"
             self.assertTrue(example.is_file())
+            self.assertFalse(os.path.lexists(pkg_dir.parent / "config.example.toml"))
             self.assertEqual(stat.S_IMODE(example.stat().st_mode), 0o644)
             self.assertEqual(
                 example.read_bytes(),
@@ -146,6 +148,41 @@ class InstallTest(unittest.TestCase):
             remaining_files = [p for p in destdir.rglob("*") if p.is_file()]
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
+
+    def test_split_prefix_example_is_discoverable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            root = Path(tmp).resolve() / "root"
+
+            def run_make(target: str, destdir: Path) -> None:
+                result = subprocess.run(
+                    ["make", target, f"DESTDIR={destdir}", "PREFIX=/usr",
+                     "BINDIR=/opt/tools/bin", "LIBDIR=/opt/tools/lib/ramcleaner"],
+                    cwd=REPO_ROOT, env=self._clean_env(),
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+            run_make("install", stage)
+            stage.rename(root)
+            shared = root / "usr/share/ramcleaner/config.example.toml"
+            lookup = root / "opt/tools/lib/ramcleaner/config.example.toml"
+            launcher = root / "opt/tools/bin/ramcleaner"
+            # The example hint is available even with no desktop helpers on PATH.
+            result = subprocess.run(
+                [sys.executable, "-IB", launcher, "--proc-root", root / "proc", "check"],
+                cwd=root,
+                env={"PATH": "", "XDG_CONFIG_HOME": str(root), "XDG_STATE_HOME": str(root)},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertIn(f"start from {lookup} ", result.stdout, result.stderr)
+            shipped = (REPO_ROOT / "config.example.toml").read_bytes()
+            self.assertEqual(shared.read_bytes(), shipped)
+            self.assertEqual(lookup.read_bytes(), shipped)
+
+            run_make("uninstall", root)
+            self.assertFalse(os.path.lexists(shared))
+            self.assertFalse(os.path.lexists(lookup))
 
     def test_install_uninstall_literal_destinations(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

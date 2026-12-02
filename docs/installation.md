@@ -44,6 +44,8 @@ sudo make install PREFIX=/usr/local
 | `check-package` | Runs the same suite under `env -i` with only `PATH`, `HOME=/nonexistent`, and `LC_ALL=C`, as the package build's `check()` does. |
 | `lint` | Runs `ruff check --target-version py311 ramcleaner tests bin/ramcleaner`, which also rejects syntax newer than Python 3.11. |
 
+When `BINDIR` and `LIBDIR` use a different base from `PREFIX`, `make install` also copies the example to `$(DESTDIR)$(LIBDIR)/config.example.toml` so `ramcleaner check` can find it. `make uninstall` removes both copies.
+
 ## Arch Linux package
 
 AURGen generates the `ramcleaner` package from `aur/aurgen.install.yaml`. It installs into `/usr` (the user units go to `/usr/lib/systemd/user`). Install it from the AUR with `yay -S ramcleaner` or `paru -S ramcleaner`; from a checkout, `aurgen local` builds and installs a local test package; [packaging.md](packaging.md) covers the recipe, the release tag, `aurgen aur`, and `aurgen aur-deploy`. The package does not enable the timer: each user enables it as shown below.

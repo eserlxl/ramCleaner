@@ -7,6 +7,8 @@ USERUNITDIR ?= $(if $(filter $(HOME)/.local,$(patsubst %/,%,$(PREFIX))),$(or $(X
 DESTDIR ?=
 
 PY_FILES := $(wildcard ramcleaner/*.py)
+# ramcleaner check looks for shared data two directories above LIBDIR.
+split_prefix = ! test "$$DESTDIR$$PREFIX" -ef "$$DESTDIR$$LIBDIR/../.."
 
 .PHONY: install uninstall test check-package lint
 
@@ -24,6 +26,9 @@ install:
 	install -d "$$DESTDIR$$BINDIR" "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$USERUNITDIR" "$$DESTDIR$$PREFIX/share/ramcleaner"
 	install -m 644 $(PY_FILES) "$$DESTDIR$$LIBDIR/ramcleaner/"
 	install -m 644 config.example.toml "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
+	if $(split_prefix); then \
+		install -m 644 config.example.toml "$$DESTDIR$$LIBDIR/config.example.toml"; \
+	fi
 	install -m 755 bin/ramcleaner "$$DESTDIR$$BINDIR/ramcleaner"
 	python3 -c 'import pathlib, sys; src, dst, bindir = sys.argv[1:]; pathlib.Path(dst).write_text(pathlib.Path(src).read_text(encoding="utf-8").replace("@BINDIR@", bindir), encoding="utf-8")' systemd/ramcleaner-watch.service "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$BINDIR"
 	chmod 644 "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service"
@@ -37,6 +42,7 @@ uninstall:
 	rm -f "$$DESTDIR$$BINDIR/ramcleaner"
 	rm -f "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.service" "$$DESTDIR$$USERUNITDIR/ramcleaner-watch.timer"
 	rm -f "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
+	if $(split_prefix); then rm -f "$$DESTDIR$$LIBDIR/config.example.toml"; fi
 	-rmdir "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$LIBDIR" 2>/dev/null || true
 	-rmdir "$$DESTDIR$$PREFIX/share/ramcleaner"
 
