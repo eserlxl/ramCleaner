@@ -62,6 +62,19 @@ class HistoryTest(unittest.TestCase):
             self.assertEqual(load_history(path), [entry])
             self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_unreadable_history_blocks_append(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "history.json"
+            original = b'[{"time": 1000, "procs": {"10:100": 50}, "zombies": []}]\n'
+            path.write_bytes(original)
+            entry = {"time": 2000, "procs": {}, "zombies": []}
+            with (
+                patch.object(Path, "read_text", side_effect=PermissionError("denied")),
+                self.assertRaises(PermissionError),
+            ):
+                append_scan(path, entry, keep_hours=24, now=2000)
+            self.assertEqual(path.read_bytes(), original)
+
     def test_malformed_history_is_empty_with_one_warning(self) -> None:
         malformed = (
             "{broken", "{}", "[null]", '[{"time": 1}]',

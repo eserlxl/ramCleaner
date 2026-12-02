@@ -726,7 +726,7 @@ def _record_hide(
             except BlockingIOError:
                 return "another watch is running"
             # This write overwrites the file, so keep an unparsable one aside first.
-            ignored = load_ignored(ignored_path, keep_corrupt=True)
+            ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
             ignored[key] = value
             save_ignored(
                 ignored_path,
@@ -841,12 +841,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     except BlockingIOError:
                         print("another watch is running", file=sys.stderr)
                         return 1
+                    ignored = load_ignored(ignored_path, keep_corrupt=args.clear, for_update=True)
                     if args.clear:
-                        # This write overwrites the file, so keep an unparsable one aside first.
-                        load_ignored(ignored_path, keep_corrupt=True)
                         save_ignored(ignored_path, {}, 0.0)
                         return 0
-                    ignored = load_ignored(ignored_path)
                     # Accept the escaped key printed by the listing when it uniquely matches.
                     key = args.clear_key
                     if key not in ignored:

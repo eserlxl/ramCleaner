@@ -1202,16 +1202,25 @@ class WatchTest(unittest.TestCase):
 
     def test_unreadable_ignored_is_not_moved_aside(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        self.ignored_file.write_bytes(b"{}")
-        stderr = io.StringIO()
-        with (
-            patch.object(Path, "read_text", side_effect=PermissionError("denied")),
-            redirect_stderr(stderr),
-        ):
-            self.assertEqual(load_ignored(self.ignored_file, keep_corrupt=True), {})
-        self.assertEqual(self.ignored_file.read_bytes(), b"{}")
+        original = b'{"other:key": 2000}\n'
+        self.ignored_file.write_bytes(original)
+        read_text = Path.read_text
+
+        def deny_ignored(path, *args, **kwargs):
+            if path == self.ignored_file:
+                raise PermissionError("denied")
+            return read_text(path, *args, **kwargs)
+
+        notifier = _FakeNotifier("1 hour")
+        stdout = io.StringIO()
+        with patch.object(Path, "read_text", deny_ignored), redirect_stdout(stdout):
+            rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
+        self.assertEqual(rc, 1)
+        self.assertIn("cannot save hides: denied", stdout.getvalue())
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertEqual([entry["time"] for entry in load_history(self.history_file)], [1000.0])
+        self.assertEqual(self.ignored_file.read_bytes(), original)
         self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
-        self.assertNotIn("kept as", stderr.getvalue())
 
     def test_load_ignored_rejects_malformed_entries_with_a_warning(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)

@@ -1176,6 +1176,22 @@ class IgnoredHideKeyTest(unittest.TestCase):
             {"zombie:other": now + 60, self.KEY: now + 3600},
         )
 
+    def test_unreadable_hides_block_update(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        original = b'{"zombie:other": 1800000000}\n'
+        for args, error in (
+            (("--hide-key", self.KEY, "--hours", "1"), "cannot save hide"),
+            (("--clear-key", "zombie:other"), "cannot update ignored.json"),
+            (("--clear",), "cannot update ignored.json"),
+        ):
+            with self.subTest(args=args):
+                self.ignored_file.write_bytes(original)
+                with patch.object(Path, "read_text", side_effect=PermissionError("denied")):
+                    rc, out, err = self._ignored(*args)
+                self.assertEqual((rc, out), (1, ""))
+                self.assertIn(f"{error}: denied", err)
+                self.assertEqual(self.ignored_file.read_bytes(), original)
+
     def test_held_lock_exits_1_and_writes_nothing(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         with (self.state_dir / "watch.lock").open("w", encoding="utf-8") as held:

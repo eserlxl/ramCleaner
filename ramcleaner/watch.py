@@ -136,7 +136,7 @@ def _active(val: float | dict[str, str], now: float, boot_id: str | None) -> boo
 
 
 def load_ignored(
-    path: str | Path, *, keep_corrupt: bool = False
+    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
 ) -> dict[str, float | dict[str, str]]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -153,6 +153,8 @@ def load_ignored(
     except FileNotFoundError:
         return {}
     except OSError as exc:
+        if for_update:
+            raise
         print(f"Warning: cannot read ignored {path}: {exc}", file=sys.stderr)
         return {}
     except (ValueError, OverflowError) as exc:
@@ -362,7 +364,14 @@ def run_watch(
             exit_code = 1
 
         ignored_path = state_dir / "ignored.json"
-        ignored = load_ignored(ignored_path, keep_corrupt=True)
+        try:
+            ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
+            hides_loaded = True
+        except OSError as exc:
+            print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
+            exit_code = 1
+            ignored = {}
+            hides_loaded = False
         has_expired = any(not _active(val, stamp, boot_id) for val in ignored.values())
         unsuppressed = [
             finding
@@ -457,7 +466,7 @@ def run_watch(
                 suppressed_any = True
 
         # Stops can each wait term_timeout; save first so a shutdown mid-stop keeps the hides.
-        if suppressed_any or has_expired:
+        if hides_loaded and (suppressed_any or has_expired):
             try:
                 save_ignored(ignored_path, ignored, answered_at, boot_id)
             except OSError as exc:

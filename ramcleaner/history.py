@@ -64,7 +64,9 @@ def keep_corrupt_note(path: str | Path) -> str:
     return f"; kept as {kept}"
 
 
-def load_history(path: str | Path, *, keep_corrupt: bool = False) -> list[dict]:
+def load_history(
+    path: str | Path, *, keep_corrupt: bool = False, for_update: bool = False
+) -> list[dict]:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
         if not isinstance(data, list) or not all(_valid_entry(entry) for entry in data):
@@ -73,6 +75,8 @@ def load_history(path: str | Path, *, keep_corrupt: bool = False) -> list[dict]:
     except FileNotFoundError:
         return []
     except OSError as exc:
+        if for_update:
+            raise
         print(f"Warning: cannot read history {path}: {exc}", file=sys.stderr)
         return []
     except (ValueError, OverflowError) as exc:
@@ -101,7 +105,7 @@ def append_scan(path: str | Path, entry: dict, keep_hours: float, now: float) ->
     path = Path(path)
     cutoff = now - keep_hours * 3600
     # This run overwrites the file, so keep a corrupt one aside instead of losing it.
-    loaded = load_history(path, keep_corrupt=True)
+    loaded = load_history(path, keep_corrupt=True, for_update=True)
     entries = [item for item in [*loaded, entry] if cutoff <= item["time"] <= now]
     entries.sort(key=lambda item: item["time"])
     write_json_atomic(path, entries)
