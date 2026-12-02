@@ -296,6 +296,55 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (10, 12))
         self.assertEqual(result.still_alive, ())
 
+    def test_first_stop_rechecks_clone_command_and_cwd(self) -> None:
+        alias = self.root / "cwd-alias"
+        alias.symlink_to(self.proc_root)
+        config = Config(min_clones=2, min_group_mb=1, stop_rules=(("worker", "fixture-stop"),))
+        relative = ("python3", "worker.py")
+        excluded = (11, "no longer an idle clone")
+        for cmdline, peer_change, sibling_change in (
+            (relative, {"cwd": alias, "comm": "renamed"}, {"cwd": self.root}),
+            (relative, {"cwd": alias}, {"cwd": None}),
+            (("", "--worker"), {"cwd": None}, {"comm": "job-b"}),
+        ):
+            with self.subTest(cmdline=cmdline, change=sibling_change):
+                self._reset_stop_tracking()
+                self.runs.clear()
+                worker = {**self.specs[0], "comm": cmdline[0] or "job-a", "cmdline": cmdline}
+                sibling = {**worker, "pid": 11}
+                write_proc(self.proc_root, worker)
+                write_proc(self.proc_root, sibling)
+                procs = scan_processes(self.proc_root)
+                finding, = detect(
+                    procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root,
+                )
+
+                write_proc(self.proc_root, {**worker, **peer_change})
+                changed = {**sibling, **sibling_change}
+                write_proc(self.proc_root, changed)
+                blocked = self.stop(finding, config)
+                self.assertEqual(
+                    blocked.skipped, (excluded, (10, "rule skipped for unverified member")),
+                )
+                self.assertEqual(self.runs, [])
+                self.assertEqual(self.signals, [])
+
+                write_proc(self.proc_root, sibling)
+
+                def send(token: int, sig: int, changed: dict = changed) -> None:
+                    self.fake_send_signal(token, sig)
+                    if self.token_to_pid[token] == 10 and sig == signal.SIGTERM:
+                        write_proc(self.proc_root, changed)
+
+                direct = stop_finding(
+                    finding, config, use_stop_rules=False,
+                    proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+                    pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+                    run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+                )
+                self.assertEqual(self.signals, [(10, signal.SIGTERM)])
+                self.assertEqual(direct, StopResult(finding.key, "SIGTERM", (10,), (), (excluded,)))
+
     def test_protection_is_checked_at_each_signal(self) -> None:
         last_sibling = {**self.specs[0], "pid": 12}
         write_proc(self.proc_root, last_sibling)

@@ -17,7 +17,14 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding, is_growing, is_protected, remained_idle
+from ramcleaner.detect import (
+    Finding,
+    _command,
+    _may_run_relative_script,
+    is_growing,
+    is_protected,
+    remained_idle,
+)
 from ramcleaner.history import default_history_path
 from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
@@ -340,11 +347,18 @@ def stop_finding(
                 return "protected", ()
         except (OSError, ValueError):
             return _PROTECTION_UNVERIFIED, ()
-        if finding.rule == "idle-clones" and sig in (None, signal.SIGTERM) and (
-            not remained_idle(scanned, current)
-            or resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
-        ):
-            return "no longer an idle clone", ()
+        if finding.rule == "idle-clones" and sig in (None, signal.SIGTERM):
+            command = _command(scanned, lossless=True)
+            if (
+                not remained_idle(scanned, current)
+                or _command(current, lossless=True) != command
+                or resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
+            ):
+                return "no longer an idle clone", ()
+            if _may_run_relative_script(command):
+                cwd_id = _file_id(root / str(scanned.pid) / "cwd")
+                if cwd_id is None or cwd_id != scanned.cwd_id:
+                    return "no longer an idle clone", ()
         if finding.rule == "zombie":
             if current.state in ("Z", "X", "x", "T", "t"):
                 return "parent cannot reap", ()
