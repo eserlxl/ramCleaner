@@ -636,6 +636,28 @@ class DetectTest(DetectFixture):
                 self.assertEqual(finding.procs, (parent,))
                 self.assertEqual(finding.zombies, ((10, 100),))
 
+    def test_parent_exec_restarts_zombie_persistence(self) -> None:
+        parent = replace(self.procs[10], pid=20, ppid=1, exe_id="8:11")
+        second = {10: replace(self.procs[10], state="Z", exe_id=None), 20: parent}
+        previous = {
+            **self.zombie_entry({"10:100": "20:100"}),
+            "procs": {"10:100": 0, "20:100": 42},
+            "exe_ids": {"20:100": "8:10"},
+        }
+        self.assertEqual(self.findings(second=second, history=[previous]), [])
+
+        after_exec = {**previous, "time": 999950, "exe_ids": {"20:100": parent.exe_id}}
+        finding, = self.findings(second=second, history=[previous, after_exec])
+        self.assertEqual(finding.procs, (parent,))
+        self.assertEqual(finding.zombies, ((10, 100),))
+
+        for recorded_id, live_id in (("8:10", None), ("8:10", "00:11"), ("00:10", "8:11")):
+            with self.subTest(recorded_id=recorded_id, live_id=live_id):
+                entry = {**previous, "exe_ids": {"20:100": recorded_id}}
+                samples = {**second, 20: replace(parent, exe_id=live_id)}
+                finding, = self.findings(second=samples, history=[entry])
+                self.assertEqual(finding.zombies, ((10, 100),))
+
     def test_zombie_ignores_future_dated_entry(self) -> None:
         parent = replace(self.procs[10], pid=20, comm="daemon")
         zombie = replace(self.procs[10], state="Z")

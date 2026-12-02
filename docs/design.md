@@ -91,9 +91,11 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    not change `ignored.json`. Chromium and Electron child processes (`--type=` set to `renderer`,
    `gpu-process`, `utility`, `zygote`, `crashpad-handler`, `broker`, or `ppapi`) and
    Firefox content processes (`-contentproc`) are never clones: each is an open tab or window.
-2. **Unreaped zombies.** A zombie whose parent is alive, not stopped or traced (state `T`/`t`), and
-   that has been a zombie in two scans in a row; the fix is on the parent, so the finding names the parent. A zombie whose thread group
-   still has live threads is not reported.
+2. **Unreaped zombies.** A finding names the live parent when the same child is a zombie in two
+   consecutive scans under the same parent PID and start ticks. When both scans have the device
+   and inode of the parent's executable, a change to either restarts the two-scan count. Stopped
+   or traced parents (states `T`/`t`) and zombies with live threads in their thread group are
+   excluded.
 3. **Growth.** A process whose RSS + swap grew by at least `min_growth_mb` (default 512) over the
    `history_hours` window (default 24 h, at least 4 recorded scans plus the current sample) with no
    step shrinking by more than 1 % of the previous size. The growth must already reach

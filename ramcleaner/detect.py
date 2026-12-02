@@ -321,19 +321,28 @@ def _zombie_findings(
     comparable = [entry for entry in history if entry["time"] <= now]
     latest = max(reversed(comparable), key=lambda entry: entry["time"], default={})
     previous_parents = latest.get("zombie_parents", {})
+    previous_exe_ids = latest.get("exe_ids", {})
     zombies: dict[int, list[tuple[int, int]]] = {}
     for proc in eligible.values():
         if proc.state != "Z" or proc.threads > 1:
             continue
         parent = eligible.get(proc.ppid)
+        # A stopped or traced parent cannot reap until it is resumed.
+        if parent is None or parent.state in ("Z", "X", "x", "T", "t"):
+            continue
         child_identity = f"{proc.pid}:{proc.start_ticks}"
+        parent_identity = f"{parent.pid}:{parent.start_ticks}"
+        if previous_parents.get(child_identity) != parent_identity:
+            continue
+        previous_exe_id = previous_exe_ids.get(parent_identity)
+        # A "00:" ID is a command hash used when the executable file is unreadable.
         if (
-            parent is not None
-            # A stopped or traced parent cannot reap until it is resumed.
-            and parent.state not in ("Z", "X", "x", "T", "t")
-            and previous_parents.get(child_identity) == f"{parent.pid}:{parent.start_ticks}"
+            previous_exe_id is not None and parent.exe_id is not None
+            and previous_exe_id != parent.exe_id
+            and not (previous_exe_id.startswith("00:") or parent.exe_id.startswith("00:"))
         ):
-            zombies.setdefault(parent.pid, []).append((proc.pid, proc.start_ticks))
+            continue
+        zombies.setdefault(parent.pid, []).append((proc.pid, proc.start_ticks))
     for parent_pid, children in zombies.items():
         parent = eligible[parent_pid]
         owner, _ = resolve_owner(parent.cgroup)
