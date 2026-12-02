@@ -249,6 +249,48 @@ class CleanTest(unittest.TestCase):
         mock_input.assert_called_once()
         stop.assert_called_once()
 
+    def test_clean_shows_each_pane_pids_before_approval(self) -> None:
+        panes = ((4100, 4101, 4102, 4103), (5100, 5101, 5102, 5103))
+        self.proc_root, self.cgroup_root = build_tree(
+            self.root / "panes",
+            [
+                {
+                    "pid": pid,
+                    "tty_nr": tty_nr,
+                    "comm": "worker",
+                    "cmdline": ("worker",),
+                    "cgroup": "/app.slice/tmux.service",
+                    "rss_kb": 256 * 1024,
+                }
+                for tty_nr, pids in enumerate(panes, start=34817)
+                for pid in pids
+            ],
+        )
+        stdout = io.StringIO()
+        answers = iter(("n", "y"))
+        shown_pids: list[tuple[int, ...]] = []
+
+        def answer(_prompt: str) -> str:
+            line = stdout.getvalue().splitlines()[-1]
+            summary, _, targets = line.partition("  PIDs: ")
+            self.assertIn("tmux  4 pids", summary)
+            self.assertTrue(targets, line)
+            shown_pids.append(tuple(map(int, targets.split(", "))))
+            return next(answers)
+
+        result = StopResult("idle-clones", "SIGTERM", (), (), ())
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=answer),
+            patch("ramcleaner.cli.stop_finding", return_value=result) as stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(self._clean_argv()), 0)
+        self.assertCountEqual(shown_pids, panes)
+        stop.assert_called_once()
+        self.assertEqual(stop.call_args.args[0].pids, shown_pids[1])
+
     def test_approve_second_finding_stops_only_that_finding(self) -> None:
         first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")
         second = Finding("second", "idle-clones", "second owner", (11,), 1024, 0, "idle")

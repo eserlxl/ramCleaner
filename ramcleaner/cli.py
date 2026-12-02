@@ -1119,7 +1119,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         exit_code = 0
         prompted = False
         for finding in findings:
-            print(format_finding(finding))
+            pids = ", ".join(str(pid) for pid in finding.pids)
+            print(f"{format_finding(finding)}  PIDs: {pids}")
             hidden = ignored.get(finding.ignore_key)
             if hidden is not None and _active(hidden, time.time(), boot_id):
                 print(f"  hidden by watch until {_format_until(hidden)}; skipped")
