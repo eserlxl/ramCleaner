@@ -61,8 +61,14 @@ def is_protected(
     )
 
 
-def _executable(proc: Proc) -> str:
-    return proc.cmdline[0] if proc.cmdline and proc.cmdline[0].strip() else proc.comm
+def _command(proc: Proc, *, lossless: bool = False) -> tuple[str, ...]:
+    argv = proc.cmdline
+    if lossless and proc.cmdline_bytes and any("\ufffd" in arg for arg in argv):
+        # Tuple repr escapes undecodable bytes in keys and preserves a literal U+FFFD.
+        argv = tuple(arg.decode("utf-8", errors="surrogateescape") for arg in proc.cmdline_bytes)
+    if argv and argv[0].strip():
+        return argv
+    return (proc.comm, *argv[1:])
 
 
 def _may_run_relative_script(command: tuple[str, ...]) -> bool:
@@ -118,8 +124,8 @@ def command_key(proc: Proc) -> tuple[str, str]:
 
 def job_key(rule: str, proc: Proc) -> str:
     # A restarted job gets a new pid and cgroup scope, but a hide must still cover it.
-    executable = _executable(proc)
-    return f"{rule}:{(executable, tuple(proc.cmdline[1:]))}"
+    command = _command(proc, lossless=True)
+    return f"{rule}:{(command[0], command[1:])}"
 
 
 def command_label(executable: str, argument: str) -> str:
@@ -195,9 +201,7 @@ def is_growing(proc: Proc, samples: Sequence[tuple[float, int]], config: Config)
         return False
     sizes = [size for _, size in samples]
     sizes.append(proc.rss_kb + proc.swap_kb)
-    min_growth_mb = _command_limit(
-        config.growth_limits, (_executable(proc), *proc.cmdline[1:]), config.min_growth_mb,
-    )
+    min_growth_mb = _command_limit(config.growth_limits, _command(proc), config.min_growth_mb)
     return (
         # A single fresh sample can be a transient spike.
         min(sizes[-2], sizes[-1]) - sizes[0] >= max(min_growth_mb * 1024, 1)
@@ -266,7 +270,7 @@ def _idle_clone_findings(
             and uptime_s - proc.start_ticks / clk_tck > config.min_age_hours * 3600
             and not _is_browser_child(proc)
         ):
-            command = (_executable(proc), *proc.cmdline[1:])
+            command = _command(proc, lossless=True)
             cwd_id = None
             if _may_run_relative_script(command):
                 cwd_id = proc.cwd_id
@@ -277,8 +281,10 @@ def _idle_clone_findings(
             contexts.setdefault((proc.exe_id, cwd_id), []).append(proc)
 
     for (owner_cgroup, command), contexts in clones.items():
-        min_group_mb = _command_limit(config.idle_group_limits, command, config.min_group_mb)
         for identity, members in contexts.items():
+            min_group_mb = _command_limit(
+                config.idle_group_limits, _command(members[0]), config.min_group_mb,
+            )
             rss = sum(proc.rss_kb for proc in members)
             swap = sum(proc.swap_kb for proc in members)
             if len(members) < config.min_clones or rss + swap < min_group_mb * 1024:

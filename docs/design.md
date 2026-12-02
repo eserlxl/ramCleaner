@@ -71,7 +71,8 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
 1. **Idle clones.** Group processes by owner cgroup, full executable path (`cmdline[0]`, or
    `comm` when `cmdline` is empty or its first word is blank), and the full argument list
    (`cmdline` after the executable).
-   Copies that differ in executable path or any argument do not share a key.
+   Clone counts and popup approvals distinguish the original argv bytes, even when different
+   invalid UTF-8 sequences display as the same replacement character (`�`).
    A group is a finding when it has at least `min_clones` members (default 4) that are idle
    (no CPU ticks between the two samples), older than `min_age_hours` (default 6 h), and whose
    RSS + swap totals at least `min_group_mb` (default 1024). A group whose executable and
@@ -110,9 +111,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    argument list of the reported process (the zombie's parent, the growing process, or the first
    idle copy). They name no pid, start time, owner cgroup or boot, so a job that restarts under a
    new pid or app scope stays hidden, while the same program with other arguments is asked about
-   separately. A process that rewrites its own command line while running gets a new key each
-   time the text changes, so its finding is asked again; other-user warnings are keyed by owner
-   cgroup and are not affected.
+   separately. Valid UTF-8 jobs keep their existing hide keys. A job whose old key lost bytes
+   during decoding can prompt again. When a process rewrites an argument, the key follows the
+   new bytes. Other-user warnings use the owner cgroup as their key.
    An `ignored.json` entry in a previous form (pid-based zombie or growth keys, idle-clones keys
    that name the owner cgroup or only the first non-option argument) stops matching and expires,
    so the finding is asked once more.

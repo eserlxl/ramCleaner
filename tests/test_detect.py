@@ -236,6 +236,28 @@ class DetectTest(DetectFixture):
                 finding.reason, "2 idle copies of helper, running for at least 27 h",
             )
 
+    def test_raw_argv_separates_clone_groups_and_job_keys(self) -> None:
+        cmdline = ("/usr/bin/bun", "/jobs/\ufffd")
+        paths = (b"/jobs/\xfe", b"/jobs/\xff", b"/jobs/\xfe", b"/jobs/\xff", cmdline[1].encode())
+        procs = {
+            pid: replace(self.procs[pid], cmdline=cmdline, cmdline_bytes=(b"/usr/bin/bun", path))
+            for pid, path in enumerate(paths, 10)
+        }
+        config = Config(min_clones=2, min_group_mb=0)
+        singles = {pid: procs[pid] for pid in (10, 11)}
+        self.assertEqual(self.findings(first=singles, second=singles, config=config), [])
+
+        findings = self.findings(first=procs, second=procs, config=config)
+        self.assertCountEqual([finding.pids for finding in findings], [(10, 12), (11, 13)])
+        self.assertEqual(len({finding.key for finding in findings}), 2)
+        hide_keys = {finding.ignore_key for finding in findings}
+        self.assertEqual(len(hide_keys), 2)
+        self.assertEqual(hide_keys, {job_key("idle-clones", procs[pid]) for pid in (10, 11)})
+
+        legacy_key = f"idle-clones:{(cmdline[0], cmdline[1:])}"
+        self.assertEqual(job_key("idle-clones", procs[14]), legacy_key)
+        self.assertNotIn(legacy_key, hide_keys)
+
     def test_clone_identity_distinguishes_binary_and_cwd(self) -> None:
         root = self.cgroup_root.parent
         for project in ("a", "b"):
