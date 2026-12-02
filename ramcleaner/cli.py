@@ -788,6 +788,16 @@ def _hide_from_clean(
     return err if err is not None else until
 
 
+def _load_ignored_for_edit(path: Path, *, keep_corrupt: bool) -> dict[str, float | dict[str, str]]:
+    protected_paths: set[Path] = set()
+    ignored = load_ignored(
+        path, keep_corrupt=keep_corrupt, for_update=True, protected_paths=protected_paths,
+    )
+    if path in protected_paths:
+        raise OSError(f"leaving {path} in place because the .corrupt rename failed")
+    return ignored
+
+
 def _record_hide(
     history_file: str | Path,
     key: str,
@@ -803,7 +813,7 @@ def _record_hide(
     try:
         with acquire_watch_lock(state_dir):
             # This write overwrites the file, so keep an unparsable one aside first.
-            ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
+            ignored = _load_ignored_for_edit(ignored_path, keep_corrupt=True)
             ignored[key] = value
             save_ignored(ignored_path, ignored, time.time(), boot_id)
     except WatchLockBusy as exc:
@@ -931,7 +941,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         if clearing:
             try:
                 with acquire_watch_lock(state_dir):
-                    ignored = load_ignored(ignored_path, keep_corrupt=args.clear, for_update=True)
+                    ignored = _load_ignored_for_edit(ignored_path, keep_corrupt=args.clear)
                     if args.clear:
                         save_ignored(ignored_path, {}, 0.0)
                         return 0

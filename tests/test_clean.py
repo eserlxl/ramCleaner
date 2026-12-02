@@ -914,6 +914,32 @@ class CleanHideTest(unittest.TestCase):
                 self.assertEqual(set(self.state_dir.iterdir()), {history, self.ignored_file})
                 self.assertEqual(self.ignored_file.read_bytes(), b"{broken hides")
 
+    def test_manual_writers_preserve_unbacked_hides(self) -> None:
+        backup = self.ignored_file.with_name("ignored.json.corrupt")
+        backup.mkdir(parents=True)
+        original = b'{"zombie:keep": 1800000000,\n'
+        for command in (
+            ["clean", "--interval", "0", "--cgroup-root", str(self.cgroup_root)],
+            ["ignored", "--hide-key", "zombie:new", "--hours", "1"],
+            ["ignored", "--clear"],
+        ):
+            with (
+                self.subTest(command=command),
+                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                patch("builtins.input", return_value="h"),
+                redirect_stdout(io.StringIO()) as stdout,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                self.ignored_file.write_bytes(original)
+                rc = main(["--proc-root", str(self.proc_root), *command])
+                self.assertEqual(rc, 1)
+                self.assertEqual(self.ignored_file.read_bytes(), original)
+                self.assertIn(f"cannot keep a copy at {backup}", stderr.getvalue())
+                if command[0] == "clean":
+                    self.assertNotIn("hidden from watch until", stdout.getvalue())
+                else:
+                    self.assertEqual(stdout.getvalue(), "")
+
     def test_hide_writes_ignore_key_with_configured_expiry_without_stopping(self) -> None:
         config_path = self.root / "config" / "ramcleaner" / "config.toml"
         config_path.parent.mkdir(parents=True)
