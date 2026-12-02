@@ -3199,6 +3199,43 @@ class NotifySendTest(unittest.TestCase):
             reason="2 idle copies of bun start.mjs, running for at least 6 h",
         )
 
+    def test_rule_scope_precedes_approval(self) -> None:
+        config = Config(stop_rules=((r"start\.mjs", "codex app-server daemon stop '<&>\x1b'"),))
+        dialog = Mock(return_value=subprocess.CompletedProcess([], 0, "1\n", ""))
+        stopper = _FakeStopper()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            proc_root, cgroup_root = build_tree(root, [
+                {"pid": pid, "comm": "bun", "cmdline": ("bun", "/opt/context-mode/start.mjs"),
+                 "rss_kb": 300 * 1024}
+                for pid in range(10, 16)
+            ])
+            args = SimpleNamespace(
+                proc_root=proc_root, cgroup_root=cgroup_root, interval=0,
+                history_file=root / "history.json",
+            )
+            with (
+                patch("ramcleaner.notify.subprocess.Popen",
+                      side_effect=[_FakePopen([], "details\n"), _FakePopen([])]) as popup,
+                redirect_stdout(io.StringIO()),
+            ):
+                rc = run_watch(
+                    args, config, notifier=NotifySend(dialog_runner=dialog),
+                    stopper=stopper, session_locked=lambda: False,
+                )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(stopper.calls), 1)
+        argv = popup.call_args_list[0].args[0]
+        self.assertIn("--action=stop=Stop", argv)
+        body = argv[-1]
+        row_reason = dialog.call_args.args[0][-1]
+        self.assertIn(r"codex app-server daemon stop '&lt;&amp;&gt;\x1b'", body)
+        self.assertIn(r"codex app-server daemon stop '<&>\x1b'", row_reason)
+        for text in (body, row_reason):
+            self.assertIn("beyond the selected PIDs", text)
+            self.assertNotIn("\x1b", text)
+
     def test_ask_runs_notify_send_concurrently_and_maps_answers(self) -> None:
         f1 = self._finding("k1", (10, 11))
         f2 = self._finding("k2", (12, 13))

@@ -8,7 +8,7 @@ import shlex
 import signal
 import subprocess
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -16,7 +16,7 @@ from typing import Any
 
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, is_growing, is_protected, remained_idle
-from ramcleaner.owner import resolve_owner
+from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
     _UNKNOWN_CGROUP,
     Proc,
@@ -145,11 +145,23 @@ def _wait_for_exit(
         sleep(0.2)
 
 
-def match_stop_rule(targets: list[Proc], config: Config) -> str | None:
+def match_stop_rule(targets: Sequence[Proc], config: Config) -> str | None:
     for pattern, command in config.stop_rules:
         if any(re.search(pattern, " ".join(proc.cmdline)) for proc in targets):
             return command
     return None
+
+
+def stop_rule_preview(finding: Finding, config: Config) -> str | None:
+    if finding.rule == "other-user":
+        return None
+    command = match_stop_rule(finding.procs, config)
+    if command is None:
+        return None
+    return (
+        f"Stop rule: {_escape_unprintable(command)}\n"
+        "This may stop the whole daemon, affecting processes beyond the selected PIDs."
+    )
 
 
 def stop_finding(

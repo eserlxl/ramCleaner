@@ -24,7 +24,7 @@ from ramcleaner.history import (
     load_history,
     write_json_atomic,
 )
-from ramcleaner.notify import _HIDE_HOURS, _UNTIL_REBOOT
+from ramcleaner.notify import _HIDE_HOURS, _UNTIL_REBOOT, findings_for_approval
 from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
     Proc,
@@ -462,7 +462,8 @@ def run_watch(
                 return exit_code
 
         try:
-            answers = notifier.ask(pending, config.ask_timeout_minutes * 60)
+            displayed = findings_for_approval(pending, config)
+            answers = notifier.ask(displayed, config.ask_timeout_minutes * 60)
         except SystemExit:
             print(f"{_journal_prefix(_LOG_NOTICE)}interrupted while asking, will ask again")
             raise

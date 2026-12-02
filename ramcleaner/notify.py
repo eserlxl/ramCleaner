@@ -7,7 +7,10 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
+from ramcleaner.actions import stop_rule_preview
+from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
 
 _BASE_ARGV = ("notify-send", "--app-name=ramCleaner", "--urgency=normal")
@@ -100,6 +103,17 @@ def run_hide_dialog(
         "hiding for the default duration"
     )
     return "fallback", warning
+
+
+def findings_for_approval(findings: Sequence[Finding], config: Config) -> list[Finding]:
+    # The popup and checklist share the reason from this display copy.
+    displayed = []
+    for finding in findings:
+        preview = stop_rule_preview(finding, config)
+        if preview:
+            finding = replace(finding, reason=f"{preview}\n{finding.reason}")
+        displayed.append(finding)
+    return displayed
 
 
 def run_details_dialog(

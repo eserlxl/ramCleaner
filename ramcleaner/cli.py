@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ramcleaner import __version__
-from ramcleaner.actions import match_stop_rule, stop_finding
+from ramcleaner.actions import match_stop_rule, stop_finding, stop_rule_preview
 from ramcleaner.config import (
     MAX_DURATION_HOURS,
     MAX_DURATION_SECONDS,
@@ -330,7 +330,7 @@ def _print_finding_procs(
         mb = (proc.rss_kb + proc.swap_kb) // 1024
         cmd = _format_proc_command(proc)
         print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
-    command = match_stop_rule(list(finding.procs), config)
+    command = match_stop_rule(finding.procs, config)
     if command is not None:
         print(f"  stop: rule {_escape_unprintable(command)}")
     elif finding.rule == "zombie" and finding.zombies:
@@ -1006,6 +1006,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print(f"  hidden by watch until {_format_until(hidden)}; skipped")
                 continue
             prompted = True
+            preview = stop_rule_preview(finding, config)
+            if preview:
+                print(preview)
             while True:
                 try:
                     answer = input("Stop it? [y/N/d/h/?] ")

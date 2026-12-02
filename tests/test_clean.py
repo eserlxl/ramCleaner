@@ -19,6 +19,7 @@ from unittest.mock import Mock, call, patch
 import ramcleaner.detect as detect_module
 from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.cli import main
+from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
 from ramcleaner.procscan import scan_processes
 from ramcleaner.watch import load_ignored
@@ -230,6 +231,30 @@ class CleanTest(unittest.TestCase):
                 self.assertIn(fake_result.method, output)
                 self.assertIn("10, 11, 12, 13", output)
                 self.assertIn("14 (pid reused)", output)
+
+    def test_rule_scope_precedes_approval(self) -> None:
+        command = "codex app-server daemon stop"
+        config = Config(stop_rules=(("context-mode/start", command),))
+        stdout = io.StringIO()
+
+        def approve(prompt: str) -> str:
+            self.assertEqual(prompt, "Stop it? [y/N/d/h/?] ")
+            self.assertIn(command, stdout.getvalue())
+            self.assertIn("beyond the selected PIDs", stdout.getvalue())
+            return "y"
+
+        result = StopResult("idle-clones", f"rule: {command}", (10,), (), ())
+        with (
+            patch("ramcleaner.cli.load_config", return_value=config),
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=approve) as mock_input,
+            patch("ramcleaner.cli.stop_finding", return_value=result) as stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(self._clean_argv()), 0)
+        mock_input.assert_called_once()
+        stop.assert_called_once()
 
     def test_approve_second_finding_stops_only_that_finding(self) -> None:
         first = Finding("first", "idle-clones", "first owner", (10,), 1024, 0, "idle")
