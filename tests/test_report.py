@@ -619,6 +619,27 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), f"ramcleaner {ramcleaner.__version__}\n")
         scan.assert_not_called()
 
+    def test_help_version_and_history_override_need_no_home(self) -> None:
+        (self.root / "ignored.json").write_text(
+            json.dumps({"custom:key": time.time() + 3600}), encoding="utf-8"
+        )
+        with patch("ramcleaner.cli.default_history_path", side_effect=RuntimeError("no home")):
+            for argv, expected in (
+                (["--help"], "--version"),
+                (["report", "--help"], "--history-file"),
+                (["--version"], f"ramcleaner {ramcleaner.__version__}"),
+            ):
+                with self.subTest(argv=argv), redirect_stdout(io.StringIO()) as stdout:
+                    with self.assertRaises(SystemExit) as error:
+                        main(argv)
+                    self.assertEqual(error.exception.code, 0)
+                    self.assertIn(expected, stdout.getvalue())
+
+            with redirect_stdout(io.StringIO()) as stdout:
+                rc = main(["ignored", "--history-file", str(self.root / "history.json")])
+            self.assertEqual(rc, 0)
+            self.assertIn("custom:key  until ", stdout.getvalue())
+
     def test_history_file_help_states_what_each_subcommand_does_with_it(self) -> None:
         docs = " ".join((Path(__file__).resolve().parents[1] / "docs" / "cli-reference.md")
                         .read_text(encoding="utf-8").split())

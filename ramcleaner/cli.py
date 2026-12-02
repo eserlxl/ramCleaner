@@ -89,11 +89,7 @@ def _add_scan_options(
         default=2.0,
         help="Seconds between CPU samples (default: 2.0).",
     )
-    subparser.add_argument(
-        "--history-file",
-        default=default_history_path(),
-        help=history_help,
-    )
+    subparser.add_argument("--history-file", help=history_help)
     subparser.add_argument(
         "--proc-root",
         default=argparse.SUPPRESS,
@@ -218,7 +214,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     ignored_p.add_argument(
         "--history-file",
-        default=default_history_path(),
         help="History file whose directory holds ignored.json and watch.lock "
         "(default: XDG state directory).",
     )
@@ -900,11 +895,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         return _check_setup(proc_root=args.proc_root)
 
     if args.command == "ignored":
+        if args.hide_key is None and (args.hours is not None or args.until_reboot):
+            parser.error("--hours and --until-reboot need --hide-key")
+        if args.history_file is None:
+            args.history_file = default_history_path()
         history_path = Path(args.history_file)
         state_dir = history_path.parent
         ignored_path = state_dir / "ignored.json"
-        if args.hide_key is None and (args.hours is not None or args.until_reboot):
-            parser.error("--hours and --until-reboot need --hide-key")
         clearing = args.clear or args.clear_key is not None
         if (clearing or args.hide_key is not None) and not _check_state_paths(history_path):
             return 2
@@ -973,6 +970,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
+        if args.history_file is None:
+            args.history_file = default_history_path()
         if args.command == "clean" and not _check_state_paths(Path(args.history_file)):
             return 2
         try:
