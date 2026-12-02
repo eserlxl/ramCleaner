@@ -34,6 +34,7 @@ from ramcleaner.notify import NotifySend
 from ramcleaner.owner import OwnerUsage, _escape_unprintable, group_by_owner
 from ramcleaner.procscan import (
     Proc,
+    ScanError,
     clock_ticks,
     read_boot_id,
     read_uptime,
@@ -810,6 +811,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return _run(parser, args)
+    except ScanError as exc:
+        print(f"cannot scan processes: {exc}", file=sys.stderr)
+        return 1
     except KeyboardInterrupt:
         # Ctrl-C ends the line the prompt or scan left open; 130 is the shell's SIGINT status.
         print(file=sys.stderr)

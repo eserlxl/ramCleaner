@@ -13,6 +13,10 @@ _OOMD_SPARED_XATTRS = ("user.oomd_omit", "user.oomd_avoid")
 _UNKNOWN_CGROUP = ""
 
 
+class ScanError(OSError):
+    """A required procfs input could not be read or parsed."""
+
+
 @dataclass(frozen=True)
 class Proc:
     pid: int
@@ -97,8 +101,8 @@ def scan_processes(
     others: dict[int, Proc] = {}
     try:
         entries = list(root.iterdir())
-    except (FileNotFoundError, ProcessLookupError, PermissionError, OSError):
-        return (procs, others) if all_users else procs
+    except OSError as exc:
+        raise ScanError(exc.errno, exc.strerror or str(exc), str(root)) from exc
 
     for entry in entries:
         if not entry.name.isdigit():
@@ -215,7 +219,7 @@ def read_boot_id(proc_root: str | Path = "/proc") -> str | None:
     path = Path(proc_root) / "sys/kernel/random/boot_id"
     try:
         token = path.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
     if not token:
         return None
@@ -245,7 +249,19 @@ def read_memory_pressure(proc_root: str | Path = "/proc") -> float | None:
 
 
 def read_uptime(proc_root: str | Path) -> float:
-    return float((Path(proc_root) / "uptime").read_text(encoding="utf-8").split()[0])
+    path = Path(proc_root) / "uptime"
+    try:
+        fields = path.read_text(encoding="utf-8").split()
+        if not fields:
+            raise ValueError("empty file")
+        uptime = float(fields[0])
+        if not math.isfinite(uptime) or uptime < 0:
+            raise ValueError("expected a finite non-negative number")
+    except OSError as exc:
+        raise ScanError(exc.errno, exc.strerror or str(exc), str(path)) from exc
+    except ValueError as exc:
+        raise ScanError(errno.EINVAL, f"invalid uptime: {exc}", str(path)) from exc
+    return uptime
 
 
 def clock_ticks() -> int:

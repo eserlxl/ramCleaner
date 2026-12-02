@@ -853,6 +853,40 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(len(notifier.asked), 1)
         self.assertEqual([finding.rule for finding in notifier.asked[0]], ["idle-clones"])
 
+    def test_required_scan_failure_is_not_recorded(self) -> None:
+        history = b'[{"time": 1, "procs": {}, "zombies": []}]'
+        self.state_dir.mkdir(parents=True)
+        self.history_file.write_bytes(history)
+
+        def assert_failure(path: Path) -> None:
+            stderr = io.StringIO()
+            with (
+                patch.object(os, "getuid", return_value=1000),
+                patch.object(os, "geteuid", return_value=1000),
+                patch("ramcleaner.cli.NotifySend", return_value=_FakeNotifier("later")),
+                redirect_stderr(stderr),
+            ):
+                rc = main(["watch", "--interval", "0", "--proc-root", str(self.proc_root),
+                           "--cgroup-root", str(self.cgroup_root),
+                           "--history-file", str(self.history_file)])
+            self.assertEqual(rc, 1)
+            self.assertIn(str(path), stderr.getvalue())
+            self.assertEqual(len(stderr.getvalue().splitlines()), 1)
+            self.assertEqual(self.history_file.read_bytes(), history)
+
+        denied = PermissionError(errno.EACCES, "denied")
+        for reads in ([denied], [list(self.proc_root.iterdir()), denied]):
+            with self.subTest(sample=len(reads)), patch.object(Path, "iterdir", side_effect=reads):
+                assert_failure(self.proc_root)
+
+        uptime = self.proc_root / "uptime"
+        uptime.unlink()
+        assert_failure(uptime)
+        for raw in (b"", b"invalid", b"\xff", b"-1", b"nan", b"inf"):
+            with self.subTest(raw=raw):
+                uptime.write_bytes(raw)
+                assert_failure(uptime)
+
     def test_boot_id_recorded_when_readable(self) -> None:
         notifier = _FakeNotifier("ignore")
         with (
@@ -875,7 +909,7 @@ class WatchTest(unittest.TestCase):
             for stamp, size_mb in ((600, 64), (700, 128), (800, 192), (900, 256))
         ]
         self.state_dir.mkdir(parents=True)
-        for case in ("missing", "unreadable"):
+        for case in ("missing", "unreadable", "undecodable"):
             with self.subTest(case=case):
                 self.history_file.write_text(json.dumps(previous), encoding="utf-8")
                 if boot.is_dir():
@@ -885,6 +919,8 @@ class WatchTest(unittest.TestCase):
                 if case == "unreadable":
                     boot.parent.mkdir(parents=True, exist_ok=True)
                     boot.mkdir()
+                elif case == "undecodable":
+                    boot.write_bytes(b"\xff")
                 notifier = _FakeNotifier("later")
                 with redirect_stdout(io.StringIO()):
                     rc = run_watch(

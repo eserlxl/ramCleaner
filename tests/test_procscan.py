@@ -370,6 +370,12 @@ class ProcscanTest(unittest.TestCase):
             proc_root, _ = build_tree(tmp, [])
             self.assertEqual(read_boot_id(proc_root), "boot-fixture")
 
+    def test_undecodable_boot_id_is_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [])
+            (proc_root / "sys/kernel/random/boot_id").write_bytes(b"boot-\xff\n")
+            self.assertIsNone(read_boot_id(proc_root))
+
     def test_read_boot_id_permission_denied_returns_none(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             proc_root, _ = build_tree(tmp, [])
