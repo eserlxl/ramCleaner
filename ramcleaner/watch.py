@@ -10,8 +10,9 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
+from functools import cache
 from pathlib import Path
 from typing import Any, NamedTuple, TextIO
 
@@ -192,6 +193,10 @@ def _user_name(uid: int) -> str:
         return str(uid)
 
 
+def _group_total_kb(members: Iterable[Proc]) -> int:
+    return sum(proc.rss_kb + proc.swap_kb for proc in members)
+
+
 class OtherUserGroup(NamedTuple):
     owner_cg: str
     label: str
@@ -200,7 +205,7 @@ class OtherUserGroup(NamedTuple):
 
     @property
     def total_kb(self) -> int:
-        return sum(proc.rss_kb + proc.swap_kb for proc in self.members)
+        return _group_total_kb(self.members)
 
 
 def other_user_groups(procs: dict[int, Proc], min_mb: int) -> list[OtherUserGroup]:
@@ -211,16 +216,19 @@ def other_user_groups(procs: dict[int, Proc], min_mb: int) -> list[OtherUserGrou
         grouped.setdefault(owner_cg, []).append(proc)
         labels[owner_cg] = owner.label
     groups: list[OtherUserGroup] = []
+    cached_user_name = cache(_user_name)
+    min_kb = min_mb * 1024
     for owner_cg, members in grouped.items():
+        if _group_total_kb(members) < min_kb:
+            continue
         uids = sorted({proc.uid for proc in members})
         group = OtherUserGroup(
             owner_cg=owner_cg,
             label=labels[owner_cg],
-            names=", ".join(_user_name(uid) for uid in uids),
+            names=", ".join(cached_user_name(uid) for uid in uids),
             members=tuple(sorted(members, key=lambda proc: proc.pid)),
         )
-        if group.total_kb >= min_mb * 1024:
-            groups.append(group)
+        groups.append(group)
     groups.sort(key=lambda group: (-group.total_kb, group.owner_cg))
     return groups
 

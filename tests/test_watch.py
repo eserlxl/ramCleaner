@@ -2110,6 +2110,39 @@ class WatchTest(unittest.TestCase):
         self.assertIn(r"\x1b", groups[0].names)
         self.assertEqual(groups[0].names, r"bad\x1b[2Juser")
 
+    def test_account_lookups_follow_threshold_and_cache_uid(self) -> None:
+        alpha = Proc(
+            pid=80, ppid=1, state="S", comm="worker", cmdline=(), uid=1002,
+            rss_kb=512, swap_kb=512, cpu_ticks=0, start_ticks=100,
+            cgroup="/system.slice/alpha.service",
+        )
+        beta = dataclasses.replace(alpha, pid=81, cgroup="/system.slice/beta.service")
+        beta_peer = dataclasses.replace(beta, pid=82, uid=1001)
+        gamma = dataclasses.replace(alpha, pid=83, cgroup="/system.slice/gamma.service")
+        procs = {proc.pid: proc for proc in (gamma, alpha, beta, beta_peer)}
+        accounts = {
+            1001: SimpleNamespace(pw_name="worker"),
+            1002: SimpleNamespace(pw_name="service"),
+        }
+        with patch("ramcleaner.watch.pwd.getpwuid", side_effect=accounts.__getitem__) as lookup:
+            self.assertEqual(other_user_groups(procs, min_mb=3), [])
+            lookup.assert_not_called()
+
+            groups = other_user_groups(procs, min_mb=1)
+            self.assertCountEqual([call.args[0] for call in lookup.call_args_list], [1001, 1002])
+            self.assertEqual(
+                [(group.owner_cg, group.names) for group in groups],
+                [
+                    (beta.cgroup, "worker, service"),
+                    (alpha.cgroup, "service"),
+                    (gamma.cgroup, "service"),
+                ],
+            )
+
+            accounts[1002].pw_name = "renamed"
+            groups = other_user_groups(procs, min_mb=2)
+            self.assertEqual([group.names for group in groups], ["worker, renamed"])
+
     def test_hide_menu_records_choice_or_leaves_finding_open(self) -> None:
         config = Config(ignore_for_hours=2)
         stamp = 1000.0
