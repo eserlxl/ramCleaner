@@ -157,6 +157,36 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_launcher_runs_through_linked_bindir(self) -> None:
+        home = "/home/someone"
+        with tempfile.TemporaryDirectory() as tmp:
+            staged_home = Path(f"{tmp}{home}")
+            bindir = staged_home / ".local/bin"
+            bindir.parent.mkdir(parents=True)
+            real_bindir = staged_home / "bin"
+            real_bindir.mkdir()
+            bindir.symlink_to("../bin", target_is_directory=True)
+
+            result = subprocess.run(
+                ["make", "install", f"DESTDIR={tmp}", f"PREFIX={home}/.local"],
+                cwd=REPO_ROOT, env={**self._clean_env(), "HOME": home},
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+            # A file link must reach its checkout even with a lib directory beside bin.
+            (staged_home / "lib/ramcleaner").mkdir(parents=True)
+            checkout_link = real_bindir / "checkout-ramcleaner"
+            checkout_link.symlink_to(REPO_ROOT / "bin/ramcleaner")
+            for launcher in (bindir / "ramcleaner", checkout_link):
+                with self.subTest(launcher=launcher):
+                    result = subprocess.run(
+                        [sys.executable, "-ISB", launcher, "--version"],
+                        cwd=tmp, capture_output=True, text=True, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), f"ramcleaner {ramcleaner.__version__}")
+
     def test_install_preserves_linked_checkout(self) -> None:
         self._check_linked_checkout("install")
 

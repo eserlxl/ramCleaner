@@ -5,9 +5,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_bin_dir = Path(__file__).resolve().parent
-_lib_dir = _bin_dir.parent / "lib" / "ramcleaner"
-sys.path.insert(0, str(_lib_dir if _lib_dir.is_dir() else _bin_dir.parent))
+_launcher = Path(__file__).absolute()  # Keep a linked BINDIR, but never resolve against cwd.
+_import_dir = _launcher.parent.parent / "lib" / "ramcleaner"
+if _launcher.is_symlink() or not _import_dir.is_dir():
+    _target_root = _launcher.resolve().parent.parent
+    _target_lib = _target_root / "lib" / "ramcleaner"
+    _import_dir = _target_lib if _target_lib.is_dir() else _target_root
+sys.path.insert(0, str(_import_dir))
 
 from ramcleaner.cli import run_cli
 
