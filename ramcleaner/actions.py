@@ -277,6 +277,14 @@ def stop_finding(
             return "pid reused", ()
         if scanned.uid != caller_uid or current.uid != caller_uid:
             return "not permitted", ()
+        # The scanner prefixes command-derived identities with "00:".
+        if scanned.exe_id is not None and not scanned.exe_id.startswith("00:"):
+            try:
+                exe = (root / str(scanned.pid) / "exe").stat()
+            except OSError:
+                return _PROTECTION_UNVERIFIED, ()
+            if f"{exe.st_dev}:{exe.st_ino}" != scanned.exe_id:
+                return "pid reused", ()
         # Report unmappable cgroups even if is_protected would short-circuit.
         if _has_parent_component(current.cgroup) or _has_parent_component(scanned.cgroup):
             return _PROTECTION_UNVERIFIED, ()

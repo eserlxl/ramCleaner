@@ -583,6 +583,32 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (11,))
         self.assertEqual(self.signals, [(11, signal.SIGTERM)])
 
+    def test_same_argv_exec_invalidates_stop_approval(self) -> None:
+        replacement = self.root / "replacement"
+        replacement.touch()
+        alias = self.root / "alias"
+        alias.hardlink_to(self.proc_root / "executable")
+        write_proc(self.proc_root, {**self.specs[0], "exe": replacement})
+        write_proc(self.proc_root, {**self.specs[1], "exe": alias})
+
+        blocked = self.stop(config=Config(stop_rules=(("bun", "fixture-stop"),)))
+        self.assertEqual(
+            blocked.skipped, ((10, "pid reused"), (11, "rule skipped for unverified member")),
+        )
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+
+        direct = self.stop()
+        self.assertEqual(direct.skipped, ((10, "pid reused"),))
+        self.assertEqual(direct.stopped, (11,))
+        self.assertEqual(self.signals, [(11, signal.SIGTERM)])
+
+        (self.proc_root / "10/exe").unlink()
+        remaining = replace(self.finding, pids=(10,), procs=(self.procs[10],))
+        self.assertEqual(self.stop(remaining).skipped, ((10, "protection unverified"),))
+        command_scan = replace(remaining, procs=(scan_processes(self.proc_root)[10],))
+        self.assertEqual(self.stop(command_scan).stopped, (10,))
+
     def _growth_finding(self, config: Config) -> Finding:
         history = [
             {"time": stamp, "boot_id": "boot-fixture", "procs": {"10:100": size_mb * 1024},
