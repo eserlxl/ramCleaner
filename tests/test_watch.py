@@ -3708,6 +3708,43 @@ class NotifySendTest(unittest.TestCase):
             self.assertIn("beyond the selected PIDs", text)
             self.assertNotIn("\x1b", text)
 
+    def test_growth_approval_names_scanned_command(self) -> None:
+        evidence = "RSS + swap grew by 512 MiB across 5 scans in 6 h"
+        config = Config(stop_rules=((r"export\.py$", "daemon stop"),))
+        warning = (
+            "Stop rule: daemon stop\n"
+            "This may stop the whole daemon, affecting processes beyond the selected PIDs.\n"
+        )
+        for script, prefix, popup_label, row_label in (
+            ("export.py", warning, "python3 export.py", "python3 export.py"),
+            ("job<&>\x1b.py", "", r"python3 job&lt;&amp;&gt;\x1b.py", r"python3 job<&>\x1b.py"),
+        ):
+            with self.subTest(script=script):
+                proc = Proc(
+                    pid=4101, ppid=1, state="S", comm="python3", uid=os.getuid(),
+                    cmdline=("/usr/bin/python3", f"/home/user/{script}"),
+                    rss_kb=768 * 1024, swap_kb=0, cpu_ticks=0, start_ticks=100, cgroup="",
+                )
+                finding = Finding(
+                    key="growth:boot:4101:100", rule="growth", owner_label="org.kde.konsole tab 20",
+                    pids=(proc.pid,), rss_kb=proc.rss_kb, swap_kb=proc.swap_kb,
+                    reason=evidence, procs=(proc,),
+                )
+                displayed = notify_module.findings_for_approval([finding], config)
+                dialog = Mock(return_value=subprocess.CompletedProcess([], 1, "", ""))
+                with patch(
+                    "ramcleaner.notify.subprocess.Popen", return_value=_FakePopen([], "details\n")
+                ) as popup:
+                    NotifySend(dialog_runner=dialog).ask(displayed, 30)
+
+                self.assertEqual(
+                    popup.call_args.args[0][-1],
+                    f"{prefix}{popup_label} — {evidence} (PIDs: 4101)",
+                )
+                self.assertEqual(
+                    dialog.call_args.args[0][-2:], ["4101", f"{prefix}{row_label} — {evidence}"]
+                )
+
     def test_ask_runs_notify_send_concurrently_and_maps_answers(self) -> None:
         f1 = self._finding("k1", (10, 11))
         f2 = self._finding("k2", (12, 13))

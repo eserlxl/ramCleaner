@@ -127,6 +127,8 @@ options:
 
 Refuses to run as root (real or effective uid 0): prints `watch stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning.
 
+A growth finding's popup and `Details...` row show the scanned command (for example, `python3 export.py`) alongside the PID, RSS + swap increase, scan count, and elapsed time. If a stop rule matches, its daemon warning appears first.
+
 Runs a single scan pass intended for `ramcleaner-watch.service`:
 
 1. Opens `watch.lock` in the parent directory of `--history-file` and takes a non-blocking exclusive lock (`fcntl.flock` with `LOCK_EX | LOCK_NB`). If another `watch` process holds the lock, prints `another watch is running` to `stderr` and exits `0`.

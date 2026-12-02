@@ -12,7 +12,7 @@ from dataclasses import replace
 
 from ramcleaner.actions import stop_rule_preview
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding, format_size
+from ramcleaner.detect import Finding, command_key, command_label, format_size
 from ramcleaner.owner import _escape_unprintable
 
 _BASE_ARGV = ("notify-send", "--app-name=ramCleaner", "--urgency=normal")
@@ -146,6 +146,9 @@ def findings_for_approval(findings: Sequence[Finding], config: Config) -> list[F
     # The popup and checklist share the reason from this display copy.
     displayed = []
     for finding in findings:
+        if finding.rule == "growth" and finding.procs:
+            label = command_label(*command_key(finding.procs[0]))
+            finding = replace(finding, reason=f"{_escape_unprintable(label)} — {finding.reason}")
         preview = stop_rule_preview(finding, config)
         if preview:
             finding = replace(finding, reason=f"{preview}\n{finding.reason}")
