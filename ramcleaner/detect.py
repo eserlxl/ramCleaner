@@ -156,11 +156,10 @@ def format_size(kb: int) -> str:
 def _is_browser_child(proc: Proc) -> bool:
     # Chromium and Electron (--type=) and Firefox (-contentproc) run one content process per
     # background tab or window; they look like clones, but stopping one closes a tab.
+    arguments: Sequence[str] = proc.cmdline[1:]
     # Rewritten argv can leave empty NUL-padding arguments after the joined string.
-    words = [arg for arg in proc.cmdline if arg]
-    arguments = words[1:]
-    if len(words) == 1:
-        arguments = words[0].split()[1:]
+    if proc.cmdline and not any(arguments):
+        arguments = proc.cmdline[0].split()[1:]
     return any(
         (arg.startswith("--type=") and arg[7:] in _BROWSER_CHILD_TYPES)
         or arg == "-contentproc"

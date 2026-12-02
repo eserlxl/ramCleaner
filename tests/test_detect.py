@@ -420,6 +420,26 @@ class DetectTest(DetectFixture):
         self.assertFalse(_is_browser_child(replace(
             proc, cmdline=("/usr/bin/bun", "--silent", "/opt/context-mode/start.mjs"))))
 
+    def test_blank_argv0_preserves_browser_child_markers(self) -> None:
+        pids = (10, 11, 12, 13)
+        for marker, expected in (
+            ("--type=renderer", []),
+            ("-contentproc", []),
+            ("--type=batch", [("idle-clones", pids), ("growth", (10,))]),
+        ):
+            with self.subTest(marker=marker):
+                workers = {
+                    pid: replace(self.procs[pid], comm="notes-app", cmdline=("", marker),
+                                 rss_kb=612 * 1024, swap_kb=0)
+                    for pid in pids
+                }
+                findings = self.findings(
+                    first=workers, second=workers, history=self.growth_history(),
+                )
+                self.assertCountEqual(
+                    [(finding.rule, finding.pids) for finding in findings], expected,
+                )
+
     def test_single_string_cmdline_browser_child_exclusions(self) -> None:
         for cmdline, expected in (
             (("/usr/lib/chromium/chromium --type=renderer --foo",), []),
