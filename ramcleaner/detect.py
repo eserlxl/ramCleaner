@@ -242,7 +242,7 @@ def detect(
     }
     findings: list[Finding] = []
     if rules is None or "idle-clones" in rules:
-        findings.extend(_idle_clone_findings(first, eligible, config, uptime_s, clk_tck))
+        findings.extend(_idle_clone_findings(first, second, eligible, config, uptime_s, clk_tck))
     check_zombies = rules is None or "zombie" in rules
     check_growth = rules is None or "growth" in rules
     if check_zombies or check_growth:
@@ -258,33 +258,49 @@ def detect(
 
 def _idle_clone_findings(
     first: dict[int, Proc],
+    second: dict[int, Proc],
     eligible: dict[int, Proc],
     config: Config,
     uptime_s: float,
     clk_tck: int,
 ) -> Iterator[Finding]:
-    clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str | None], list[Proc]]] = {}
-    for proc in eligible.values():
+    parents = set()
+    candidates = []
+    for proc in second.values():
+        if proc.state in ("Z", "X", "x") or proc.exe_id is None:
+            continue
+        command = _command(proc, lossless=True)
+        cwd_id = None
+        if _may_run_relative_script(command):
+            cwd_id = proc.cwd_id
+            if cwd_id is None:
+                continue
+        _, owner_cgroup = resolve_owner(proc.cgroup)
+        group = owner_cgroup, command, proc.tty_nr
+        identity = proc.exe_id, cwd_id
+        # Even a busy or newly forked worker identifies its matching parent as a supervisor.
+        parents.add((proc.ppid, group, identity))
+
         previous = first.get(proc.pid)
         if (
-            previous is not None
+            proc.pid in eligible
+            and previous is not None
             and previous.start_ticks == proc.start_ticks
-            and proc.exe_id is not None
             and previous.exe_id == proc.exe_id
             and previous.tty_nr == proc.tty_nr
+            and (cwd_id is None or cwd_id == previous.cwd_id)
             and remained_idle(previous, proc)
             and uptime_s - proc.start_ticks / clk_tck > config.min_age_hours * 3600
             and not _is_browser_child(proc)
         ):
-            command = _command(proc, lossless=True)
-            cwd_id = None
-            if _may_run_relative_script(command):
-                cwd_id = proc.cwd_id
-                if cwd_id is None or cwd_id != previous.cwd_id:
-                    continue
-            _, owner_cgroup = resolve_owner(proc.cgroup)
-            contexts = clones.setdefault((owner_cgroup, command, proc.tty_nr), {})
-            contexts.setdefault((proc.exe_id, cwd_id), []).append(proc)
+            candidates.append((proc, group, identity))
+
+    clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str | None], list[Proc]]] = {}
+    for proc, group, identity in candidates:
+        if (proc.pid, group, identity) in parents:
+            continue
+        contexts = clones.setdefault(group, {})
+        contexts.setdefault(identity, []).append(proc)
 
     for (owner_cgroup, command, tty_nr), contexts in clones.items():
         for identity, members in contexts.items():

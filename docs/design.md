@@ -80,6 +80,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    Python `-c` and `-m` workers must also share a working directory because imports can resolve
    there. This applies even to `python -c 'pass'`. ramCleaner checks the directory's device and
    inode in both samples and skips a worker whose directory no longer matches at stop time.
+   A process that directly parents a live worker with the same clone identity in the latest
+   sample is a pool supervisor, even when the child is busy. Only the remaining workers count
+   toward the thresholds and appear in the approval.
    A group is a finding when it has at least `min_clones` members (default 4) that are idle
    (no CPU ticks between the two samples), older than `min_age_hours` (default 6 h), and whose
    RSS + swap totals at least `min_group_mb` (default 1024). A group whose executable and

@@ -195,6 +195,32 @@ class DetectTest(DetectFixture):
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
 
+    def test_prefork_supervisor_is_excluded_from_idle_clones(self) -> None:
+        supervisor = replace(self.procs[10], pid=4100, rss_kb=192 * 1024, swap_kb=64 * 1024)
+        first = {4100: supervisor}
+        for pid in (4101, 4102, 4103, 4199):
+            first[pid] = replace(supervisor, pid=pid, ppid=4100)
+        second = {**first, 4199: replace(first[4199], cpu_ticks=first[4199].cpu_ticks + 1)}
+        for config in (Config(), Config(min_group_mb=0)):
+            self.assertEqual(self.findings(first=first, second=second, config=config), [])
+
+        first[4104] = second[4104] = replace(first[4103], pid=4104)
+        finding, = self.findings(first=first, second=second)
+        self.assertEqual(finding.pids, (4101, 4102, 4103, 4104))
+        self.assertEqual(finding.procs, tuple(second[pid] for pid in finding.pids))
+        self.assertEqual(finding.rss_kb, 4 * 192 * 1024)
+        self.assertEqual(finding.swap_kb, 4 * 64 * 1024)
+        lighter = {**second, 4104: replace(second[4104], rss_kb=second[4104].rss_kb - 1)}
+        self.assertEqual(self.findings(first=first, second=lighter), [])
+
+        # A candidate's only child can be a busy worker that just appeared.
+        child = replace(second[4199], pid=4200, ppid=4104, state="R")
+        second[4200] = child
+        self.assertEqual(self.findings(first=first, second=second), [])
+        for other in (replace(child, state="Z"), replace(child, tty_nr=34817)):
+            second[4200] = other
+            self.assertEqual(self.findings(first=first, second=second), [finding])
+
     def test_seven_hour_clones_exceed_six_hour_minimum(self) -> None:
         procs = {
             pid: replace(proc, start_ticks=(100000 - 7 * 3600) * 100)
