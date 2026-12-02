@@ -1368,12 +1368,13 @@ class WatchTest(unittest.TestCase):
     def test_load_ignored_unreadable_file_warns_and_treats_as_empty(self) -> None:
         stderr = io.StringIO()
         with (
-            patch.object(Path, "read_text", side_effect=PermissionError("denied")),
+            patch.object(Path, "read_text", side_effect=PermissionError("access\rdenied")),
             redirect_stderr(stderr),
         ):
-            self.assertEqual(load_ignored(self.ignored_file), {})
-        self.assertIn("Warning: cannot read ignored", stderr.getvalue())
-        self.assertIn("denied", stderr.getvalue())
+            self.assertEqual(load_ignored(self.state_dir / "bad\nname.json"), {})
+        self.assertEqual(stderr.getvalue().splitlines(), [
+            rf"Warning: cannot read ignored {self.state_dir}/bad\x0aname.json: access\x0ddenied",
+        ])
 
     def test_overlapping_reviewers_run_one_stop_rule(self) -> None:
         config = Config(stop_rules=(("context-mode/start", "fixture-stop"),), term_timeout=0)
@@ -3271,6 +3272,18 @@ class FormatTest(unittest.TestCase):
             "Skipped: 14 (pid reused), 15 (not permitted).",
         )
 
+    def test_stop_method_is_one_log_line(self) -> None:
+        result = StopResult(
+            "k", "rule: app\nstop\x1b[2J", (), (),
+            skipped=((14, "pid\rreused"),),
+            errors=((15, "failed\u2028again"),),
+        )
+        self.assertEqual(
+            format_stop_result(result),
+            r"0 processes stopped. Method: rule: app\x0astop\x1b[2J. "
+            r"Skipped: 14 (pid\x0dreused). Errors: 15 (failed\u2028again).",
+        )
+
     def _sized_finding(self) -> Finding:
         def proc(pid: int, rss_kb: int, swap_kb: int) -> Proc:
             return Proc(
@@ -4362,7 +4375,7 @@ class NotifySendTest(unittest.TestCase):
 
             def communicate_with_error(timeout: float | None = None) -> tuple[str, str]:
                 if not proc.killed:
-                    raise OSError("broken pipe")
+                    raise OSError("broken\npipe\x1b[2J")
                 return orig_communicate(timeout)
 
             proc.communicate = unittest.mock.Mock(  # type: ignore[method-assign]
@@ -4387,7 +4400,7 @@ class NotifySendTest(unittest.TestCase):
         _assert_positive_timeouts(self, proc.communicate_timeouts)
         self.assertEqual(
             stderr.getvalue().splitlines(),
-            ["Warning: notify-send unavailable: broken pipe"],
+            [r"Warning: notify-send unavailable: broken\x0apipe\x1b[2J"],
         )
 
     def test_inform_nonzero_exit_warns_once_and_returns(self) -> None:

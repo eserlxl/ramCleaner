@@ -55,16 +55,16 @@ def format_stop_result(result: StopResult, finding: Finding | None = None) -> st
     noun = "process" if count == 1 else "processes"
     stopped = ", ".join(str(pid) for pid in result.stopped)
     parts = [f"{count} {noun} stopped: {stopped}." if stopped else f"{count} {noun} stopped."]
-    parts.append(f"Method: {result.method}.")
+    parts.append(f"Method: {_escape_unprintable(result.method)}.")
     if result.still_alive:
         alive = ", ".join(str(pid) for pid in result.still_alive)
         parts.append(f"Still running: {alive}.")
     if result.skipped:
         skipped = ", ".join(f"{pid} ({reason})" for pid, reason in result.skipped)
-        parts.append(f"Skipped: {skipped}.")
+        parts.append(f"Skipped: {_escape_unprintable(skipped)}.")
     if result.errors:
         errors = ", ".join(f"{pid} ({reason})" for pid, reason in result.errors)
-        parts.append(f"Errors: {errors}.")
+        parts.append(f"Errors: {_escape_unprintable(errors)}.")
     if finding is not None and result.stopped:
         # Sizes are the scan-time figures of the processes that actually exited.
         stopped_pids = set(result.stopped)
@@ -167,12 +167,12 @@ def load_ignored(
     except OSError as exc:
         if for_update:
             raise
-        print(f"Warning: cannot read ignored {path}: {exc}", file=sys.stderr)
-        return {}
+        error = str(exc)
     except (ValueError, OverflowError, RecursionError) as exc:
         note = keep_corrupt_note(path) if keep_corrupt else ""
-        print(f"Warning: cannot read ignored {path}: {exc}{note}", file=sys.stderr)
-        return {}
+        error = f"{exc}{note}"
+    print(_escape_unprintable(f"Warning: cannot read ignored {path}: {error}"), file=sys.stderr)
+    return {}
 
 
 def save_ignored(
@@ -314,7 +314,7 @@ def _check_state_paths(history_path: Path) -> bool:
                     return False
                 seen[identity] = path
     except OSError as exc:
-        print(f"cannot validate --history-file: {exc}", file=sys.stderr)
+        print(f"cannot validate --history-file: {_escape_unprintable(str(exc))}", file=sys.stderr)
         return False
     return True
 
@@ -360,10 +360,10 @@ def run_watch(
         try:
             lock_file = stack.enter_context(acquire_watch_lock(state_dir))
         except WatchLockBusy as exc:
-            print(exc, file=sys.stderr)
+            print(_escape_unprintable(str(exc)), file=sys.stderr)
             return 0
         except OSError as exc:
-            print(f"{_journal_prefix(_LOG_ERR)}{exc}")
+            print(f"{_journal_prefix(_LOG_ERR)}{_escape_unprintable(str(exc))}")
             return 1
 
         history = load_history(history_path)
@@ -420,7 +420,7 @@ def run_watch(
         try:
             append_scan(history_path, entry, keep_hours=config.history_hours, now=stamp)
         except OSError as exc:
-            print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {exc}")
+            print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {_escape_unprintable(str(exc))}")
             exit_code = 1
 
         ignored_path = state_dir / "ignored.json"
@@ -428,7 +428,7 @@ def run_watch(
             ignored = load_ignored(ignored_path, keep_corrupt=True, for_update=True)
             hides_loaded = True
         except OSError as exc:
-            print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
+            print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {_escape_unprintable(str(exc))}")
             exit_code = 1
             ignored = {}
             hides_loaded = False
@@ -441,7 +441,7 @@ def run_watch(
             try:
                 save_ignored(ignored_path, ignored, at, boot_id)
             except OSError as exc:
-                print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {exc}")
+                print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {_escape_unprintable(str(exc))}")
                 exit_code = 1
                 needs_save = True
             else:

@@ -696,6 +696,23 @@ class ReportTest(unittest.TestCase):
                 self.assertIn(key, stderr.getvalue())
                 scan.assert_not_called()
 
+    def test_external_error_text_is_one_line(self) -> None:
+        text = "bad\npath\x1b[2J"
+        escaped = r"bad\x0apath\x1b[2J"
+        for argv, diagnostic in (
+            (["report"], escaped),
+            (["report", text], f"unrecognized arguments: {escaped}"),
+        ):
+            with self.subTest(argv=argv):
+                with (
+                    patch.object(cli_module, "load_config", side_effect=cli_module.ConfigError(text)),
+                    redirect_stderr(io.StringIO()) as stderr,
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    main(argv)
+                self.assertEqual(error.exception.code, 2)
+                self.assertEqual(stderr.getvalue().partition(": error: ")[2], diagnostic + "\n")
+
     def test_report_shows_zswap_suffix_only_when_present(self) -> None:
         yakuake_cg = (
             "/user.slice/user-1000.slice/user@1000.service/app.slice/"

@@ -12,6 +12,7 @@ from dataclasses import replace
 from ramcleaner.actions import stop_rule_preview
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
+from ramcleaner.owner import _escape_unprintable
 
 _BASE_ARGV = ("notify-send", "--app-name=ramCleaner", "--urgency=normal")
 _INFORM_TIMEOUT_S = 10.0
@@ -374,9 +375,9 @@ class NotifySend:
             raise
 
         if warning is not None:
-            print(warning, file=sys.stderr)
+            print(_escape_unprintable(warning), file=sys.stderr)
         if dialog_warning is not None:
-            print(dialog_warning, file=sys.stderr)
+            print(_escape_unprintable(dialog_warning), file=sys.stderr)
         return answers
 
     def inform(self, summary: str, body: str = "") -> None:
@@ -384,7 +385,7 @@ class NotifySend:
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
         except OSError as exc:
-            print(f"Warning: notify-send unavailable: {exc}", file=sys.stderr)
+            print(f"Warning: notify-send unavailable: {_escape_unprintable(str(exc))}", file=sys.stderr)
             return
         try:
             proc.communicate(timeout=_INFORM_TIMEOUT_S)
@@ -396,13 +397,13 @@ class NotifySend:
                 raise
             if exc is not None:
                 print(
-                    f"Warning: failed to reap notify-send: {exc}",
+                    f"Warning: failed to reap notify-send: {_escape_unprintable(str(exc))}",
                     file=sys.stderr,
                 )
                 return
         except OSError as exc:
             _reap_process(proc, force_kill=True)
-            print(f"Warning: notify-send unavailable: {exc}", file=sys.stderr)
+            print(f"Warning: notify-send unavailable: {_escape_unprintable(str(exc))}", file=sys.stderr)
             return
         except BaseException:
             _reap_process(proc, force_kill=True)

@@ -9,6 +9,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from ramcleaner.owner import _escape_unprintable
+
 
 def default_history_path() -> Path:
     xdg = Path(os.environ.get("XDG_STATE_HOME", ""))
@@ -77,12 +79,12 @@ def load_history(
     except OSError as exc:
         if for_update:
             raise
-        print(f"Warning: cannot read history {path}: {exc}", file=sys.stderr)
-        return []
+        error = str(exc)
     except (ValueError, OverflowError, RecursionError) as exc:
         note = keep_corrupt_note(path) if keep_corrupt else ""
-        print(f"Warning: cannot read history {path}: {exc}{note}", file=sys.stderr)
-        return []
+        error = f"{exc}{note}"
+    print(_escape_unprintable(f"Warning: cannot read history {path}: {error}"), file=sys.stderr)
+    return []
 
 
 def write_json_atomic(path: str | Path, data: object) -> None:

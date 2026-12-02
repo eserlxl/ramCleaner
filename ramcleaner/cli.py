@@ -13,6 +13,7 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import NoReturn
 
 from ramcleaner import __version__
 from ramcleaner.actions import (
@@ -121,8 +122,13 @@ def _hide_hours(text: str) -> int:
     return value
 
 
+class _ArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> NoReturn:
+        super().error(_escape_unprintable(message))
+
+
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _ArgumentParser(
         prog="ramcleaner",
         description="Report memory usage attributed to owning applications and units.",
     )
@@ -461,7 +467,7 @@ def _check_setup(
 
     zenity = which("zenity")
     if zenity:
-        print(f"zenity: {zenity}")
+        print(f"zenity: {_escape_unprintable(zenity)}")
     else:
         print(
             "zenity: missing (warning: Hide... falls back to the dismissal duration, "
@@ -499,11 +505,11 @@ def _check_setup(
                 check=False,
             )
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
-            print(f"timer: unknown (warning: systemctl failed: {exc})")
+            print(f"timer: unknown (warning: systemctl failed: {_escape_unprintable(str(exc))})")
         else:
             state = completed.stdout.strip() or f"exit status {completed.returncode}"
+            timer_line = f"timer: ramcleaner-watch.timer {_escape_unprintable(state)}"
             if completed.returncode == 0:
-                timer_line = f"timer: ramcleaner-watch.timer {state}"
                 try:
                     enabled = run(
                         ["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"],
@@ -528,10 +534,7 @@ def _check_setup(
                     else:
                         print(timer_line)
             else:
-                print(
-                    f"timer: ramcleaner-watch.timer {_escape_unprintable(state)} "
-                    "(warning: watch does not run periodically)"
-                )
+                print(f"{timer_line} (warning: watch does not run periodically)")
         budget_s = (config.ask_timeout_minutes * 60 + 600) if config is not None else None
         _print_service_state(service, service_error, budget_s=budget_s, monotonic=monotonic)
     return 1 if failed else 0
@@ -710,7 +713,7 @@ def _print_service_state(
 ) -> None:
     # An active timer can still start a service that fails every run.
     if error is not None:
-        print(f"service: unknown (warning: {error})")
+        print(f"service: unknown (warning: {_escape_unprintable(error)})")
         return
     keys = ("ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestamp")
     if any(key not in fields for key in keys):
@@ -843,7 +846,7 @@ def _hide_key(
         value = time.time() + hours * 3600
     err = _record_hide(args.history_file, key, value, boot_id)
     if err:
-        print(err, file=sys.stderr)
+        print(_escape_unprintable(err), file=sys.stderr)
         return 1
     return 0
 
@@ -880,7 +883,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return _run(parser, args)
     except ScanError as exc:
-        print(f"cannot scan processes: {exc}", file=sys.stderr)
+        print(f"cannot scan processes: {_escape_unprintable(str(exc))}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         # Ctrl-C ends the line the prompt or scan left open; 130 is the shell's SIGINT status.
@@ -935,10 +938,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     )
                 return 0
             except WatchLockBusy as exc:
-                print(exc, file=sys.stderr)
+                print(_escape_unprintable(str(exc)), file=sys.stderr)
                 return 1
             except OSError as exc:
-                print(f"cannot update ignored.json: {exc}", file=sys.stderr)
+                print(f"cannot update ignored.json: {_escape_unprintable(str(exc))}", file=sys.stderr)
                 return 1
 
         ignored = load_ignored(ignored_path)
@@ -1091,7 +1094,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         args.proc_root,
                     )
                     if isinstance(outcome, str):
-                        print(f"{outcome}; not hidden")
+                        print(f"{_escape_unprintable(outcome)}; not hidden")
                         exit_code = 1
                     elif args.skip_hidden and outcome is not None:
                         ignored[finding.ignore_key] = outcome
