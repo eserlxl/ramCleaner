@@ -160,6 +160,8 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
 
 def _pick_held_by(members: list[Proc]) -> Proc:
     remaining = {p.pid: p for p in members}
+    # Repeated PIDs in an iterable can make child subtrees overlap.
+    unique_pids = len(remaining) == len(members)
     children: dict[int, list[Proc]] = {p.pid: [] for p in members}
     roots: list[Proc] = []
     for p in members:
@@ -169,14 +171,24 @@ def _pick_held_by(members: list[Proc]) -> Proc:
             roots.append(p)
 
     # Members unreachable from any root compete as they would in a purely cyclic group.
+    rooted_totals: dict[int, int] = {}
     pending = roots.copy()
     while pending:
         p = pending.pop()
         if remaining.pop(p.pid, None) is not None:
+            if unique_pids:
+                rooted_totals[p.pid] = p.rss_kb + p.swap_kb
             pending.extend(children[p.pid])
     candidates = [*roots, *remaining.values()]
 
+    # Parents were visited first, so each child's total is ready in reverse order.
+    for pid in reversed(rooted_totals):
+        rooted_totals[pid] += sum(rooted_totals[child.pid] for child in children[pid])
+
     def subtree_kb(root: Proc, excluded: set[int] | frozenset[int] = frozenset()) -> int:
+        # A rooted subtree never contains an excluded ancestor.
+        if (cached := rooted_totals.get(root.pid)) is not None:
+            return cached
         total = 0
         stack = [root]
         seen = set(excluded)

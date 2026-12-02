@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import sys
 import tempfile
 import unittest
 
-from ramcleaner.owner import Owner, group_by_owner, resolve_owner
-from ramcleaner.procscan import scan_processes
+from ramcleaner.owner import Owner, _pick_held_by, group_by_owner, resolve_owner
+from ramcleaner.procscan import Proc, scan_processes
 from tests.fakeproc import build_tree
 
 
@@ -471,6 +472,34 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(by_cg["/"].swap_bytes, 20 * mib)
         self.assertEqual(by_cg[app_cg].ram_bytes, 300 * mib)
         self.assertEqual(by_cg[app_cg].swap_bytes, 50 * mib)
+
+    def test_deep_holder_search_has_linear_visits(self) -> None:
+        def count_visits(length: int) -> int:
+            visits = 0
+
+            class CountedPid(int):
+                def __hash__(self) -> int:
+                    nonlocal visits
+                    visits += 1
+                    return super().__hash__()
+
+            chain = [
+                Proc(
+                    pid=CountedPid(pid), ppid=CountedPid(pid + 1), state="S", comm="worker",
+                    cmdline=(), uid=1000, rss_kb=1, swap_kb=0, cpu_ticks=0, start_ticks=pid,
+                    cgroup="/",
+                )
+                for pid in range(1, length + 1)
+            ]
+            # PID 1 holds exactly half of PID 2's subtree, so the search stops at PID 2.
+            self.assertEqual(_pick_held_by(chain).pid, 2)
+            return visits
+
+        length = sys.getrecursionlimit() // 2 + 1
+        short_visits = count_visits(length)
+        long_visits = count_visits(2 * length)
+        self.assertGreater(short_visits, 0)
+        self.assertAlmostEqual(long_visits, 2 * short_visits, delta=short_visits // 4)
 
     def test_mixed_root_and_cycle_picks_heavy_component(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
