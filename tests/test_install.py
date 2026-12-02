@@ -186,6 +186,45 @@ class InstallTest(unittest.TestCase):
             self.assertFalse((root / "lib/ramcleaner").exists())
             self.assertFalse((root / "share/ramcleaner").exists())
 
+    def test_staging_rejects_relative_destinations(self) -> None:
+        directories = {
+            "PREFIX": "/usr",
+            "BINDIR": "/usr/bin",
+            "LIBDIR": "/usr/lib/ramcleaner",
+            "USERUNITDIR": "/usr/lib/systemd/user",
+        }
+        for name, filename in (
+            ("PREFIX", "share/ramcleaner/config.example.toml"),
+            ("BINDIR", "ramcleaner"),
+            ("LIBDIR", "ramcleaner/__init__.py"),
+            ("USERUNITDIR", "ramcleaner-watch.service"),
+        ):
+            with self.subTest(directory=name), tempfile.TemporaryDirectory() as tmp:
+                destdir = Path(tmp) / "stage"
+                guards = (
+                    destdir / "usr/lib/ramcleaner/ramcleaner/__init__.py",
+                    Path(tmp) / "stageunits" / filename,
+                )
+                for guard in guards:
+                    guard.parent.mkdir(parents=True)
+                    guard.write_bytes(b"keep")
+                original_paths = set(Path(tmp).rglob("*"))
+                overrides = directories | {name: "units"}
+                make_vars = [f"{key}={value}" for key, value in overrides.items()]
+
+                for target in ("install", "uninstall"):
+                    with self.subTest(target=target):
+                        result = subprocess.run(
+                            ["make", target, f"DESTDIR={destdir}", *make_vars],
+                            cwd=REPO_ROOT, env=self._clean_env(),
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertNotEqual(result.returncode, 0, result.stdout)
+                        self.assertIn(f"{name} (units) must be an absolute path", result.stderr)
+                        self.assertEqual(set(Path(tmp).rglob("*")), original_paths)
+                        for guard in guards:
+                            self.assertEqual(guard.read_bytes(), b"keep")
+
     def test_install_substitutes_bindir_with_sed_metacharacters(self) -> None:
         prefix = "/opt/a&b|c"
         with tempfile.TemporaryDirectory() as tmp:
