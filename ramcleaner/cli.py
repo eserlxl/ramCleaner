@@ -986,7 +986,12 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print(f"cannot update ignored.json: {_escape_unprintable(str(exc))}", file=sys.stderr)
                 return 1
 
-        ignored = load_ignored(ignored_path)
+        try:
+            ignored = read_ignored(ignored_path)
+        except (OSError, ValueError) as exc:
+            error = f"cannot read ignored {ignored_path}: {exc}"
+            print(_escape_unprintable(error), file=sys.stderr)
+            return 1
         now = time.time()
         boot_id = read_boot_id(args.proc_root)
         lines: list[str] = []

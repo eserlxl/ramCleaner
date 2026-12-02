@@ -2846,6 +2846,40 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(stdout.getvalue().strip(), "Suppressed findings: none")
         self.assertFalse(self.history_file.exists())
 
+    def test_ignored_listing_fails_when_state_is_unreadable(self) -> None:
+        state_dir = self.root / "bad\nstate"
+        state_dir.mkdir()
+        ignored = state_dir / "ignored.json"
+        args = [
+            "--proc-root", str(self.proc_root), "ignored",
+            "--history-file", str(state_dir / "history.json"),
+        ]
+
+        with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+            self.assertEqual(main(args), 0)
+        self.assertEqual(stdout.getvalue(), "Suppressed findings: none\n")
+        self.assertEqual(stderr.getvalue(), "")
+        self.assertEqual(list(state_dir.iterdir()), [])
+
+        def assert_failed_listing() -> None:
+            with redirect_stdout(io.StringIO()) as stdout, redirect_stderr(io.StringIO()) as stderr:
+                self.assertEqual(main(args), 1)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertIn(rf"{self.root}/bad\x0astate/ignored.json", stderr.getvalue())
+            self.assertEqual(list(state_dir.iterdir()), [ignored])
+
+        ignored.write_text("{}", encoding="utf-8")
+        denied = PermissionError(errno.EACCES, "Permission denied")
+        with patch.object(Path, "read_text", side_effect=denied):
+            assert_failed_listing()
+        self.assertEqual(ignored.read_text(encoding="utf-8"), "{}")
+
+        for contents in ("{", '{"key": null}'):
+            with self.subTest(contents=contents):
+                ignored.write_text(contents, encoding="utf-8")
+                assert_failed_listing()
+                self.assertEqual(ignored.read_text(encoding="utf-8"), contents)
+
     def test_ignored_clear_empties_file_and_allows_reask(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_text(
