@@ -876,6 +876,7 @@ def _scan_and_detect(
         history,
         boot_id=boot_id,
         cgroup_root=args.cgroup_root,
+        rules=args.rules,
     )
     return procs, others, findings, same_boot_history(history, boot_id)
 
@@ -1004,8 +1005,6 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 return run_watch(args, config, notifier=NotifySend())
 
         procs, others, findings, history = _scan_and_detect(args, config)
-        if getattr(args, "rules", None):
-            findings = [finding for finding in findings if finding.rule in args.rules]
         now = time.time()
         recent = sum(
             1
@@ -1022,14 +1021,15 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         )
 
         if args.command == "report":
-            usages = group_by_owner(
-                procs,
-                cgroup_root=args.cgroup_root,
-                foreign_cgroups={p.cgroup for p in others.values()},
-            )
             print("RAM = anonymous memory, page cache excluded")
-            for usage in usages[: max(args.top, 0)]:
-                print(_format_row(usage))
+            if args.top > 0:
+                usages = group_by_owner(
+                    procs,
+                    cgroup_root=args.cgroup_root,
+                    foreign_cgroups={p.cgroup for p in others.values()},
+                )
+                for usage in usages[:args.top]:
+                    print(_format_row(usage))
             other_groups = other_user_groups(others, config.other_users_min_mb)
             # Read-only: watch's suppressions are shown, never written back or pruned.
             ignored = (

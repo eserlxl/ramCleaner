@@ -904,6 +904,41 @@ class ReportTest(unittest.TestCase):
                     self.assertNotIn("foo  ", stdout.getvalue())
                     self.assertNotIn("bar  ", stdout.getvalue())
 
+    def test_narrow_report_skips_excluded_work(self) -> None:
+        procs = [{"pid": pid, "comm": "worker", "rss_kb": 256 * 1024} for pid in range(10, 14)]
+        procs.append({"pid": 20, "uid": os.getuid() + 1, "cgroup": "/system.slice/other.service",
+                      "rss_kb": 512 * 1024})
+        proc_root, cgroup_root = build_tree(self.root, procs)
+        history = self.root / "history.json"
+        history.write_text(json.dumps([{
+            "time": time.time() - 60, "boot_id": "boot-fixture", "zombies": [],
+            "procs": {"10:100": 1024}, "exe_ids": {"10:100": exe_id(proc_root, 10)},
+        }]), encoding="utf-8")
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch.object(
+                detect_module, "_growth_findings", wraps=detect_module._growth_findings,
+            ) as growth,
+            patch.object(cli_module, "group_by_owner", wraps=cli_module.group_by_owner) as owners,
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            rc = main([
+                "report", "--rule", "idle-clones", "--top", "0", "--exit-findings",
+                "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                "--interval", "0", "--history-file", str(history),
+            ])
+        growth.assert_not_called()
+        owners.assert_not_called()
+        self.assertEqual(rc, 3)
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(lines[1], "Other users (information only):")
+        self.assertTrue(lines[2].endswith("  other.service  512 MiB"))
+        self.assertEqual(lines[3], "Findings:")
+        self.assertIn("4 idle copies of worker", lines[4])
+        self.assertIn("1 of 4 watch scans", stderr.getvalue())
+
     def test_report_history_note_when_scans_under_four(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
         stdout = io.StringIO()

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -216,6 +216,7 @@ def detect(
     now: float | None = None,
     boot_id: str | None = None,
     cgroup_root: str | Path = "/sys/fs/cgroup",
+    rules: Collection[str] | None = None,
 ) -> list[Finding]:
     spared_cache: dict[str, bool] = {}
 
@@ -231,6 +232,28 @@ def detect(
         if not is_protected(proc, config, spared=spared)
     }
     findings: list[Finding] = []
+    if rules is None or "idle-clones" in rules:
+        findings.extend(_idle_clone_findings(first, eligible, config, uptime_s, clk_tck))
+    check_zombies = rules is None or "zombie" in rules
+    check_growth = rules is None or "growth" in rules
+    if check_zombies or check_growth:
+        if now is None:
+            now = time.time()
+        usable = same_boot_history(history, boot_id)
+        if check_zombies:
+            findings.extend(_zombie_findings(eligible, usable, now, boot_id))
+        if check_growth:
+            findings.extend(_growth_findings(eligible, config, usable, now, boot_id))
+    return sorted(findings, key=lambda finding: -(finding.rss_kb + finding.swap_kb))
+
+
+def _idle_clone_findings(
+    first: dict[int, Proc],
+    eligible: dict[int, Proc],
+    config: Config,
+    uptime_s: float,
+    clk_tck: int,
+) -> Iterator[Finding]:
     clones: dict[tuple[str, tuple[str, ...]], dict[tuple[str, str | None], list[Proc]]] = {}
     for proc in eligible.values():
         previous = first.get(proc.pid)
@@ -268,7 +291,7 @@ def detect(
             ordered = tuple(sorted(members, key=lambda proc: proc.pid))
             # The youngest member has the greatest start_ticks (counted from boot).
             age_s = uptime_s - max(proc.start_ticks for proc in members) / clk_tck
-            findings.append(Finding(
+            yield Finding(
                 key=key,
                 rule="idle-clones",
                 owner_label=owner.label,
@@ -280,13 +303,17 @@ def detect(
                        f"running for {'' if age_s < 60 else 'at least '}{format_age(age_s)}",
                 procs=ordered,
                 job=job_key("idle-clones", ordered[0]),
-            ))
+            )
 
-    if now is None:
-        now = time.time()
-    usable = same_boot_history(history, boot_id)
+
+def _zombie_findings(
+    eligible: dict[int, Proc],
+    history: list[dict],
+    now: float,
+    boot_id: str | None,
+) -> Iterator[Finding]:
     # A stamp ahead of now (the clock stepped back) must not hide the latest real scan.
-    comparable = [entry for entry in usable if entry["time"] <= now]
+    comparable = [entry for entry in history if entry["time"] <= now]
     latest = max(reversed(comparable), key=lambda entry: entry["time"], default={})
     previous_parents = latest.get("zombie_parents", {})
     zombies: dict[int, list[tuple[int, int]]] = {}
@@ -307,7 +334,7 @@ def detect(
         owner, _ = resolve_owner(parent.cgroup)
         ordered_children = tuple(sorted(children))
         # The key identifies the finding within one run.
-        findings.append(Finding(
+        yield Finding(
             key=f"zombie:{boot_id}:{parent.pid}:{parent.start_ticks}",
             rule="zombie",
             owner_label=owner.label,
@@ -320,10 +347,18 @@ def detect(
             procs=(parent,),
             job=job_key("zombie", parent),
             zombies=ordered_children,
-        ))
+        )
 
+
+def _growth_findings(
+    eligible: dict[int, Proc],
+    config: Config,
+    history: list[dict],
+    now: float,
+    boot_id: str | None,
+) -> Iterator[Finding]:
     recent = sorted(
-        (entry for entry in usable if now - config.history_hours * 3600 <= entry["time"] <= now),
+        (entry for entry in history if now - config.history_hours * 3600 <= entry["time"] <= now),
         key=lambda entry: entry["time"],
     )
     for proc in eligible.values():
@@ -342,7 +377,7 @@ def detect(
         if is_growing(proc, recorded, config):
             live_kb = proc.rss_kb + proc.swap_kb
             owner, _ = resolve_owner(proc.cgroup)
-            findings.append(Finding(
+            yield Finding(
                 key=f"growth:{boot_id}:{identity}",
                 rule="growth",
                 owner_label=owner.label,
@@ -354,6 +389,4 @@ def detect(
                 procs=(proc,),
                 samples=(*recorded, (now, live_kb)),
                 job=job_key("growth", proc),
-            ))
-
-    return sorted(findings, key=lambda finding: -(finding.rss_kb + finding.swap_kb))
+            )
