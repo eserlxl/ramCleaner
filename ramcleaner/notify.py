@@ -16,6 +16,7 @@ from ramcleaner.owner import _escape_unprintable
 
 _BASE_ARGV = ("notify-send", "--app-name=ramCleaner", "--urgency=normal")
 _INFORM_TIMEOUT_S = 10.0
+_POPUP_DRAIN_GRACE_S = 0.01
 _UNTIL_REBOOT = "Until reboot"
 _HIDE_HOURS = {"1 hour": 1, "6 hours": 6, "24 hours": 24}
 _HIDE_CHOICES = (*_HIDE_HOURS, _UNTIL_REBOOT)
@@ -243,7 +244,23 @@ class NotifySend:
         expire_ms = int((timeout_s + 60) * 1000)
 
         def collect(proc: subprocess.Popen[str]) -> str:
-            stdout, _ = proc.communicate()
+            # A positive timeout lets communicate read a click even at the deadline.
+            timeout = max(_POPUP_DRAIN_GRACE_S, deadline - time.monotonic())
+            try:
+                stdout, _ = proc.communicate(timeout=timeout)
+            except subprocess.TimeoutExpired as exc:
+                # A descendant can keep stdout open after the popup exits.
+                proc.kill()
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                stdout = exc.output or "timeout"
+                if isinstance(stdout, bytes):
+                    stdout = stdout.decode(errors="replace")
+                try:
+                    proc.wait(timeout=_POPUP_DRAIN_GRACE_S)
+                except subprocess.TimeoutExpired:
+                    # A killed popup may still be exiting. Leave it eligible for cleanup.
+                    return stdout
             reaped.add(id(proc))
             return stdout or ""
 
@@ -294,9 +311,6 @@ class NotifySend:
                         still.append((finding, proc))
                         continue
                     key = finding.key
-                    # notify-send does not fork, so an exited popup's output is already
-                    # ready. communicate(timeout=0) raises TimeoutExpired anyway and would
-                    # drop a click made while another dialog ran to the deadline.
                     stdout = collect(proc)
                     if proc.returncode != 0:
                         answers[key] = "unavailable"

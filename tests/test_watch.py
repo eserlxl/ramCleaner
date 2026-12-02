@@ -3421,6 +3421,11 @@ class NotifySendTest(unittest.TestCase):
             reason="2 idle copies of bun start.mjs, running for at least 6 h",
         )
 
+    def _assert_short_collect_timeout(self, proc: _FakePopen) -> None:
+        self.assertEqual(len(proc.communicate_timeouts), 1)
+        _assert_positive_timeouts(self, proc.communicate_timeouts)
+        self.assertLessEqual(proc.communicate_timeouts[0], 0.2)
+
     def test_rule_scope_precedes_approval(self) -> None:
         config = Config(stop_rules=((r"start\.mjs", "codex app-server daemon stop '<&>\x1b'"),))
         dialog = Mock(return_value=subprocess.CompletedProcess([], 0, "1\n", ""))
@@ -3529,13 +3534,32 @@ class NotifySendTest(unittest.TestCase):
             answers = NotifySend().ask([f1, f2, f3], 600)
 
         self.assertEqual(answers, {"k1": "stop", "k2": "timeout", "k3": "stop"})
-        self.assertEqual(created[0].communicate_timeouts, [None])
+        self.assertEqual(created[0].communicate_timeouts, [600.0])
         self.assertFalse(created[0].killed)
-        self.assertEqual(created[1].communicate_timeouts, [None])
+        self._assert_short_collect_timeout(created[1])
         self.assertTrue(created[1].killed)
         self.assertTrue(created[1].reaped)
-        self.assertEqual(created[2].communicate_timeouts, [None])
+        self._assert_short_collect_timeout(created[2])
         self.assertFalse(created[2].killed)
+
+    def test_exited_helper_with_open_pipe_respects_deadline(self) -> None:
+        for output, expected in ((b"stop\n", "stop"), (None, "timeout")):
+            with self.subTest(output=output):
+                proc = _FakePopen(["notify-send"])
+                proc.stdout = io.StringIO()
+                # A descendant holds the pipe open after communicate reads the available bytes.
+                expired = subprocess.TimeoutExpired(proc.argv, 2.0, output=output)
+                with (
+                    patch("ramcleaner.notify.subprocess.Popen", return_value=proc),
+                    patch("ramcleaner.notify.time.monotonic", side_effect=[100.0, 103.0]),
+                    patch.object(proc, "communicate", side_effect=expired) as communicate,
+                ):
+                    answers = NotifySend().ask([self._finding()], 5)
+
+                communicate.assert_called_once_with(timeout=2.0)
+                self.assertEqual(answers, {"k1": expected})
+                self.assertTrue(proc.killed)
+                self.assertTrue(proc.stdout.closed)
 
     def test_exited_answer_is_kept_when_a_hide_dialog_reaches_the_deadline(self) -> None:
         first = self._finding("k1", (10, 11))
@@ -3560,7 +3584,7 @@ class NotifySendTest(unittest.TestCase):
             answers = NotifySend(dialog_runner=runner).ask([first, second], 30)
 
         self.assertEqual(answers, {"k1": "1 hour", "k2": "stop"})
-        self.assertEqual(created[1].communicate_timeouts, [None])
+        self._assert_short_collect_timeout(created[1])
         self.assertFalse(created[1].killed)
 
     def test_previously_polled_stop_survives_a_later_dialog_deadline(self) -> None:
@@ -3588,7 +3612,7 @@ class NotifySendTest(unittest.TestCase):
             answers = NotifySend(dialog_runner=runner).ask([first, second], 30)
 
         self.assertEqual(answers, {"k1": "stop", "k2": "1 hour"})
-        self.assertEqual(created[0].communicate_timeouts, [None])
+        self._assert_short_collect_timeout(created[0])
         self.assertFalse(created[0].killed)
 
     def test_popup_exiting_with_hide_or_details_after_the_deadline_is_not_reopened(self) -> None:
@@ -3648,7 +3672,7 @@ class NotifySendTest(unittest.TestCase):
             answers = NotifySend(dialog_runner=runner).ask([first, second], 30)
 
         self.assertEqual(answers, {"k1": "", "k2": "1 hour"})
-        self.assertEqual(created[0].communicate_timeouts, [None])
+        self._assert_short_collect_timeout(created[0])
         self.assertFalse(created[0].killed)
 
     def test_popup_failing_after_the_deadline_is_unavailable(self) -> None:
@@ -3760,7 +3784,7 @@ class NotifySendTest(unittest.TestCase):
             seen["timeout_s"] = timeout_s
             return subprocess.CompletedProcess(argv, 0, "6 hours\n", "")
 
-        ticks = iter([100.0, 400.0])
+        ticks = iter([100.0, 250.0, 400.0])
         with (
             patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen),
             patch("ramcleaner.notify.time.monotonic", side_effect=lambda: next(ticks)),
@@ -4130,7 +4154,7 @@ class NotifySendTest(unittest.TestCase):
                 if p.poll() is None:
                     p.kill()
                 if p.stdout is not None and not p.stdout.closed:
-                    p.communicate()
+                    p.communicate(timeout=5)
                 else:
                     p.wait()
 
@@ -4522,7 +4546,7 @@ class NotifySendTest(unittest.TestCase):
 
         self.assertEqual(len(created), 3)
         # First popup was already collected before the dialog interrupted.
-        self.assertEqual(created[0].communicate_timeouts, [None])
+        self.assertEqual(created[0].communicate_timeouts, [30.0])
         self.assertFalse(created[0].killed)
         # Second popup was still open; it is killed and reaped.
         self.assertTrue(created[1].killed)
