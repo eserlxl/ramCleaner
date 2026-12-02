@@ -266,20 +266,32 @@ def _idle_clone_findings(
     clk_tck: int,
 ) -> Iterator[Finding]:
     clone_parents = set()
-    parents_with_active_children = set()
+    dead_states = ("Z", "X", "x")
+    stable_contexts: dict[int, tuple[str, int]] = {}
+    active_pids = set()
     candidates = []
     for proc in second.values():
-        if proc.state in ("Z", "X", "x"):
+        if proc.state in dead_states:
             continue
         _, owner_cgroup = resolve_owner(proc.cgroup)
         previous = first.get(proc.pid)
         if (
             previous is not None
+            and previous.state not in dead_states
             and previous.start_ticks == proc.start_ticks
             and previous.ppid == proc.ppid
-            and proc.cpu_ticks > previous.cpu_ticks
+            and previous.tty_nr == proc.tty_nr
+            and (
+                previous.cgroup == proc.cgroup
+                or resolve_owner(previous.cgroup)[1] == owner_cgroup
+            )
         ):
-            parents_with_active_children.add((proc.ppid, owner_cgroup, proc.tty_nr))
+            stable_contexts[proc.pid] = owner_cgroup, proc.tty_nr
+            if (
+                proc.cpu_ticks > previous.cpu_ticks
+                or proc.child_cpu_ticks > previous.child_cpu_ticks
+            ):
+                active_pids.add(proc.pid)
 
         if proc.exe_id is None:
             continue
@@ -307,13 +319,21 @@ def _idle_clone_findings(
         ):
             candidates.append((proc, group, identity))
 
+    # A sleeping build driver can pass its compiler's activity up to a waiting helper.
+    pending = list(active_pids)
+    while pending:
+        pid = pending.pop()
+        parent_pid = second[pid].ppid
+        if (
+            parent_pid not in active_pids
+            and stable_contexts.get(parent_pid) == stable_contexts[pid]
+        ):
+            active_pids.add(parent_pid)
+            pending.append(parent_pid)
+
     clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str | None], list[Proc]]] = {}
     for proc, group, identity in candidates:
-        owner_cgroup, _, tty_nr = group
-        if (
-            (proc.pid, group, identity) in clone_parents
-            or (proc.pid, owner_cgroup, tty_nr) in parents_with_active_children
-        ):
+        if proc.pid in active_pids or (proc.pid, group, identity) in clone_parents:
             continue
         contexts = clones.setdefault(group, {})
         contexts.setdefault(identity, []).append(proc)

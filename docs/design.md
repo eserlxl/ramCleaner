@@ -83,9 +83,10 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    inode in both samples and skips a worker whose directory no longer matches at stop time.
    A process that directly parents a live worker with the same clone identity in the latest
    sample is a pool supervisor, even when the child is busy. A helper is also excluded when a
-   live direct child shares its owner and controlling terminal and gains CPU ticks between
-   samples. The child's PID, start ticks, and parent PID must match in both samples. Only the
-   remaining workers count toward the thresholds and appear in the approval.
+   descendant gains CPU ticks between samples, either from its own work or from reaped children.
+   Each process in the chain must be live in both samples with the same PID, start ticks, and
+   parent PID. The whole chain must share one owner and controlling terminal in both samples.
+   Only the remaining workers count toward the thresholds and appear in the approval.
    An idle member must be in state `S` or `I` in both samples, with no change in either its own
    CPU ticks or its reaped children's CPU ticks. A group qualifies when at least `min_clones`
    idle members (default 4) are older than `min_age_hours` (default 6 h) and their combined

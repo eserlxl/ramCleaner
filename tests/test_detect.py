@@ -251,6 +251,48 @@ class DetectTest(DetectFixture):
                 finding, = self.findings(first=first, second=second)
                 self.assertEqual(finding.pids, (4100, 4101, 4102, 4103, 4104))
 
+    def test_build_activity_excludes_waiting_helper(self) -> None:
+        helper = replace(self.procs[10], tty_nr=34817, rss_kb=256 * 1024, swap_kb=0)
+        helpers = {pid: replace(helper, pid=pid) for pid in range(4100, 4104)}
+        make = replace(
+            self.procs[11], pid=4200, ppid=4100, tty_nr=helper.tty_nr, comm="make",
+            cmdline=("make",), exe_id="1:20", start_ticks=99900 * 100,
+        )
+        compiler = replace(
+            make, pid=4201, ppid=make.pid, comm="cc1", cmdline=("cc1",),
+            exe_id="1:21", start_ticks=99990 * 100,
+        )
+        first = {**helpers, make.pid: make, compiler.pid: compiler}
+        compiling = replace(compiler, cpu_ticks=compiler.cpu_ticks + 100)
+        make_after_reap = replace(make, child_cpu_ticks=make.child_cpu_ticks + 100)
+        extra = {4104: replace(helper, pid=4104)}
+        for case, second in (
+            ("live compiler", {**first, compiler.pid: compiling}),
+            ("reaped compiler", {**helpers, make.pid: make_after_reap}),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.findings(first=first, second=second), [])
+                finding, = self.findings(first=first | extra, second=second | extra)
+                self.assertEqual(finding.rule, "idle-clones")
+                self.assertEqual(finding.pids, (4101, 4102, 4103, 4104))
+                self.assertEqual(finding.rss_kb + finding.swap_kb, 1024**2)
+
+        other_terminal = replace(make, tty_nr=34818)
+        other_owner = replace(make, cgroup="/other.scope")
+        for case, before, after in (
+            ("different terminal", other_terminal, other_terminal),
+            ("different owner", other_owner, other_owner),
+            ("reused make PID", make, replace(make, start_ticks=make.start_ticks + 1)),
+            ("reparented make", replace(make, ppid=4101), make),
+            ("exited make", make, replace(make, state="Z")),
+        ):
+            with self.subTest(case=case):
+                finding, = self.findings(
+                    first={**first, make.pid: before},
+                    second={**first, make.pid: after, compiler.pid: compiling},
+                )
+                self.assertEqual(finding.pids, (4100, 4101, 4102, 4103))
+
     def test_seven_hour_clones_exceed_six_hour_minimum(self) -> None:
         procs = {
             pid: replace(proc, start_ticks=(100000 - 7 * 3600) * 100)
