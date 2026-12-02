@@ -39,7 +39,13 @@ def _checkout_launcher_mode_ok(mode: int) -> bool:
 @unittest.skipIf(shutil.which("make") is None, "make is not installed")
 class InstallTest(unittest.TestCase):
     def _clean_env(self) -> dict[str, str]:
-        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        # An outer make can pass install paths through both the environment and its flags.
+        excluded = {
+            "PYTHONPATH", "XDG_DATA_HOME",
+            "DESTDIR", "PREFIX", "BINDIR", "LIBDIR", "USERUNITDIR",
+            "MAKEFLAGS", "GNUMAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKEFILES",
+        }
+        env = {k: v for k, v in os.environ.items() if k not in excluded}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         return env
 
@@ -480,7 +486,6 @@ class InstallTest(unittest.TestCase):
                                  ("/usr", "/usr/lib/systemd/user")):
             with self.subTest(prefix=prefix), tempfile.TemporaryDirectory() as tmp:
                 env = {**self._clean_env(), "HOME": home}
-                env.pop("XDG_DATA_HOME", None)
                 result = subprocess.run(
                     ["make", "install", f"PREFIX={prefix}", f"DESTDIR={tmp}"],
                     cwd=REPO_ROOT, env=env,
@@ -489,25 +494,48 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertTrue((Path(f"{tmp}{unit_dir}") / "ramcleaner-watch.timer").is_file())
 
+        self._check_per_user_xdg_install()
+
+    def _check_per_user_xdg_install(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
             install_home = str(Path(tmp) / "home")
             xdg = Path(tmp) / "xdg"
             env = {**self._clean_env(), "HOME": install_home, "XDG_DATA_HOME": str(xdg)}
             result = subprocess.run(
-                ["make", "install", f"PREFIX={install_home}/.local"],
+                ["make", "install", f"PREFIX={install_home}/.local", f"DESTDIR={stage}"],
                 cwd=REPO_ROOT, env=env,
                 capture_output=True, text=True, check=False,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            unit_dir = xdg / "systemd" / "user"
+            unit_dir = Path(f"{stage}{xdg}") / "systemd" / "user"
             self.assertTrue((unit_dir / "ramcleaner-watch.service").is_file())
-            self.assertTrue((unit_dir / "ramcleaner-watch.timer").is_file())
+            timer = unit_dir / "ramcleaner-watch.timer"
+            self.assertEqual(timer.read_bytes(), (REPO_ROOT / "systemd" / timer.name).read_bytes())
             service_lines = [
                 line.strip()
                 for line in (unit_dir / "ramcleaner-watch.service")
                 .read_text(encoding="utf-8").splitlines()
             ]
             self.assertIn(f"ExecStart={install_home}/.local/bin/ramcleaner watch", service_lines)
+
+    def test_per_user_install_fixture_preserves_caller_units(self) -> None:
+        with tempfile.TemporaryDirectory() as caller_units:
+            originals = {
+                Path(caller_units) / "ramcleaner-watch.service": b"[Service]\nExecStart=/bin/true\n",
+                Path(caller_units) / "ramcleaner-watch.timer": b"[Timer]\nOnCalendar=daily\n",
+            }
+            for name, value in (
+                ("USERUNITDIR", caller_units),
+                ("MAKEFLAGS", f"-- USERUNITDIR={caller_units}"),
+            ):
+                env = {"PATH": os.environ.get("PATH", os.defpath), name: value}
+                with self.subTest(override=name), patch.dict(os.environ, env, clear=True):
+                    for path, content in originals.items():
+                        path.write_bytes(content)
+                    self._check_per_user_xdg_install()
+                    for path, content in originals.items():
+                        self.assertEqual(path.read_bytes(), content, path)
 
     def test_make_install_rejects_mismatched_libdir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
