@@ -415,6 +415,37 @@ class InstallTest(unittest.TestCase):
             self.assertNotEqual(res.returncode, 0)
             self.assertIn("LIBDIR", res.stderr)
 
+    def test_uninstall_rejects_mismatched_libdir_before_removal(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            staged_files = [
+                Path(tmp) / prefix / name
+                for prefix in ("usr", "opt/other")
+                for name in (
+                    "bin/ramcleaner",
+                    "lib/ramcleaner/ramcleaner/__init__.py",
+                    "lib/ramcleaner/ramcleaner/cli.py",
+                    f"lib/ramcleaner/ramcleaner/__pycache__/__init__.{sys.implementation.cache_tag}.pyc",
+                )
+            ]
+            for path in staged_files:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"keep")
+
+            result = subprocess.run(
+                ["make", "uninstall", f"DESTDIR={tmp}", "PREFIX=/usr",
+                 "BINDIR=/usr/bin", "LIBDIR=/opt/other/lib/ramcleaner"],
+                cwd=REPO_ROOT, env=self._clean_env(),
+                capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(
+                "LIBDIR (/opt/other/lib/ramcleaner) must be /usr/lib/ramcleaner "
+                "relative to BINDIR (/usr/bin)",
+                result.stderr,
+            )
+            for path in staged_files:
+                self.assertEqual(path.read_bytes(), b"keep", path)
+
 
 class TrialGuideTest(unittest.TestCase):
     def setUp(self) -> None:
