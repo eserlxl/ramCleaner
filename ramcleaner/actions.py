@@ -196,11 +196,9 @@ def _pidfd_ready(fd: int) -> bool:
 
 def _reapable_child(root: Path, pid: int, start_ticks: int, parent_pid: int) -> bool:
     # Pin the directory so the thread count belongs to the child identified by stat.
+    fd = None
     try:
         fd = os.open(root / str(pid), os.O_PATH | os.O_DIRECTORY)
-    except OSError:
-        return False
-    try:
         opener = partial(os.open, dir_fd=fd)
         with open("stat", encoding="utf-8", errors="replace", opener=opener) as stat:
             child_pid, _, state, ppid, _, ticks = _parse_stat(stat.read())
@@ -209,10 +207,14 @@ def _reapable_child(root: Path, pid: int, start_ticks: int, parent_pid: int) -> 
                 for line in status:
                     if line.startswith(b"Threads:"):
                         return int(line.split()[1]) in (0, 1)
-    except (OSError, ValueError, IndexError):
+    except OSError as exc:
+        if exc.errno in (errno.EMFILE, errno.ENFILE):
+            raise
+    except (ValueError, IndexError):
         pass
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
     return False
 
 
@@ -414,11 +416,11 @@ def stop_finding(
             scanned = scanned_by_pid[pid]
             try:
                 current = _read_proc(root, pid, scanned.exe_id)
+                reason, children = check_target(scanned, current, sig)
             except OSError as exc:
                 errors.append((pid, f"proc read failed: {exc}"))
                 close(pidfds.pop(pid))
                 continue
-            reason, children = check_target(scanned, current, sig)
             if reason is None:
                 attempted = True
                 try:
@@ -461,11 +463,11 @@ def stop_finding(
                 continue
             try:
                 current = _read_proc(root, pid, scanned.exe_id)
+                reason, _ = check_target(scanned, current)
             except OSError as exc:
                 errors.append((pid, f"proc read failed: {exc}"))
                 close(pidfds.pop(pid))
                 continue
-            reason, _ = check_target(scanned, current)
             if reason is not None:
                 close(pidfds.pop(pid))
                 skipped.append((pid, reason))

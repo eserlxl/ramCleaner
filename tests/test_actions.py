@@ -2095,6 +2095,40 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(len(zombie_findings), 1)
         return zombie_findings[0]
 
+    def test_zombie_child_descriptor_exhaustion_fails_stop(self) -> None:
+        finding = self._zombie_finding()
+        real_open = os.open
+
+        def check_failure(target: Path | str, failed_check: int, code: int) -> None:
+            self._reset_stop_tracking()
+            error = OSError(code, os.strerror(code))
+            checks = 0
+
+            def limited_open(path, flags, *, dir_fd=None):
+                nonlocal checks
+                if path == target:
+                    checks += 1
+                    if checks == failed_check:
+                        raise error
+                return real_open(path, flags, dir_fd=dir_fd)
+
+            with patch("ramcleaner.actions.os.open", limited_open):
+                result = self.stop(finding, force=True)
+
+            self.assertEqual(
+                result,
+                StopResult(finding.key, "skipped", (), (), (), errors=((20, f"proc read failed: {error}"),)),
+            )
+            self.assertEqual(self.signals, [])
+            self.assertEqual(len(self.opened_tokens), 1)
+            self.assertEqual(self.closed_tokens, self.opened_tokens)
+
+        for code in (errno.EMFILE, errno.ENFILE):
+            for target in (self.proc_root / "30", "stat", "status"):
+                for failed_check in (1, 2):
+                    with self.subTest(errno=code, target=target, failed_check=failed_check):
+                        check_failure(target, failed_check, code)
+
     def test_resolved_zombie_skips_parent_actions(self) -> None:
         for pid, change in (
             (30, None),
