@@ -79,7 +79,7 @@ def load_history(
             raise
         print(f"Warning: cannot read history {path}: {exc}", file=sys.stderr)
         return []
-    except (ValueError, OverflowError) as exc:
+    except (ValueError, OverflowError, RecursionError) as exc:
         note = keep_corrupt_note(path) if keep_corrupt else ""
         print(f"Warning: cannot read history {path}: {exc}{note}", file=sys.stderr)
         return []

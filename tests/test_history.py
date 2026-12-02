@@ -17,6 +17,7 @@ from ramcleaner.history import (
     load_history,
     write_json_atomic,
 )
+from ramcleaner.watch import load_ignored
 
 
 class HistoryTest(unittest.TestCase):
@@ -146,6 +147,29 @@ class HistoryTest(unittest.TestCase):
             self.assertEqual(kept.read_bytes(), b"{broken")
             self.assertEqual(len(stderr.getvalue().splitlines()), 1)
             self.assertIn(f"kept as {kept}", stderr.getvalue())
+
+    def test_nested_state_uses_corrupt_recovery(self) -> None:
+        depth = 100_000
+        nested = b"[" * depth + b"]" * depth
+        cases = (("history", load_history, []), ("ignored", load_ignored, {}))
+        for name, loader, empty in cases:
+            for recover in (False, True):
+                with self.subTest(name=name, recover=recover), tempfile.TemporaryDirectory() as tmp:
+                    path = Path(tmp) / f"{name}.json"
+                    kept = path.with_suffix(".json.corrupt")
+                    path.write_bytes(nested)
+                    stderr = io.StringIO()
+                    with redirect_stderr(stderr):
+                        result = loader(path, keep_corrupt=recover, for_update=recover)
+                    self.assertEqual(result, empty)
+                    self.assertIn(f"Warning: cannot read {name} {path}", stderr.getvalue())
+                    if recover:
+                        self.assertIn(f"kept as {kept}", stderr.getvalue())
+                        self.assertEqual(kept.read_bytes(), nested)
+                        self.assertFalse(path.exists())
+                    else:
+                        self.assertEqual(path.read_bytes(), nested)
+                        self.assertFalse(kept.exists())
 
     def test_append_scan_keeps_corrupt_history_before_overwriting(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
