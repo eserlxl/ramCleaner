@@ -40,11 +40,12 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
     pid_dir = root / str(pid)
     pid_dir.mkdir(parents=True, exist_ok=True)
     (root / "executable").touch()
-    exe = pid_dir / "exe"
-    exe.unlink(missing_ok=True)
-    target = spec.get("exe", "../executable")
-    if target is not None:
-        exe.symlink_to(target)
+    for name, default in (("exe", "../executable"), ("cwd", "..")):
+        link = pid_dir / name
+        link.unlink(missing_ok=True)
+        target = spec.get(name, default)
+        if target is not None:
+            link.symlink_to(target)
 
     # Fields after ')': [0]=state, [1]=ppid, [2..10]=9 zeros, [11]=utime, [12]=stime,
     # [13..18]=6 zeros, [19]=starttime (field 22).

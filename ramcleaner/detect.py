@@ -65,6 +65,38 @@ def _executable(proc: Proc) -> str:
     return proc.cmdline[0] if proc.cmdline and proc.cmdline[0].strip() else proc.comm
 
 
+def _may_run_relative_script(command: tuple[str, ...]) -> bool:
+    args = iter(command[1:])
+    if os.path.basename(command[0]).rstrip("0123456789.") in ("python", "pypy"):
+        for arg in args:
+            if arg == "--":
+                arg = next(args, "-")
+            elif arg.startswith("--"):
+                if arg == "--check-hash-based-pycs":
+                    next(args, None)
+                continue
+            elif arg.startswith("-") and arg != "-":
+                # Short switches can be combined. W and X consume an option value.
+                for index, switch in enumerate(arg[1:], start=1):
+                    if switch in ("c", "m"):
+                        return switch == "m"  # Module lookup can start in cwd.
+                    if switch in ("W", "X"):
+                        if index == len(arg) - 1:
+                            next(args, None)
+                        break
+                continue
+            return arg != "-" and not os.path.isabs(arg)
+        return False
+
+    # With an unknown option grammar, any relative operand could name a script.
+    for arg in args:
+        if arg == "--":
+            return any(operand and not os.path.isabs(operand) for operand in args)
+        if arg and not arg.startswith("-") and not os.path.isabs(arg):
+            return True
+    return False
+
+
 def command_key(proc: Proc) -> tuple[str, str]:
     if not proc.cmdline or not proc.cmdline[0].strip():
         executable = proc.comm
@@ -198,36 +230,45 @@ def detect(
         if not is_protected(proc, config, spared=spared)
     }
     findings: list[Finding] = []
-    clones: dict[tuple[str, str, tuple[str, ...]], list[Proc]] = {}
+    clones: dict[tuple[str, tuple[str, ...]], dict[tuple[str, str | None], list[Proc]]] = {}
     for proc in eligible.values():
         previous = first.get(proc.pid)
         if (
             previous is not None
             and previous.start_ticks == proc.start_ticks
+            and proc.exe_id is not None
+            and previous.exe_id == proc.exe_id
             and remained_idle(previous, proc)
             and uptime_s - proc.start_ticks / clk_tck > config.min_age_hours * 3600
             and not _is_browser_child(proc)
         ):
+            command = (_executable(proc), *proc.cmdline[1:])
+            cwd_id = None
+            if _may_run_relative_script(command):
+                cwd_id = proc.cwd_id
+                if cwd_id is None or cwd_id != previous.cwd_id:
+                    continue
             _, owner_cgroup = resolve_owner(proc.cgroup)
-            executable = _executable(proc)
-            # A flag value is not the program: -W ignore a.py and -W ignore b.py stay apart.
-            clones.setdefault(
-                (owner_cgroup, executable, tuple(proc.cmdline[1:])),
-                [],
-            ).append(proc)
+            contexts = clones.setdefault((owner_cgroup, command), {})
+            contexts.setdefault((proc.exe_id, cwd_id), []).append(proc)
 
-    for (owner_cgroup, executable, arguments), members in clones.items():
-        rss = sum(proc.rss_kb for proc in members)
-        swap = sum(proc.swap_kb for proc in members)
-        command = (executable, *arguments)
+    for (owner_cgroup, command), contexts in clones.items():
         min_group_mb = _command_limit(config.idle_group_limits, command, config.min_group_mb)
-        if len(members) >= config.min_clones and rss + swap >= min_group_mb * 1024:
+        for identity, members in contexts.items():
+            rss = sum(proc.rss_kb for proc in members)
+            swap = sum(proc.swap_kb for proc in members)
+            if len(members) < config.min_clones or rss + swap < min_group_mb * 1024:
+                continue
             owner, _ = resolve_owner(owner_cgroup)
+            key = f"idle-clones:{owner_cgroup}:{(command[0], command[1:])}"
+            # Answers use this scan's key. Qualify it when owner and argv are ambiguous.
+            if len(contexts) > 1:
+                key += f":{identity}"
             ordered = tuple(sorted(members, key=lambda proc: proc.pid))
             # The youngest member has the greatest start_ticks (counted from boot).
             age_s = uptime_s - max(proc.start_ticks for proc in members) / clk_tck
             findings.append(Finding(
-                key=f"idle-clones:{owner_cgroup}:{(executable, arguments)}",
+                key=key,
                 rule="idle-clones",
                 owner_label=owner.label,
                 pids=tuple(proc.pid for proc in ordered),

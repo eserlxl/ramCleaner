@@ -235,6 +235,43 @@ class DetectTest(DetectFixture):
                 finding.reason, "2 idle copies of helper, running for at least 27 h",
             )
 
+    def test_clone_identity_distinguishes_binary_and_cwd(self) -> None:
+        root = self.cgroup_root.parent
+        for project in ("a", "b"):
+            (root / project).mkdir()
+            (root / project / "python").touch()
+        (root / "alias-a").symlink_to(root / "a")
+        contexts = (
+            ("a", "a"), ("alias-a", "alias-a"),
+            ("b", "a"), ("b", "a"),
+            ("a", "b"), ("a", "b"),
+            ("missing", "a"), ("missing", "a"),
+            ("a", "missing"), ("a", "missing"),
+        )
+        proc_root, _ = build_tree(root, [
+            {"pid": pid, "comm": "python", "cmdline": ("python", "worker.py"),
+             "exe": root / binary_dir / "python", "cwd": root / work_dir,
+             "cgroup": self.cgroup, "rss_kb": 1024}
+            for pid, (binary_dir, work_dir) in enumerate(contexts, 10)
+        ])
+        procs = scan_processes(proc_root)
+        config = Config(min_clones=3, min_group_mb=0)
+        self.assertEqual(self.findings(first=procs, second=procs, config=config), [])
+
+        findings = self.findings(first=procs, second=procs, config=replace(config, min_clones=2))
+        self.assertCountEqual([f.pids for f in findings], [(10, 11), (12, 13), (14, 15)])
+        self.assertEqual(len({f.key for f in findings}), 3)
+
+        for cmdline in (
+            ("python", "-BW", "ignore", "/opt/worker.py", "queue"),
+            ("python", "-c", "pass"),
+            ("helper", "--worker"),
+        ):
+            with self.subTest(cmdline=cmdline):
+                samples = {pid: replace(proc, cmdline=cmdline) for pid, proc in procs.items()}
+                finding, = self.findings(first=samples, second=samples, config=config)
+                self.assertEqual(finding.pids, (10, 11, 14, 15, 18, 19))
+
     def test_idle_clones_without_cmdline_use_comm(self) -> None:
         procs = {pid: replace(proc, cmdline=()) for pid, proc in self.procs.items()}
         finding, = self.findings(first=procs, second=procs)

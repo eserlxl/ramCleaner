@@ -1229,7 +1229,7 @@ class ActionsTest(unittest.TestCase):
 
         self.assertEqual(
             _read_proc(self.proc_root, 11),
-            replace(self.procs[11], state="Z", threads=2, exe_id=None),
+            replace(self.procs[11], state="Z", threads=2, exe_id=None, cwd_id=None),
         )
         self._reset_stop_tracking()
         finding = self._zombie_finding()
