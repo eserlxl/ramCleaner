@@ -140,10 +140,11 @@ def format_age(seconds: float) -> str:
 
 
 def format_size(kb: int) -> str:
-    mb = kb / 1024
-    if mb < 1024:
-        return f"{int(mb)} MB"
-    return f"{mb / 1024:.1f} GB"
+    if kb < 1024:
+        return f"{kb} KiB"
+    if kb < 1024**2:
+        return f"{kb // 1024} MiB"
+    return f"{kb / 1024**2:.1f} GiB"
 
 
 def _is_browser_child(proc: Proc) -> bool:
@@ -348,7 +349,7 @@ def detect(
                 pids=(proc.pid,),
                 rss_kb=proc.rss_kb,
                 swap_kb=proc.swap_kb,
-                reason=f"RSS + swap grew by {(live_kb - recorded[0][1]) / 1024:.1f} MB "
+                reason=f"RSS + swap grew by {format_size(live_kb - recorded[0][1])} "
                        f"across {len(recorded) + 1} scans in {format_age(now - recorded[0][0])}",
                 procs=(proc,),
                 samples=(*recorded, (now, live_kb)),

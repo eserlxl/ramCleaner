@@ -260,15 +260,15 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def _format_row(usage: OwnerUsage) -> str:
-    ram_mb = usage.ram_bytes / (1024 * 1024)
-    swap_mb = usage.swap_bytes / (1024 * 1024)
+    ram = format_size(usage.ram_bytes // 1024)
+    swap = format_size(usage.swap_bytes // 1024)
     executable, argument = command_key(usage.held_by)
     name = command_label(executable, argument)
     held = f"{_escape_unprintable(name)} (pid {usage.held_by.pid})"
-    row = f"{usage.owner.label:<32}  {held:<28}  {ram_mb:7.1f} MB RAM  {swap_mb:7.1f} MB swap"
+    row = f"{usage.owner.label:<32}  {held:<28}  {ram:>10} RAM  {swap:>10} swap"
     if usage.zswap_bytes > 0:
-        zswap_mb = usage.zswap_bytes / (1024 * 1024)
-        row += f"  {zswap_mb:7.1f} MB in zswap"
+        zswap = format_size(usage.zswap_bytes // 1024)
+        row += f"  {zswap:>10} in zswap"
     if usage.cgroup_bytes is None:
         # The header promises anonymous memory; VmRSS also counts file-backed pages.
         reason = "mixed-user cgroup" if usage.mixed_users else "cgroup memory unreadable"
@@ -334,9 +334,9 @@ def _print_finding_procs(
     if finding.rule == "other-user":
         return
     for proc in finding.procs:
-        mb = (proc.rss_kb + proc.swap_kb) // 1024
+        size = format_size(proc.rss_kb + proc.swap_kb)
         cmd = _format_proc_command(proc)
-        print(f"  {proc.pid}  {mb} MB  {_escape_unprintable(cmd)}")
+        print(f"  {proc.pid}  {size}  {_escape_unprintable(cmd)}")
     command = match_stop_rule(finding.procs, config)
     if command is not None:
         print(f"  stop: rule {_escape_unprintable(command)}")

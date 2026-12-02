@@ -1477,10 +1477,10 @@ class WatchTest(unittest.TestCase):
                 self.assertIn("org.kde.yakuake tab 850422", summary)
                 self.assertNotIn("still_alive", body)
                 stopped = "4 processes stopped: 10, 11, 12, 13. Method: SIGTERM."
-                # Each of the four stopped pids had 256 MB RSS and 64 MB swap at scan time.
+                # Each of the four stopped pids had 256 MiB RSS and 64 MiB swap at scan time.
                 memory = (
                     "At scan time, readings for stopped processes summed to "
-                    "1.0 GB resident memory (RSS) and 256 MB swap."
+                    "1.0 GiB resident memory (RSS) and 256 MiB swap."
                 )
                 if still_alive:
                     body_text = f"{stopped} Still running: 14. Skipped: 16 (protected). {memory}"
@@ -1594,7 +1594,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn(
             f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
             "Still running: 14. At scan time, readings for stopped processes summed to "
-            "1.0 GB resident memory (RSS) and 256 MB swap.",
+            "1.0 GiB resident memory (RSS) and 256 MiB swap.",
             lines,
         )
 
@@ -1603,7 +1603,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn(
             f"<6>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
             "At scan time, readings for stopped processes summed to "
-            "1.0 GB resident memory (RSS) and 256 MB swap.",
+            "1.0 GiB resident memory (RSS) and 256 MiB swap.",
             text.splitlines(),
         )
 
@@ -2084,7 +2084,7 @@ class WatchTest(unittest.TestCase):
             "zenity",
             "--forms",
             "--title=ramCleaner",
-            "--text=Hide org.kde.yakuake tab 850422 (1.6 GB) for:",
+            "--text=Hide org.kde.yakuake tab 850422 (1.6 GiB) for:",
             "--add-combo=Hide for",
             "--combo-values=1 hour|6 hours|24 hours|Until reboot",
             "--timeout=600",
@@ -3200,15 +3200,15 @@ class FormatTest(unittest.TestCase):
     def test_format_finding_and_notification_size(self) -> None:
         small = self._finding(1023 * 1024)
         large = self._finding(1024 * 1024)
-        self.assertIn("1023 MB RAM", format_finding(small))
-        self.assertIn("0 MB swap", format_finding(small))
-        self.assertIn("1.0 GB RAM", format_finding(large))
-        self.assertEqual(format_size(1023 * 1024), "1023 MB")
-        self.assertEqual(format_size(1024 * 1024), "1.0 GB")
+        self.assertIn("1023 MiB RAM", format_finding(small))
+        self.assertIn("0 KiB swap", format_finding(small))
+        self.assertIn("1.0 GiB RAM", format_finding(large))
+        self.assertEqual(format_size(1023 * 1024), "1023 MiB")
+        self.assertEqual(format_size(1024 * 1024), "1.0 GiB")
         small_summary, _ = _format_notification(small)
         large_summary, _ = _format_notification(large)
-        self.assertEqual(small_summary, "org.kde.yakuake: 1023 MB in 2 processes")
-        self.assertEqual(large_summary, "org.kde.yakuake: 1.0 GB in 2 processes")
+        self.assertEqual(small_summary, "org.kde.yakuake: 1023 MiB in 2 processes")
+        self.assertEqual(large_summary, "org.kde.yakuake: 1.0 GiB in 2 processes")
 
     def test_notification_body_escapes_markup_in_label(self) -> None:
         finding = Finding(
@@ -3221,7 +3221,7 @@ class FormatTest(unittest.TestCase):
             reason="held by <b>x</b>; information only, not stopped",
         )
         summary, body = _format_notification(finding)
-        self.assertEqual(summary, "<b>x</b>: 1 MB in 1 process")
+        self.assertEqual(summary, "<b>x</b>: 1 MiB in 1 process")
         self.assertIn("&lt;b&gt;", body)
         self.assertNotIn("<", body)
 
@@ -3304,7 +3304,7 @@ class FormatTest(unittest.TestCase):
             format_stop_result(result, self._sized_finding()),
             "2 processes stopped: 10, 11. Method: SIGTERM. Still running: 12. "
             "At scan time, readings for stopped processes summed to "
-            "2.5 GB resident memory (RSS) and 1.1 GB swap.",
+            "2.5 GiB resident memory (RSS) and 1.1 GiB swap.",
         )
 
     def test_stop_summary_labels_scan_time_memory(self) -> None:
@@ -3313,7 +3313,7 @@ class FormatTest(unittest.TestCase):
             format_stop_result(result, self._sized_finding()),
             "1 process stopped: 10. Method: SIGTERM. Still running: 11. Skipped: 12 (protected). "
             "At scan time, readings for stopped processes summed to "
-            "1.0 GB resident memory (RSS) and 512 MB swap.",
+            "1.0 GiB resident memory (RSS) and 512 MiB swap.",
         )
 
     def test_format_stop_result_no_memory_line_when_nothing_stopped(self) -> None:
@@ -3425,7 +3425,7 @@ class NotifySendTest(unittest.TestCase):
             ],
         )
         self.assertEqual(argv[8], "--")
-        self.assertEqual(argv[9], "org.kde.yakuake: 768 MB in 2 processes")
+        self.assertEqual(argv[9], "org.kde.yakuake: 768 MiB in 2 processes")
         self.assertIn("2 idle copies of bun start.mjs, running for at least 6 h", argv[10])
         self.assertIn("10, 11", argv[10])
 
@@ -3675,7 +3675,7 @@ class NotifySendTest(unittest.TestCase):
             answers = NotifySend(dialog_runner=runner).ask([first, second], 30)
 
         self.assertEqual(answers, {"k1": "later", "k2": "1 hour"})
-        self.assertEqual(events, ["--text=Hide clamav-daemon.service (600 MB) for:"])
+        self.assertEqual(events, ["--text=Hide clamav-daemon.service (600 MiB) for:"])
         self.assertTrue(created[0].communicated)
         self.assertFalse(created[0].killed)
 
@@ -3706,7 +3706,7 @@ class NotifySendTest(unittest.TestCase):
                 "zenity",
                 "--forms",
                 "--title=ramCleaner",
-                "--text=Hide org.kde.yakuake (768 MB) for:",
+                "--text=Hide org.kde.yakuake (768 MiB) for:",
                 "--add-combo=Hide for",
                 "--combo-values=1 hour|6 hours|24 hours|Until reboot",
                 "--timeout=300",
@@ -3740,8 +3740,8 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(
             texts,
             [
-                "--text=Hide org.kde.yakuake (768 MB) for:",
-                "--text=Hide clamav-daemon.service (600 MB) for:",
+                "--text=Hide org.kde.yakuake (768 MiB) for:",
+                "--text=Hide clamav-daemon.service (600 MiB) for:",
             ],
         )
 
@@ -3767,7 +3767,7 @@ class NotifySendTest(unittest.TestCase):
         with patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen):
             NotifySend(dialog_runner=runner).ask([finding], 30)
 
-        self.assertIn("--text=Hide &lt;b&gt;clamav&lt;/b&gt; (1 MB) for:", seen)
+        self.assertIn("--text=Hide &lt;b&gt;clamav&lt;/b&gt; (1 MiB) for:", seen)
 
     def test_spawn_dialog_returns_decoded_text(self) -> None:
         with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True):
@@ -3948,7 +3948,7 @@ class NotifySendTest(unittest.TestCase):
                 "--title=ramCleaner",
                 (
                     "--text=Select processes to stop\n"
-                    "&lt;b&gt;&amp; 600 MB (another user, information only)"
+                    "&lt;b&gt;&amp; 600 MiB (another user, information only)"
                 ),
                 "--column=Stop",
                 "--column=#",
@@ -3965,7 +3965,7 @@ class NotifySendTest(unittest.TestCase):
                 "FALSE",
                 "1",
                 "<b>&",
-                "768 MB",
+                "768 MiB",
                 "because <b>&",
             ],
         )

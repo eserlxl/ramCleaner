@@ -341,9 +341,9 @@ class DetectTest(DetectFixture):
         self.assertEqual(format_age(48 * 3600 - 1), "47 h")
         self.assertEqual(format_age(48 * 3600), "2 d")
 
-    def test_format_size_mb_below_1024_else_gb(self) -> None:
-        self.assertEqual(format_size(1023 * 1024), "1023 MB")
-        self.assertEqual(format_size(1024 * 1024), "1.0 GB")
+    def test_format_size_below_and_at_one_gib(self) -> None:
+        self.assertEqual(format_size(1023 * 1024), "1023 MiB")
+        self.assertEqual(format_size(1024 * 1024), "1.0 GiB")
 
     def test_idle_reason_uses_youngest_member_and_keeps_argument_list(self) -> None:
         code = "b = bytearray(256 * 1024 * 1024); import time; time.sleep(1)"
@@ -635,8 +635,22 @@ class DetectTest(DetectFixture):
                 self.assertEqual(finding.pids, (10,))
                 self.assertEqual(finding.procs, (proc,))
                 self.assertEqual(
-                    finding.reason, "RSS + swap grew by 512.0 MB across 5 scans in 6 min",
+                    finding.reason, "RSS + swap grew by 512 MiB across 5 scans in 6 min",
                 )
+
+    def test_small_growth_and_binary_unit_boundaries(self) -> None:
+        for gain_kb, expected in (
+            (1, "1 KiB"), (1023, "1023 KiB"), (1024, "1 MiB"),
+            (1024**2 - 1, "1023 MiB"), (1024**2, "1.0 GiB"),
+        ):
+            with self.subTest(gain_kb=gain_kb):
+                history = self.growth_history((1, 1, 1, 1))
+                history[-1]["procs"]["10:100"] += gain_kb
+                proc = replace(self.procs[10], rss_kb=1024, swap_kb=gain_kb)
+                finding, = self.findings(
+                    second={10: proc}, history=history, config=Config(min_growth_mb=0),
+                )
+                self.assertIn(f"grew by {expected} across", finding.reason)
 
     def test_exec_restarts_growth_series(self) -> None:
         proc = replace(self.procs[10], rss_kb=1200 * 1024, swap_kb=0)
@@ -756,7 +770,7 @@ class DetectTest(DetectFixture):
             history=self.growth_history((500, 500, 501, 501)),
         )
         self.assertEqual(finding.rule, "growth")
-        self.assertIn("1.0 MB", finding.reason)
+        self.assertIn("1 MiB", finding.reason)
 
     def test_protected_command_prefix_spares_only_that_script(self) -> None:
         prefix = ("python3", "/home/u/backup.py")
@@ -917,7 +931,7 @@ class DetectTest(DetectFixture):
                 )
 
     def test_findings_sort_by_combined_memory(self) -> None:
-        # The clones hold 1280 MB RSS + 320 MB swap: the parent trails them on RSS
+        # The clones hold 1280 MiB RSS + 320 MiB swap: the parent trails them on RSS
         # alone and leads only once its swap counts.
         parent = replace(self.procs[10], pid=20, comm="daemon",
                          rss_kb=1200 * 1024, swap_kb=500 * 1024)
@@ -1054,7 +1068,7 @@ class DetectTest(DetectFixture):
 
 
 class GrowthLimitsTest(DetectFixture):
-    """A grower of 600 MB, from 100 MB in history to 700 MB now."""
+    """A grower of 600 MiB, from 100 MiB in history to 700 MiB now."""
 
     SIZES = (100, 300, 500, 700)
 

@@ -622,7 +622,7 @@ class CleanTest(unittest.TestCase):
         output = stdout.getvalue()
         for pid in range(10, 15):
             self.assertIn(str(pid), output)
-            self.assertIn(f"  {pid}  400 MB  bun /opt/context-mode/start.mjs", output)
+            self.assertIn(f"  {pid}  400 MiB  bun /opt/context-mode/start.mjs", output)
         self.assertIn("bun /opt/context-mode/start.mjs", output)
         self.assertIn(
             "  key: idle-clones:('bun', ('/opt/context-mode/start.mjs',))\n",
@@ -674,8 +674,8 @@ class CleanTest(unittest.TestCase):
         sample_lines.append(f"  now  {format_size(712 * 1024)}")
         lines = stdout.getvalue().splitlines()
         self.assertTrue(lines[0].startswith("growth "))
-        self.assertIn("648 MB RAM  64 MB swap", lines[0])
-        self.assertTrue(lines[1].startswith("  10  712 MB  "))
+        self.assertIn("648 MiB RAM  64 MiB swap", lines[0])
+        self.assertTrue(lines[1].startswith("  10  712 MiB  "))
         self.assertEqual(lines[2], "  stop: SIGTERM")
         self.assertEqual(lines[3], "  key: growth:('grower', ())")
         self.assertEqual(lines[4], '  protect: protected = ["grower"]')
@@ -710,7 +710,7 @@ class CleanTest(unittest.TestCase):
                 self.assertEqual(rc, 0)
                 mock_stop.assert_not_called()
                 for pid in range(10, 15):
-                    self.assertIn(f"  {pid}  300 MB  {expected}\n", stdout.getvalue())
+                    self.assertIn(f"  {pid}  300 MiB  {expected}\n", stdout.getvalue())
                 self.assertNotIn("\x1b", stdout.getvalue())
                 self.assertNotIn("\x9b", stdout.getvalue())
 
@@ -1526,7 +1526,7 @@ class CleanRuleFilterTest(unittest.TestCase):
         self.assertIn("1 process stopped: 20", output)
         self.assertIn(
             "1 process stopped: 20. Method: SIGTERM. At scan time, readings for stopped processes "
-            "summed to 0 MB resident memory (RSS) and 0 MB swap.",
+            "summed to 1000 KiB resident memory (RSS) and 0 KiB swap.",
             output.splitlines(),
         )
 

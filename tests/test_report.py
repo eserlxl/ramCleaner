@@ -156,7 +156,7 @@ class ReportTest(unittest.TestCase):
             self.assertIn("org.kde.yakuake", top_row)
             self.assertIn("codex", top_row)
             self.assertIn("850500", top_row)
-            self.assertIn("1024.0 MB RAM", top_row)
+            self.assertIn("1.0 GiB RAM", top_row)
             self.assertIn("Findings:", lines)
             findings = [line for line in lines if line.startswith("idle-clones")]
             self.assertEqual(len(findings), 1)
@@ -407,9 +407,9 @@ class ReportTest(unittest.TestCase):
             cli_module._print_growth_samples(finding)
         local_time = datetime.fromtimestamp(stamp).isoformat(timespec="seconds")
         self.assertEqual(stdout.getvalue().splitlines(), [
-            f"  {old_stamp}  1 MB",
-            f"  {local_time}  2 MB",
-            "  now  3 MB",
+            f"  {old_stamp}  1 MiB",
+            f"  {local_time}  2 MiB",
+            "  now  3 MiB",
         ])
 
     def test_report_details_prints_finding_processes(self) -> None:
@@ -418,7 +418,7 @@ class ReportTest(unittest.TestCase):
             [{"pid": 10, "ppid": 20, "state": "Z", "start_ticks": 100},
              {"pid": 20, "comm": "daemon",
               "cmdline": ("/usr/bin/daemon", "--name=ev\x1b[2J\x9bil", ""),
-              "rss_kb": 3 * 1024, "swap_kb": 1024}],
+              "rss_kb": 1023 * 1024, "swap_kb": 1024}],
         )
         history = self.root / "history.json"
         history.write_text(json.dumps([
@@ -433,7 +433,7 @@ class ReportTest(unittest.TestCase):
         flagged = io.StringIO()
         with redirect_stdout(flagged), redirect_stderr(io.StringIO()):
             self.assertEqual(main([*argv, "--details"]), 0)
-        detail = r"  20  4 MB  /usr/bin/daemon --name=ev\x1b[2J\x9bil"
+        detail = r"  20  1.0 GiB  /usr/bin/daemon --name=ev\x1b[2J\x9bil"
         key_line = r"  key: zombie:('/usr/bin/daemon', ('--name=ev\x1b[2J\x9bil', ''))"
         plain_lines = plain.getvalue().splitlines()
         flagged_lines = flagged.getvalue().splitlines()
@@ -774,7 +774,7 @@ class ReportTest(unittest.TestCase):
         rows = stdout.getvalue().splitlines()[1:4]
         self.assertEqual(len(rows), 3)
         self.assertTrue(rows[0].startswith("org.kde.yakuake tab 850422"))
-        self.assertTrue(rows[0].endswith("  1000.0 MB RAM    700.0 MB swap    150.0 MB in zswap"))
+        self.assertTrue(rows[0].endswith("  1000 MiB RAM     700 MiB swap     150 MiB in zswap"))
         self.assertTrue(any(row.startswith("org.kde.yakuake ") for row in rows[1:]))
         self.assertTrue(any(row.startswith("plasma-kwin_wayland ") for row in rows[1:]))
         for row in rows[1:]:
@@ -839,14 +839,14 @@ class ReportTest(unittest.TestCase):
             [" ".join(row.split()) for row in rows],
             [
                 (
-                    "org.kde.konsole konsole (pid 10) 700.0 MB RAM 100.0 MB swap "
-                    "140.0 MB in zswap (RAM estimate, upper bound includes unmeasured descendants)"
+                    "org.kde.konsole konsole (pid 10) 700 MiB RAM 100 MiB swap "
+                    "140 MiB in zswap (RAM estimate, upper bound includes unmeasured descendants)"
                 ),
                 (
-                    "org.kde.konsole tab 20 bash (pid 20) 500.0 MB RAM 250.0 MB swap "
+                    "org.kde.konsole tab 20 bash (pid 20) 500 MiB RAM 250 MiB swap "
                     "(VmRSS: cgroup memory unreadable)"
                 ),
-                "org.kde.konsole tab 21 agent (pid 21) 300.0 MB RAM 150.0 MB swap 60.0 MB in zswap",
+                "org.kde.konsole tab 21 agent (pid 21) 300 MiB RAM 150 MiB swap 60 MiB in zswap",
             ],
         )
 
@@ -1001,11 +1001,11 @@ class ReportTest(unittest.TestCase):
                 lines = stdout.getvalue().splitlines()
                 self.assertEqual(
                     " ".join(lines[1].split()),
-                    "shared.service mine (pid 10) 1.0 MB RAM 0.0 MB swap (VmRSS: mixed-user cgroup)",
+                    "shared.service mine (pid 10) 1 MiB RAM 0 KiB swap (VmRSS: mixed-user cgroup)",
                 )
                 if other_mb == 900:
                     self.assertEqual(lines[2], "Other users (information only):")
-                    self.assertTrue(lines[3].endswith(f"  {Path(other_cg).name}  900 MB"))
+                    self.assertTrue(lines[3].endswith(f"  {Path(other_cg).name}  900 MiB"))
                 else:
                     self.assertNotIn("Other users (information only):", lines)
 
@@ -1100,14 +1100,14 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             [line for line in other.splitlines() if line.strip()],
             [
-                f"{service_name}  systemd-journald.service  1.5 GB",
-                f"{service_name}  postgres.service  512 MB",
+                f"{service_name}  systemd-journald.service  1.5 GiB",
+                f"{service_name}  postgres.service  512 MiB",
             ],
         )
 
         # Watch keys other-user dismissals by owner cgroup; report marks them read-only.
         plain = text.splitlines()
-        journald_at = plain.index(f"{service_name}  systemd-journald.service  1.5 GB")
+        journald_at = plain.index(f"{service_name}  systemd-journald.service  1.5 GiB")
         until = int(time.time()) + 3600
         until_text = datetime.fromtimestamp(until).isoformat(timespec="seconds")
         ignored_path = self.history.parent / "ignored.json"
@@ -1148,7 +1148,7 @@ class ReportTest(unittest.TestCase):
         config_file.write_text("other_users_min_mb = 513\n", encoding="utf-8")
         text = run()
         self.assertIn(
-            f"Other users (information only):\n{service_name}  systemd-journald.service  1.5 GB\nFindings: none\n",
+            f"Other users (information only):\n{service_name}  systemd-journald.service  1.5 GiB\nFindings: none\n",
             text,
         )
         self.assertNotIn("postgres.service", text)
@@ -1167,9 +1167,9 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             [line for line in other.splitlines() if line.strip()],
             [
-                f"{service_name}  systemd-journald.service  1.5 GB",
-                f"{service_name}  postgres.service  512 MB",
-                f"{tiny_uid}  tiny.service  100 MB",
+                f"{service_name}  systemd-journald.service  1.5 GiB",
+                f"{service_name}  postgres.service  512 MiB",
+                f"{tiny_uid}  tiny.service  100 MiB",
             ],
         )
         self.assertNotIn("idle-clones", text)
@@ -1216,7 +1216,7 @@ class ReportTest(unittest.TestCase):
             text,
             "RAM = anonymous memory, page cache excluded\n"
             "Other users (information only):\n"
-            "other  \\x1b]0;pwned\\x07  512 MB\n"
+            "other  \\x1b]0;pwned\\x07  512 MiB\n"
             "Findings: none\n",
         )
         self.assertNotIn("\x1b", text)
@@ -2358,7 +2358,7 @@ class DetailsStopMethodTest(unittest.TestCase):
         self.assertIn("  stop: rule systemctl --user stop codex.service\n", report_out)
         self.assertNotIn("  stop: SIGTERM", report_out)
         report_lines = report_out.splitlines()
-        last_proc = report_lines.index("  14  300 MB  /usr/bin/bun /opt/context-mode/start.mjs")
+        last_proc = report_lines.index("  14  300 MiB  /usr/bin/bun /opt/context-mode/start.mjs")
         self.assertEqual(
             report_lines[last_proc + 1],
             "  stop: rule systemctl --user stop codex.service",
