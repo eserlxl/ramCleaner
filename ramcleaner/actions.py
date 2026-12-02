@@ -67,6 +67,30 @@ def _holds_lock(held_lock: TextIO | None, path: Path) -> bool:
         return False
 
 
+def _lock_session_stops(stack: ExitStack) -> None:
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
+    if not runtime.is_absolute():
+        return
+
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    try:
+        runtime_fd = os.open(runtime, flags)
+    except FileNotFoundError:
+        return
+    stack.callback(os.close, runtime_fd)
+    info = os.fstat(runtime_fd)
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError(f"{runtime} must be a private directory owned by the current user")
+
+    try:
+        os.mkdir("ramcleaner", mode=0o700, dir_fd=runtime_fd)
+    except FileExistsError:
+        pass
+    lock_fd = os.open("ramcleaner", flags | os.O_NOFOLLOW, dir_fd=runtime_fd)
+    stack.callback(os.close, lock_fd)
+    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+
+
 def run_approved_stop(
     stopper: Callable[..., StopResult],
     finding: Finding,
@@ -75,13 +99,14 @@ def run_approved_stop(
     held_lock: TextIO | None = None,
     **options: Any,
 ) -> StopResult:
-    """Serialize target revalidation and execution across all of the user's histories."""
+    """Hold the state and available session locks through revalidation and execution."""
     path = default_history_path().with_name("watch.lock")
     with ExitStack() as stack:
         try:
             if not _holds_lock(held_lock, path):
                 lock_file = stack.enter_context(open_watch_lock(path))
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            _lock_session_stops(stack)
         except OSError as exc:
             return StopResult(
                 finding.key, "skipped", (), (), (),

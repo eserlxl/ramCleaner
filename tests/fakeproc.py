@@ -2,16 +2,21 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Iterable, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 
-def fixture_user() -> AbstractContextManager:
-    """Give the CLI and its fake proc entries the same non-root UID."""
-    return patch.multiple(os, getuid=lambda: 1000, geteuid=lambda: 1000)
+@contextmanager
+def fixture_user() -> Iterator[None]:
+    """Use a non-root fixture UID and keep approvals out of the host runtime directory."""
+    with (
+        patch.multiple(os, getuid=lambda: 1000, geteuid=lambda: 1000),
+        patch.dict(os.environ, XDG_RUNTIME_DIR=""),
+    ):
+        yield
 
 
 def exe_id(proc_root: Path, pid: int) -> str:

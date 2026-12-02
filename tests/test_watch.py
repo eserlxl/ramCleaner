@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
 from functools import partial
+from multiprocessing import get_context
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -29,7 +30,7 @@ import ramcleaner.cli as cli_module
 import ramcleaner.detect as detect_module
 import ramcleaner.notify as notify_module
 import ramcleaner.watch as watch_module
-from ramcleaner.actions import StopResult, stop_finding
+from ramcleaner.actions import StopResult, run_approved_stop, stop_finding
 from ramcleaner.cli import main
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, format_size
@@ -41,7 +42,7 @@ from ramcleaner.notify import (
     run_hide_dialog,
 )
 from ramcleaner.owner import resolve_owner
-from ramcleaner.procscan import Proc, read_boot_id
+from ramcleaner.procscan import Proc, read_boot_id, scan_processes
 from ramcleaner.watch import (
     _journal_prefix,
     _raise_on_sigterm,
@@ -1407,11 +1408,9 @@ class WatchTest(unittest.TestCase):
             rf"Warning: cannot read ignored {self.state_dir}/bad\x0aname.json: access\x0ddenied",
         ])
 
-    def test_overlapping_reviewers_run_one_stop_rule(self) -> None:
-        config = Config(stop_rules=(("context-mode/start", "fixture-stop"),), term_timeout=0)
-        rule_started = Event()
-        clean_waiting = Event()
-        exited = Event()
+    def _stopper_with_blocking_rule(
+        self, rule_started, reviewer_waiting, exited, *, expected_lock: Path | None = None,
+    ):
         real_flock = fcntl.flock
 
         def observe_flock(fd, operation):
@@ -1419,13 +1418,18 @@ class WatchTest(unittest.TestCase):
                 try:
                     return real_flock(fd, operation | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    self.assertTrue(rule_started.is_set(), "watch tried to reacquire its own lock")
-                    clean_waiting.set()
+                    self.assertTrue(rule_started.is_set(), "first approval tried to lock twice")
+                    if expected_lock is not None:
+                        self.assertTrue(os.path.samefile(fd, expected_lock))
+                    reviewer_waiting.set()
             return real_flock(fd, operation)
 
+        self.enterContext(patch("fcntl.flock", observe_flock))
+
         def run_rule(argv, **kwargs):
+            self.assertFalse(rule_started.is_set(), "rule ran twice for the same target")
             rule_started.set()
-            self.assertTrue(clean_waiting.wait(5), "clean did not wait for the running rule")
+            self.assertTrue(reviewer_waiting.wait(5), "second approval did not wait for the rule")
             exited.set()
             return subprocess.CompletedProcess(argv, 0)
 
@@ -1443,13 +1447,20 @@ class WatchTest(unittest.TestCase):
             close=Mock(),
             run=runner,
         )
+        return stopper, runner
+
+    def test_overlapping_reviewers_run_one_stop_rule(self) -> None:
+        config = Config(stop_rules=(("context-mode/start", "fixture-stop"),), term_timeout=0)
+        rule_started = Event()
+        clean_waiting = Event()
+        exited = Event()
+        stopper, runner = self._stopper_with_blocking_rule(rule_started, clean_waiting, exited)
         args = self._args()
         histories = (
             (self.root / "watch" / "history.json", self.root / "clean" / "history.json"),
             (self.history_file, self.history_file),
         )
         with (
-            patch("fcntl.flock", observe_flock),
             patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
             patch("ramcleaner.cli.load_config", return_value=config),
             patch("ramcleaner.cli.stop_finding", stopper),
@@ -1477,6 +1488,52 @@ class WatchTest(unittest.TestCase):
                     runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
                     skipped = ", ".join(f"{pid} (gone)" for pid in range(10, 15))
                     self.assertIn(f"Skipped: {skipped}.", out.getvalue())
+
+    def test_approvals_share_runtime_lock_across_state_homes(self) -> None:
+        runtime = self.root / "runtime"
+        runtime.mkdir(mode=0o700)
+        self.enterContext(patch.dict(os.environ, XDG_RUNTIME_DIR=str(runtime)))
+        # Give the fake target and its callers the runtime directory's actual owner.
+        uid = runtime.stat().st_uid
+        self.enterContext(patch.multiple(os, getuid=lambda: uid, geteuid=lambda: uid))
+        write_proc(self.proc_root, {"pid": 42, "cmdline": ("fixture-job",)})
+        proc = scan_processes(self.proc_root)[42]
+        finding = Finding(
+            "fixture-job", "idle-clones", "fixture-job", (proc.pid,), proc.rss_kb, proc.swap_kb,
+            "idle copy", procs=(proc,),
+        )
+        config = Config(stop_rules=(("fixture-job", "fixture-stop"),), term_timeout=0)
+        context = get_context("fork")
+        rule_started = context.Event()
+        shell_waiting = context.Event()
+        stopper, runner = self._stopper_with_blocking_rule(
+            rule_started, shell_waiting, context.Event(), expected_lock=runtime / "ramcleaner",
+        )
+
+        def approve(state_home: Path) -> StopResult:
+            with patch.dict(os.environ, XDG_STATE_HOME=str(state_home)):
+                return run_approved_stop(
+                    stopper, finding, config, proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+                )
+
+        def timer_approval() -> None:
+            self.assertEqual(approve(self.root / "timer" / "state").stopped, finding.pids)
+            runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+
+        timer = context.Process(target=timer_approval)
+        timer.start()
+        try:
+            self.assertTrue(rule_started.wait(5), "timer did not launch the rule")
+            shell = approve(self.root / "shell" / "state")
+            self.assertEqual(shell.skipped, ((proc.pid, "gone"),))
+            runner.assert_not_called()
+        finally:
+            shell_waiting.set()
+            timer.join(5)
+            if timer.is_alive():
+                timer.kill()
+                timer.join()
+        self.assertEqual(timer.exitcode, 0)
 
     def test_stop_action_calls_stopper_and_informs_and_reports_survivors(self) -> None:
         config = Config(term_timeout=7)
