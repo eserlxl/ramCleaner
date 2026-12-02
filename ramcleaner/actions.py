@@ -273,6 +273,23 @@ def stop_rule_preview(finding: Finding, config: Config) -> str | None:
     )
 
 
+def _pid_namespace_error(root: Path) -> str | None:
+    try:
+        with (root / "self/status").open("rb") as status:
+            for line in status:
+                if line.startswith(b"NSpid:"):
+                    # NSpid lists one PID per namespace from the procfs mount to the caller.
+                    pids = line.removeprefix(b"NSpid:").split()
+                    if len(pids) > 1:
+                        return "/proc is mounted in an ancestor PID namespace"
+                    if pids == [str(os.getpid()).encode("ascii")]:
+                        return None
+                    break
+    except OSError as exc:
+        return f"cannot verify /proc PID namespace: {exc}"
+    return "cannot verify PID namespace from /proc/self/status"
+
+
 def stop_finding(
     finding: Finding,
     config: Config,
@@ -291,20 +308,28 @@ def stop_finding(
     monotonic: Callable[[], float] = time.monotonic,
 ) -> StopResult:
     root = Path(proc_root)
+    cgroup_root = Path(cgroup_root)
     # A live stop needs identity and protection data from the caller's namespace.
-    if (root != Path("/proc") or Path(cgroup_root) != Path("/sys/fs/cgroup")) and (
+    if (
         pidfd_open is _LIVE_PIDFD_OPEN
         or send_signal is _LIVE_SEND_SIGNAL
         or close is _LIVE_CLOSE
         or run is _LIVE_RUN
     ):
-        return StopResult(
-            finding_key=finding.key,
-            method="skipped",
-            stopped=(),
-            still_alive=(),
-            skipped=tuple((pid, "alternate scan roots") for pid in finding.pids),
-        )
+        if root != Path("/proc") or cgroup_root != Path("/sys/fs/cgroup"):
+            return StopResult(
+                finding_key=finding.key,
+                method="skipped",
+                stopped=(),
+                still_alive=(),
+                skipped=tuple((pid, "alternate scan roots") for pid in finding.pids),
+            )
+        namespace_error = _pid_namespace_error(root)
+        if namespace_error is not None:
+            return StopResult(
+                finding.key, "skipped", (), (), (),
+                errors=tuple((pid, namespace_error) for pid in finding.pids),
+            )
 
     if pidfd_ready is None:
         pidfd_ready = _pidfd_ready

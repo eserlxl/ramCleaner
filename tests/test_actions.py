@@ -10,6 +10,8 @@ import subprocess
 import tempfile
 import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -180,6 +182,23 @@ class ActionsTest(unittest.TestCase):
         self.assertIs(parameters["sleep"].default, time.sleep)
         self.assertIs(parameters["monotonic"].default, time.monotonic)
 
+    @contextmanager
+    def _mock_live_bindings(self) -> Iterator[Mock]:
+        live = Mock(wraps=self)
+        names = ("pidfd_open", "send_signal", "close", "run")
+        live_defaults = {name: getattr(live, f"fake_{name}") for name in names}
+        with (
+            patch.multiple(
+                "ramcleaner.actions",
+                _LIVE_PIDFD_OPEN=live.fake_pidfd_open,
+                _LIVE_SEND_SIGNAL=live.fake_send_signal,
+                _LIVE_CLOSE=live.fake_close,
+                _LIVE_RUN=live.fake_run,
+            ),
+            patch.dict(stop_finding.__kwdefaults__, live_defaults),
+        ):
+            yield live
+
     def test_alternate_roots_block_live_stops(self) -> None:
         config = Config(stop_rules=(("bun", "fixture-stop"),))
         fixture_ops = {
@@ -195,18 +214,7 @@ class ActionsTest(unittest.TestCase):
             still_alive=(),
             skipped=((10, "alternate scan roots"), (11, "alternate scan roots")),
         )
-        live = Mock()
-        live_defaults = {name: getattr(live, name) for name in fixture_ops}
-        with (
-            patch.multiple(
-                "ramcleaner.actions",
-                _LIVE_PIDFD_OPEN=live.pidfd_open,
-                _LIVE_SEND_SIGNAL=live.send_signal,
-                _LIVE_CLOSE=live.close,
-                _LIVE_RUN=live.run,
-            ),
-            patch.dict(stop_finding.__kwdefaults__, live_defaults),
-        ):
+        with self._mock_live_bindings() as live:
             for roots in ({"proc_root": self.proc_root}, {"cgroup_root": self.cgroup_root}):
                 with self.subTest(roots=roots):
                     self.assertEqual(stop_finding(self.finding, config, **roots), expected)
@@ -221,6 +229,33 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.opened_tokens, [])
         self.assertEqual(self.stop(config=config).stopped, self.finding.pids)
         self.assertEqual(self.runs, [(["fixture-stop"], False, 60)])
+
+    def test_ancestor_procfs_blocks_live_stops(self) -> None:
+        mounts = {"/proc": self.proc_root, "/sys/fs/cgroup": self.cgroup_root}
+        status = self.proc_root / "self/status"
+        status.parent.mkdir()
+        pid = os.getpid()
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        with (
+            self._mock_live_bindings() as live,
+            patch("ramcleaner.actions.Path", side_effect=mounts.__getitem__),
+        ):
+            # Even identical PID numbers in two namespaces are separate levels.
+            status.write_text(f"Pid:\t{pid}\nNSpid:\t{pid}\t{pid}\n", encoding="ascii")
+            blocked = stop_finding(self.finding, config)
+            reason = "/proc is mounted in an ancestor PID namespace"
+            self.assertEqual(
+                blocked,
+                StopResult(
+                    self.finding.key, "skipped", (), (), (), errors=((10, reason), (11, reason)),
+                ),
+            )
+            self.assertEqual(live.mock_calls, [])
+
+            status.write_text(f"Pid:\t{pid}\nNSpid:\t{pid}\n", encoding="ascii")
+            allowed = stop_finding(self.finding, config)
+            self.assertEqual(allowed.stopped, self.finding.pids)
+            live.fake_run.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
 
     def test_sigterm_stops_processes(self) -> None:
         result = self.stop()
