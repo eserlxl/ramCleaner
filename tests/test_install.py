@@ -607,6 +607,18 @@ class TrialGuideTest(unittest.TestCase):
         for command in commands:
             parser.parse_args(command.split())
 
+    def test_foreground_stop_result_location(self) -> None:
+        step = self.guide.partition("\n## 4. ")[2].partition("\n## ")[0]
+        instruction = step.partition("\n- After **Stop**")[2].partition("\n- ")[0].lower()
+        sentences = re.split(r"\.\s+", instruction)
+        foreground = " ".join(
+            sentence for sentence in sentences if "foreground" in sentence or "trial" in sentence
+        )
+        self.assertRegex(foreground, r"\b(?:terminal|standard output|stdout)\b")
+        for sentence in sentences:
+            if "journal" in sentence:
+                self.assertIn("service", sentence)
+
     def test_trial_approved_stop_leaves_account_state_untouched(self) -> None:
         setup = self._first_shell_block("Throwaway directory")
         watch_args = next(
