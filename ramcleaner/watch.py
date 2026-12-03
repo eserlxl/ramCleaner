@@ -394,8 +394,12 @@ def run_watch(
         history = read_history_snapshot(history_path)
         if isinstance(history.error, OSError):
             history.handle_error(history_path)
-        first = scan_processes(proc_root=args_like.proc_root)
-        time.sleep(args_like.interval)
+        rules = getattr(args_like, "rules", None)
+        if rules is None or "idle-clones" in rules:
+            first = scan_processes(proc_root=args_like.proc_root)
+            time.sleep(args_like.interval)
+        else:
+            first = {}
         if config.other_users_notify:
             procs, others = scan_processes(
                 proc_root=args_like.proc_root,
@@ -417,6 +421,7 @@ def run_watch(
             now=stamp,
             boot_id=boot_id,
             cgroup_root=args_like.cgroup_root,
+            rules=rules,
         )
 
         # A zombie leader with live threads cannot be reaped yet.

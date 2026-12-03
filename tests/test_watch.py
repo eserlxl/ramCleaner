@@ -881,6 +881,64 @@ class WatchTest(unittest.TestCase):
             [((10,), 384 * 1024)],
         )
 
+    def test_watch_rule_filters_popups_and_keeps_complete_history(self) -> None:
+        java_exe = self.root / "java"
+        java_exe.touch()
+        write_proc(self.proc_root, {
+            "pid": 14, "comm": "java", "cmdline": ("/usr/bin/java", "-jar", "app.jar"),
+            "exe": java_exe, "rss_kb": 768 * 1024, "swap_kb": 64 * 1024,
+        })
+        write_proc(self.proc_root, {
+            "pid": 80, "uid": 0, "cgroup": "/system.slice/other.service", "rss_kb": 512 * 1024,
+        })
+        java_id = exe_id(self.proc_root, 14)
+        now = time.time()
+        history = [
+            {"time": now - seconds_ago, "boot_id": "boot-fixture", "zombies": [],
+             "procs": {"14:100": size_mb * 1024}, "exe_ids": {"14:100": java_id}}
+            for seconds_ago, size_mb in ((400, 128), (300, 320), (200, 512), (100, 704))
+        ]
+        self.state_dir.mkdir(parents=True)
+        argv = [
+            "watch", "--proc-root", str(self.proc_root), "--cgroup-root", str(self.cgroup_root),
+            "--history-file", str(self.history_file),
+        ]
+        workers = (10, 11, 12, 13)
+        clones = ("idle-clones", workers)
+        growth = ("growth", (14,))
+        notice = ("other-user", (80,))
+        for flags, notify_others, samples, expected in (
+            ([], False, 2, [clones, growth]),
+            (["--rule", "idle-clones"], False, 2, [clones]),
+            (["--rule", "growth", "--rule", "idle-clones"], False, 2, [clones, growth]),
+            (["--rule", "growth"], False, 1, [growth]),
+            (["--rule", "growth"], True, 1, [growth, notice]),
+            (["--rule", "zombie"], True, 1, [notice]),
+        ):
+            config = Config(other_users_notify=notify_others)
+            notifier = _FakeNotifier("timeout")
+            with (
+                self.subTest(flags=flags, notify_others=notify_others),
+                patch("ramcleaner.cli.load_config", return_value=config),
+                patch("ramcleaner.cli.NotifySend", return_value=notifier),
+                patch("ramcleaner.watch.scan_processes", wraps=scan_processes) as scan,
+                patch("ramcleaner.watch.time.sleep") as sleep,
+                redirect_stdout(io.StringIO()),
+            ):
+                self.history_file.write_text(json.dumps(history), encoding="utf-8")
+                self.assertEqual(main([*argv, *flags]), 0)
+                asked, = notifier.asked
+                self.assertEqual([(finding.rule, finding.pids) for finding in asked], expected)
+                self.assertEqual(scan.call_count, samples)
+                self.assertEqual(sleep.call_count, samples - 1)
+                latest = load_history(self.history_file)[-1]
+                self.assertEqual(latest["procs"], {
+                    **{f"{pid}:100": 320 * 1024 for pid in workers},
+                    "14:100": 832 * 1024, "30:200": 0,
+                })
+                self.assertEqual(latest["exe_ids"]["14:100"], java_id)
+                self.assertEqual(latest["zombies"], ["30:200"])
+
     def test_previous_boot_zombie_does_not_prompt(self) -> None:
         write_proc(self.proc_root, {"pid": 20, "comm": "daemon"})
         self.state_dir.mkdir(parents=True)

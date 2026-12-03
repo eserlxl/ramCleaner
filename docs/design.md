@@ -66,7 +66,7 @@ report can say "charged to org.kde.yakuake, held by `codex app-server`".
 ## Detection rules
 
 Idle-clone detection compares CPU ticks across two samples taken `--interval` seconds apart
-(default 2.0). When `--rule` selects only `growth`, `zombie`, or both, `report` and `clean`
+(default 2.0). When `--rule` selects only `growth`, `zombie`, or both, `report`, `clean`, and `watch`
 take one live sample and compare it with recorded watch history.
 Every rule yields findings
 with an id, the processes involved, their RSS and swap, and a one-line reason.
@@ -257,9 +257,11 @@ Stopping is per finding and only after approval.
   loaded it reads `history.json` for one `history:` line. If no usable watch scans from the current
   boot fall in the last `history_hours` hours, the line names the history path and window. Otherwise
   it gives the scan count, the last scan time, and how many more scans growth checks need, if any.
-- `ramcleaner watch` — one scan for the systemd user timer (`ramcleaner-watch.timer` and
-  `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`); guarded by
-  `watch.lock`, records history, and turns each new finding into a desktop notification with "Stop",
+- `ramcleaner watch [--rule {idle-clones,zombie,growth}]` runs once for the systemd user timer
+  (`ramcleaner-watch.timer` and `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`).
+  Under `watch.lock`, it records history for every scanned process belonging to the invoking user.
+  By default it checks all three rules. Pass `--rule` once for each rule to check.
+  Watch turns each new finding into a desktop notification with "Stop",
   "Later", "Hide...", and "Details..." actions (`notify-send --expire-time --action`), waiting against
   a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
   still recorded, no notification is sent, and nothing is suppressed. When `defer_when_idle` is true
@@ -288,8 +290,9 @@ Stopping is per finding and only after approval.
   suppresses that finding's key in `ignored.json` for `ignore_for_hours` (default 24 h). Without
   `zenity`, "Hide..." does the same and prints one `Warning:` line. When `other_users_notify` is
   true (the default), each other user's owner at or above `other_users_min_mb` also becomes an
-  information notification keyed `other-user:<owner_cgroup>`, with only "Hide..." and no "Stop",
-  "Later", or "Details...". `other_users_notify = false` sends none. Those processes are never stopped.
+  information notification regardless of `--rule`, keyed `other-user:<owner_cgroup>`, with only
+  "Hide..." and no "Stop", "Later", or "Details...". `other_users_notify = false` sends none.
+  Those processes are never stopped.
   Hide and dismissal suppressions apply; closing the popup hides it for `ignore_for_hours`.
   Watch writes every Hide and dismissal choice of the run to `ignored.json` before it runs any
   approved stop, since each stop can wait up to `term_timeout`; a shutdown that ends the service

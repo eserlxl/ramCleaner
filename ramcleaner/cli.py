@@ -104,6 +104,16 @@ def _add_scan_options(
     )
 
 
+def _add_rule_option(subparser: argparse.ArgumentParser) -> None:
+    subparser.add_argument(
+        "--rule",
+        action="append",
+        choices=("idle-clones", "zombie", "growth"),
+        dest="rules",
+        help="Limit findings to this rule (repeatable).",
+    )
+
+
 def _positive_int(text: str) -> int:
     try:
         value = int(text)
@@ -171,13 +181,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print the pid, RSS + swap size and command of each finding's processes, "
         "and hide keys for findings and other-user rows.",
     )
-    report_p.add_argument(
-        "--rule",
-        action="append",
-        choices=("idle-clones", "zombie", "growth"),
-        dest="rules",
-        help="Limit findings to this rule (repeatable).",
-    )
+    _add_rule_option(report_p)
     report_p.add_argument(
         "--exit-findings",
         action="store_true",
@@ -194,13 +198,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Send SIGKILL to processes that survive SIGTERM.",
     )
-    clean_p.add_argument(
-        "--rule",
-        action="append",
-        choices=("idle-clones", "zombie", "growth"),
-        dest="rules",
-        help="Limit findings to this rule (repeatable).",
-    )
+    _add_rule_option(clean_p)
     clean_p.add_argument(
         "--skip-hidden",
         action="store_true",
@@ -215,6 +213,7 @@ def _build_parser() -> argparse.ArgumentParser:
         watch_p,
         "History file to read and append each scan to (default: XDG state directory).",
     )
+    _add_rule_option(watch_p)
 
     ignored_p = subparsers.add_parser(
         "ignored",
