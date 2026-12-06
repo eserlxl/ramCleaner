@@ -32,9 +32,14 @@ and swap. Those counters include every descendant cgroup. Exclusive charges are 
 deepest owner first, so each readable ancestor subtracts the exclusive RAM, swap, and zswap of nested
 owners once. When an owner cgroup's `memory.stat` or `memory.swap.current` cannot be read, its row
 falls back to the summed `VmRSS` and `VmSwap` of processes in that owner's own bucket. That bucket
-excludes deeper owner buckets. A readable ancestor still subtracts those exclusive charges once,
-whether the nested owner is an unreadable grandchild or an unreadable intermediate child above a
-readable grandchild. The fallback includes file-backed pages. The report appends
+excludes deeper owner buckets. Because `VmRSS` includes file-backed pages, a readable ancestor
+deducts only nested anonymous memory it could read (`cgroup_bytes`) from its RAM counter, leaving
+an unreadable nested owner's `VmRSS` undeducted while still subtracting its `VmSwap` (and readable
+descendants' anonymous memory, swap, and zswap) once from the closest readable ancestor, whether
+the unreadable owner is a grandchild or an intermediate child above a readable grandchild. When a
+nested owner charged to a readable ancestor is unreadable, that ancestor's RAM is marked as an
+upper bound (`ram_is_upper_bound`, shown in the report as
+`(RAM estimate, upper bound includes unmeasured descendants)`). The report appends
 `VmRSS: cgroup memory unreadable` only on the unreadable row, and zswap on that row is 0.
 
 The invoking user's processes are grouped, detected, and the only ones that can be stopped. Processes of every other uid, including root services, are information only: `ramcleaner report` groups them by owner and lists each owner at or above `other_users_min_mb` (default 512 MiB of `VmRSS + VmSwap`) under `Other users (information only):`. They never become findings and are never stopped. When `other_users_notify` is true (the default), `ramcleaner watch` sends an information notification for each such owner, keyed `other-user:<owner_cgroup>`, with Hide... and no Stop or Later action. `other_users_notify = false` sends none. Watch never stops those processes.
@@ -362,10 +367,13 @@ Stopping is per finding and only after approval.
   journal) and exits 1 without scanning.
   When `history.json` or `ignored.json` holds invalid JSON or an entry that fails validation,
   watch renames it to `<name>.corrupt` beside it (replacing an older copy): `ignored.json` when it is
-  first read, `history.json` when the scan is appended (after one plain warning from the first read).
-  A fresh file is written on the next run that saves state, and the warning printed when the copy
-  is kept ends with `; kept as <path>`. If the
-  rename fails, the warning ends with `; cannot keep a copy at <path>: <exc>` and watch carries on.
+  first read, `history.json` when the scan is appended, printing one warning (no separate first-read
+  warning is printed for a corrupt `history.json`). When the copy is kept, that warning ends with
+  `; kept as <path>.corrupt` and a fresh file is written when state is saved. If the rename fails,
+  the warning ends with `; cannot keep a copy at <path>.corrupt: <exc>` and watch leaves the
+  original file in place; attempting to write that file prints
+  `Warning: leaving <path> in place because the .corrupt rename failed`, fails the write
+  (`cannot record history:` or `cannot save hides:`), and makes watch exit 1.
   A missing file loads as empty without a warning; an unreadable file (`OSError`) is only warned
   about and never moved. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
   `ignored --hide-key` and `ignored --clear` keep an unparsable `ignored.json` aside before they rewrite it.
