@@ -4484,6 +4484,113 @@ class ReportJsonTest(unittest.TestCase):
             self.assertEqual(surr_data3["findings"][0]["hidden_until"], until)
             self.assertEqual(surr_data3["other_users"][0]["hidden_until"], until)
 
+    def test_report_json_owner_filters_like_text_mode(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        alpha_cg = f"{base}/app-alpha-111.scope"
+        beta_cg = f"{base}/app-beta-222.scope"
+        mib = 1024**2
+        procs = [
+            *(
+                {
+                    "pid": 100 + idx,
+                    "ppid": 1,
+                    "comm": "worker-a",
+                    "cmdline": ("/usr/bin/worker-a", "--serve"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": alpha_cg,
+                }
+                for idx in range(4)
+            ),
+            *(
+                {
+                    "pid": 200 + idx,
+                    "ppid": 1,
+                    "comm": "worker-b",
+                    "cmdline": ("/usr/bin/worker-b", "--serve"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": beta_cg,
+                }
+                for idx in range(4)
+            ),
+        ]
+        proc_root, cgroup_root = build_tree(
+            self.root / "owner-filter",
+            procs,
+            cgroups={
+                alpha_cg: (1400 * mib, 0),
+                beta_cg: (1200 * mib, 0),
+            },
+        )
+
+        def run(*extra: str) -> tuple[int, str, str]:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = main([
+                    "report", "--interval", "0",
+                    "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                    *extra,
+                ])
+            return rc, stdout.getvalue(), stderr.getvalue()
+
+        rc_all, out_all, err_all = run("--json")
+        self.assertEqual(rc_all, 0, err_all)
+        self.assertEqual(err_all, "")
+        all_data = json.loads(out_all)
+        self.assertEqual([owner["cgroup"] for owner in all_data["owners"]], [alpha_cg, beta_cg])
+        self.assertEqual(
+            sorted(finding["owner_label"] for finding in all_data["findings"]),
+            ["alpha", "beta"],
+        )
+
+        for pattern, expected_label, expected_cg, expected_pids in (
+            ("alpha", "alpha", alpha_cg, [100, 101, 102, 103]),
+            ("beta-222", "beta", beta_cg, [200, 201, 202, 203]),
+        ):
+            with self.subTest(pattern=pattern):
+                rc_json, out_json, err_json = run("--json", "--owner", pattern)
+                self.assertEqual(rc_json, 0, err_json)
+                self.assertEqual(err_json, "")
+                data = json.loads(out_json)
+
+                rc_text, out_text, _ = run("--owner", pattern)
+                self.assertEqual(rc_text, 0)
+                text_lines = out_text.splitlines()
+                text_cgroups = [
+                    line.removeprefix("  cgroup: ")
+                    for line in text_lines
+                    if line.startswith("  cgroup: ")
+                ]
+                text_labels = [
+                    text_lines[idx - 1].split()[0]
+                    for idx, line in enumerate(text_lines)
+                    if line.startswith("  cgroup: ")
+                ]
+                text_finding_owners = [
+                    line.split("  ")[1]
+                    for line in text_lines
+                    if line.startswith("idle-clones  ")
+                ]
+
+                self.assertEqual(text_cgroups, [expected_cg])
+                self.assertEqual([owner["cgroup"] for owner in data["owners"]], text_cgroups)
+                self.assertEqual([owner["label"] for owner in data["owners"]], text_labels)
+                self.assertEqual(
+                    [finding["owner_label"] for finding in data["findings"]],
+                    text_finding_owners,
+                )
+                self.assertEqual(
+                    [finding["owner_label"] for finding in data["findings"]],
+                    [expected_label],
+                )
+                self.assertEqual(
+                    [finding["pids"] for finding in data["findings"]],
+                    [expected_pids],
+                )
+
 
 class ReportChangesTest(unittest.TestCase):
     def setUp(self) -> None:

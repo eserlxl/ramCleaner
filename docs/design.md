@@ -242,9 +242,11 @@ Stopping is per finding and only after approval.
   preview, `protect` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
   `history` (`recent_scans`, `required_scans`, `history_hours`), and—only when `--changes` is passed—`changes`
   (`owner_label`, `cgroup`, `pid`, `comm`, `command`, `start_kb`, `current_kb`, `delta_kb`, `first_time`, and
-  `scans`); it honors `--top`, `--sort`, `--rule`, `--owner`, `--changes`,
-  and `--exit-findings` identically to text mode and omits the short-history `Note:` on `stderr` while
-  keeping state `Warning:` messages on `stderr`. In text mode, while fewer than 4 watch scans from the
+  `scans`); it honors `--top`, `--sort`, `--rule`, `--changes`, and `--exit-findings` identically to text
+  mode and omits the short-history `Note:` on `stderr` while keeping state `Warning:` messages on `stderr`.
+  Under `--json`, `--owner` filters `owners`, `other_users`, `findings`, and `changes` the same way as in
+  text mode, while each entry in `owners` keeps its usual fields (the per-owner process list is a text-mode
+  addition). In text mode, while fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie
   checks need 1.
 - `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
@@ -286,10 +288,19 @@ Stopping is per finding and only after approval.
   loaded it reads `history.json` for one `history:` line. If no usable watch scans from the current
   boot fall in the last `history_hours` hours, the line names the history path and window. Otherwise
   it gives the scan count, the last scan time, and how many more scans growth checks need, if any.
-- `ramcleaner watch [--rule {idle-clones,zombie,growth}]` runs once for the systemd user timer
-  (`ramcleaner-watch.timer` and `ramcleaner-watch.service`, `Type=oneshot` with `TimeoutStartSec=infinity`).
-  Under `watch.lock`, it records history for every scanned process belonging to the invoking user.
-  By default it checks all three rules. Pass `--rule` once for each rule to check.
+- `ramcleaner watch [--rule {idle-clones,zombie,growth}] [--record-only]` runs once for the systemd
+  user timer (`ramcleaner-watch.timer` and `ramcleaner-watch.service`, `Type=oneshot` with
+  `TimeoutStartSec=infinity`). Under `watch.lock`, it records history for every scanned process
+  belonging to the invoking user. With `watch --record-only`, watch validates `--history-file`,
+  acquires `watch.lock`, takes one scan without waiting `--interval` seconds, atomically appends
+  the sample to `history.json` (pruning entries older than `history_hours` or stamped in the
+  future), and returns that write's status (`0` on success or when another `watch` holds
+  `watch.lock`, `1` when `watch.lock` cannot be opened or locked or `history.json` cannot be
+  written, `2` when `--history-file` conflicts with another state file); it skips finding detection
+  (`--rule` has no effect), other-user scanning, `ignored.json` reads and writes, session,
+  pressure, or memory-usage checks, notifications, and stops so terminal-only `report` and `clean`
+  reviews can collect history without waiting on desktop popups. Otherwise it checks all three
+  rules by default; pass `--rule` once for each rule to check.
   Watch turns each new finding into a desktop notification with "Stop",
   "Later", "Hide...", and "Details..." actions (`notify-send --expire-time --action`), waiting against
   a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
@@ -336,7 +347,10 @@ Stopping is per finding and only after approval.
   `ignored.json` raises `OSError` (for example on a full, read-only, or over-quota home directory)
   after `watch.lock` is taken, watch prints `cannot record history: <exc>` or
   `cannot save hides: <exc>`, continues with detection, notifications, and approved stops, and
-  exits 1. When the state directory cannot be created or `watch.lock` cannot be opened for
+  exits 1; under `watch --record-only`, a failed `history.json` write prints
+  `cannot record history: <exc>` and exits 1 directly without running detection, touching
+  `ignored.json`, notifying, or stopping anything. When the state directory cannot be created or
+  `watch.lock` cannot be opened for
   appending (for example after the home filesystem is remounted read-only, or the directory lost
   write permission), watch opens an existing `watch.lock` read-only and takes the same `flock` on
   it, so concurrent runs are still excluded and the run goes on as above. If `watch.lock` does not
