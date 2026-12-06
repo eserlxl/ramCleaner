@@ -78,6 +78,14 @@ from ramcleaner.watch import (
 MAX_HIDE_HOURS = MAX_DURATION_HOURS
 # An absolute sleep deadline also needs room for uptime on 32-bit systems.
 _MAX_INTERVAL_SECONDS = min(MAX_DURATION_SECONDS, sys.maxsize // 2)
+_OWNER_SORT_KEYS: dict[
+    str, Callable[[OwnerUsage], tuple[int, str] | tuple[int, int, str]]
+] = {
+    "total": lambda u: (-u.total_bytes, u.cgroup),
+    "ram": lambda u: (-u.ram_bytes, -u.total_bytes, u.cgroup),
+    "swap": lambda u: (-u.swap_bytes, -u.total_bytes, u.cgroup),
+    "zswap": lambda u: (-u.zswap_bytes, -u.total_bytes, u.cgroup),
+}
 
 
 def _interval_seconds(text: str) -> float:
@@ -184,6 +192,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=15,
         help="Maximum number of owners to display (default: 15).",
+    )
+    report_p.add_argument(
+        "--sort",
+        choices=("total", "ram", "swap", "zswap"),
+        default="total",
+        help="Sort owners by memory metric before applying --top (default: total).",
     )
     report_p.add_argument(
         "--owner",
@@ -1277,6 +1291,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         for usage in usages
                         if _matches_owner(owner_patterns, usage.owner.label, usage.cgroup)
                     ]
+                usages.sort(key=_OWNER_SORT_KEYS[args.sort])
                 usages = usages[:args.top]
             other_groups = other_user_groups(others, config.other_users_min_mb)
             if owner_patterns:

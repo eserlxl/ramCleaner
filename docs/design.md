@@ -208,11 +208,15 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report [--top N] [--owner PATTERN] [--growth-history] [--changes] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings] [--json]` — memory by owner, then the findings. Reads history
+- `ramcleaner report [--top N] [--sort {total,ram,swap,zswap}] [--owner PATTERN] [--growth-history] [--changes] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings] [--json]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
   beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
   `hidden by watch until reboot` after each finding watch is currently suppressing; `Other users (information only):`
-  rows show `hidden by watch until ...` when watch is suppressing them. `--owner PATTERN` (repeatable,
+  rows show `hidden by watch until ...` when watch is suppressing them. `--sort {total,ram,swap,zswap}`
+  orders owner rows in `cli.py` (leaving `group_by_owner()`'s default `(-total_bytes, cgroup)` order
+  unchanged for direct callers) after `--owner` filtering and before slicing `--top`: `total` (default)
+  sorts by `(-total_bytes, cgroup)` while `ram`, `swap`, and `zswap` sort by
+  `(-<metric>_bytes, -total_bytes, cgroup)` in both text and `--json` output. `--owner PATTERN` (repeatable,
   rejecting blank patterns with exit 2) filters owners, other-user rows, `--changes` rows, and findings by case-insensitive
   substring match against owner label or resolved owner cgroup path (OR across repeated flags). Owner
   grouping still runs across all processes before filtering and slicing `--top`, preserving exclusive
@@ -238,7 +242,7 @@ Stopping is per finding and only after approval.
   preview, `protect` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
   `history` (`recent_scans`, `required_scans`, `history_hours`), and—only when `--changes` is passed—`changes`
   (`owner_label`, `cgroup`, `pid`, `comm`, `command`, `start_kb`, `current_kb`, `delta_kb`, `first_time`, and
-  `scans`); it honors `--top`, `--rule`, `--owner`, `--changes`,
+  `scans`); it honors `--top`, `--sort`, `--rule`, `--owner`, `--changes`,
   and `--exit-findings` identically to text mode and omits the short-history `Note:` on `stderr` while
   keeping state `Warning:` messages on `stderr`. In text mode, while fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie

@@ -5022,5 +5022,347 @@ class ReportChangesTest(unittest.TestCase):
             self.assertEqual(esc_item["owner_label"], r"job\udcff.scope")
 
 
+class ReportSortTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        environment = patch.dict(
+            os.environ,
+            {
+                "HOME": str(self.root / "home"),
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_report_sort_orders_owners_by_metric_before_top_and_in_json(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        mib = 1024**2
+        balanced_cg = f"{base}/balanced.service"
+        ram_cg = f"{base}/ramhog.service"
+        swap_cg = f"{base}/swaphog.service"
+        zswap_cg = f"{base}/zswaphog.service"
+
+        proc_root, cgroup_root = build_tree(
+            self.root / "main",
+            [
+                {
+                    "pid": 104,
+                    "ppid": 1,
+                    "comm": "zswaphog",
+                    "cmdline": ("/usr/bin/zswaphog",),
+                    "rss_kb": 200 * 1024,
+                    "swap_kb": 400 * 1024,
+                    "cgroup": zswap_cg,
+                },
+                {
+                    "pid": 103,
+                    "ppid": 1,
+                    "comm": "swaphog",
+                    "cmdline": ("/usr/bin/swaphog",),
+                    "rss_kb": 100 * 1024,
+                    "swap_kb": 800 * 1024,
+                    "cgroup": swap_cg,
+                },
+                {
+                    "pid": 102,
+                    "ppid": 1,
+                    "comm": "ramhog",
+                    "cmdline": ("/usr/bin/ramhog",),
+                    "rss_kb": 900 * 1024,
+                    "swap_kb": 100 * 1024,
+                    "cgroup": ram_cg,
+                },
+                {
+                    "pid": 101,
+                    "ppid": 1,
+                    "comm": "balanced",
+                    "cmdline": ("/usr/bin/balanced",),
+                    "rss_kb": 600 * 1024,
+                    "swap_kb": 500 * 1024,
+                    "cgroup": balanced_cg,
+                },
+            ],
+            cgroups={
+                balanced_cg: (600 * mib, 500 * mib, 50 * mib),
+                ram_cg: (900 * mib, 100 * mib, 20 * mib),
+                swap_cg: (100 * mib, 800 * mib, 100 * mib),
+                zswap_cg: (200 * mib, 400 * mib, 300 * mib),
+            },
+        )
+
+        def run(
+            *extra: str,
+            p_root: Path = proc_root,
+            cg_root: Path = cgroup_root,
+        ) -> tuple[int, str, str]:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                rc = main([
+                    "report", "--interval", "0",
+                    "--proc-root", str(p_root), "--cgroup-root", str(cg_root),
+                    *extra,
+                ])
+            return rc, stdout.getvalue(), stderr.getvalue()
+
+        def owner_labels_from_text(output: str) -> list[str]:
+            lines = output.splitlines()
+            self.assertEqual(lines[0], "RAM = anonymous memory, page cache excluded")
+            findings_idx = lines.index("Findings: none")
+            return [
+                line.split("  ", 1)[0].strip()
+                for line in lines[1:findings_idx]
+                if not line.startswith("  ")
+            ]
+
+        with self.subTest("default_matches_sort_total_byte_for_byte"):
+            rc_default, out_default, err_default = run()
+            rc_total, out_total, err_total = run("--sort", "total")
+            self.assertEqual(rc_default, 0, err_default)
+            self.assertEqual(rc_total, 0, err_total)
+            self.assertEqual(out_total, out_default)
+            self.assertEqual(err_total, err_default)
+
+            rc_def_js, out_def_js, err_def_js = run("--json")
+            rc_tot_js, out_tot_js, err_tot_js = run("--json", "--sort", "total")
+            self.assertEqual(rc_def_js, 0, err_def_js)
+            self.assertEqual(rc_tot_js, 0, err_tot_js)
+            self.assertEqual(err_def_js, "")
+            self.assertEqual(err_tot_js, "")
+            self.assertEqual(out_tot_js, out_def_js)
+
+        expected_orders = {
+            "total": ["balanced", "ramhog", "swaphog", "zswaphog"],
+            "ram": ["ramhog", "balanced", "zswaphog", "swaphog"],
+            "swap": ["swaphog", "balanced", "zswaphog", "ramhog"],
+            "zswap": ["zswaphog", "swaphog", "balanced", "ramhog"],
+        }
+        for metric, expected in expected_orders.items():
+            with self.subTest(metric=metric):
+                rc_txt, out_txt, err_txt = run("--sort", metric)
+                self.assertEqual(rc_txt, 0, err_txt)
+                self.assertEqual(owner_labels_from_text(out_txt), expected)
+
+                rc_js, out_js, err_js = run("--json", "--sort", metric)
+                self.assertEqual(rc_js, 0, err_js)
+                self.assertEqual(err_js, "")
+                payload = json.loads(out_js)
+                self.assertEqual(
+                    [owner["label"] for owner in payload["owners"]],
+                    expected,
+                )
+
+                for top in (1, 2):
+                    rc_top, out_top, err_top = run("--sort", metric, "--top", str(top))
+                    self.assertEqual(rc_top, 0, err_top)
+                    self.assertEqual(owner_labels_from_text(out_top), expected[:top])
+
+                    rc_top_js, out_top_js, err_top_js = run(
+                        "--json", "--sort", metric, "--top", str(top),
+                    )
+                    self.assertEqual(rc_top_js, 0, err_top_js)
+                    self.assertEqual(err_top_js, "")
+                    top_owners = json.loads(out_top_js)["owners"]
+                    self.assertEqual(
+                        [owner["label"] for owner in top_owners],
+                        expected[:top],
+                    )
+                    if top == 1 and metric != "total":
+                        self.assertLess(top_owners[0]["total_bytes"], 1100 * mib)
+
+        with self.subTest("non_positive_top_and_owner_filter_interaction"):
+            for top in ("0", "-1"):
+                rc_t0, out_t0, err_t0 = run("--sort", "swap", "--top", top)
+                self.assertEqual(rc_t0, 0, err_t0)
+                self.assertEqual(owner_labels_from_text(out_t0), [])
+
+                rc_t0_js, out_t0_js, err_t0_js = run("--json", "--sort", "swap", "--top", top)
+                self.assertEqual(rc_t0_js, 0, err_t0_js)
+                self.assertEqual(err_t0_js, "")
+                self.assertEqual(json.loads(out_t0_js)["owners"], [])
+
+            rc_own, out_own, err_own = run("--owner", "hog", "--sort", "swap", "--top", "1")
+            self.assertEqual(rc_own, 0, err_own)
+            self.assertEqual(owner_labels_from_text(out_own), ["swaphog"])
+            self.assertIn(f"  cgroup: {swap_cg}\n", out_own)
+
+            rc_own_js, out_own_js, err_own_js = run(
+                "--json", "--owner", "hog", "--sort", "zswap", "--top", "2",
+            )
+            self.assertEqual(rc_own_js, 0, err_own_js)
+            self.assertEqual(err_own_js, "")
+            self.assertEqual(
+                [owner["label"] for owner in json.loads(out_own_js)["owners"]],
+                ["zswaphog", "swaphog"],
+            )
+
+        with self.subTest("tie_breaking_uses_total_bytes_then_cgroup"):
+            alpha_cg = f"{base}/alpha.service"
+            beta_cg = f"{base}/beta.service"
+            gamma_cg = f"{base}/gamma.service"
+            zeta_cg = f"{base}/zeta.service"
+            tie_proc, tie_cg = build_tree(
+                self.root / "ties",
+                [
+                    {
+                        "pid": 204,
+                        "ppid": 1,
+                        "comm": "gamma",
+                        "cmdline": ("/usr/bin/gamma",),
+                        "cgroup": gamma_cg,
+                    },
+                    {
+                        "pid": 202,
+                        "ppid": 1,
+                        "comm": "beta",
+                        "cmdline": ("/usr/bin/beta",),
+                        "cgroup": beta_cg,
+                    },
+                    {
+                        "pid": 201,
+                        "ppid": 1,
+                        "comm": "zeta",
+                        "cmdline": ("/usr/bin/zeta",),
+                        "cgroup": zeta_cg,
+                    },
+                    {
+                        "pid": 203,
+                        "ppid": 1,
+                        "comm": "alpha",
+                        "cmdline": ("/usr/bin/alpha",),
+                        "cgroup": alpha_cg,
+                    },
+                ],
+                cgroups={
+                    zeta_cg: (300 * mib, 300 * mib, 100 * mib),
+                    beta_cg: (300 * mib, 200 * mib, 100 * mib),
+                    alpha_cg: (300 * mib, 200 * mib, 100 * mib),
+                    gamma_cg: (200 * mib, 300 * mib, 100 * mib),
+                },
+            )
+            tie_orders = {
+                "total": ["zeta", "alpha", "beta", "gamma"],
+                "ram": ["zeta", "alpha", "beta", "gamma"],
+                "swap": ["zeta", "gamma", "alpha", "beta"],
+                "zswap": ["zeta", "alpha", "beta", "gamma"],
+            }
+            for metric, expected in tie_orders.items():
+                rc_t, out_t, err_t = run("--sort", metric, p_root=tie_proc, cg_root=tie_cg)
+                self.assertEqual(rc_t, 0, err_t)
+                self.assertEqual(owner_labels_from_text(out_t), expected)
+
+                rc_j, out_j, err_j = run(
+                    "--json", "--sort", metric, "--top", "2", p_root=tie_proc, cg_root=tie_cg,
+                )
+                self.assertEqual(rc_j, 0, err_j)
+                self.assertEqual(err_j, "")
+                self.assertEqual(
+                    [owner["label"] for owner in json.loads(out_j)["owners"]],
+                    expected[:2],
+                )
+
+        with self.subTest("nested_deductions_and_unmeasured_fallback_apply_before_sorting"):
+            konsole_cg = f"{base}/app-org.kde.konsole-10.scope"
+            tab_cg = f"{konsole_cg}/tab(20).scope"
+            unmeasured_cg = f"{base}/unmeasured.service"
+            nf_proc, nf_cg = build_tree(
+                self.root / "nested-fallback",
+                [
+                    {
+                        "pid": 301,
+                        "ppid": 1,
+                        "comm": "konsole",
+                        "cmdline": ("/usr/bin/konsole",),
+                        "rss_kb": 10 * 1024,
+                        "swap_kb": 0,
+                        "cgroup": konsole_cg,
+                    },
+                    {
+                        "pid": 302,
+                        "ppid": 301,
+                        "comm": "bash",
+                        "cmdline": ("/usr/bin/bash",),
+                        "rss_kb": 10 * 1024,
+                        "swap_kb": 0,
+                        "cgroup": tab_cg,
+                    },
+                    {
+                        "pid": 303,
+                        "ppid": 1,
+                        "comm": "unmeasured",
+                        "cmdline": ("/usr/bin/unmeasured",),
+                        "rss_kb": 50 * 1024,
+                        "swap_kb": 600 * 1024,
+                        "cgroup": unmeasured_cg,
+                    },
+                ],
+                cgroups={
+                    konsole_cg: (1000 * mib, 500 * mib, 200 * mib),
+                    tab_cg: (200 * mib, 450 * mib, 180 * mib),
+                },
+            )
+            nf_orders = {
+                "total": ["org.kde.konsole", "org.kde.konsole tab 20", "unmeasured"],
+                "ram": ["org.kde.konsole", "org.kde.konsole tab 20", "unmeasured"],
+                "swap": ["unmeasured", "org.kde.konsole tab 20", "org.kde.konsole"],
+                "zswap": ["org.kde.konsole tab 20", "org.kde.konsole", "unmeasured"],
+            }
+            for metric, expected in nf_orders.items():
+                rc_nf, out_nf, err_nf = run("--sort", metric, p_root=nf_proc, cg_root=nf_cg)
+                self.assertEqual(rc_nf, 0, err_nf)
+                self.assertEqual(owner_labels_from_text(out_nf), expected)
+
+                rc_nf_js, out_nf_js, err_nf_js = run(
+                    "--json", "--sort", metric, "--top", "1", p_root=nf_proc, cg_root=nf_cg,
+                )
+                self.assertEqual(rc_nf_js, 0, err_nf_js)
+                self.assertEqual(err_nf_js, "")
+                self.assertEqual(
+                    [owner["label"] for owner in json.loads(out_nf_js)["owners"]],
+                    expected[:1],
+                )
+
+            rc_all, out_all, err_all = run(
+                "--json", "--sort", "zswap", p_root=nf_proc, cg_root=nf_cg,
+            )
+            self.assertEqual(rc_all, 0, err_all)
+            by_label = {owner["label"]: owner for owner in json.loads(out_all)["owners"]}
+            self.assertEqual(by_label["org.kde.konsole"]["ram_bytes"], 800 * mib)
+            self.assertEqual(by_label["org.kde.konsole"]["swap_bytes"], 50 * mib)
+            self.assertEqual(by_label["org.kde.konsole"]["zswap_bytes"], 20 * mib)
+            self.assertFalse(by_label["unmeasured"]["cgroup_measured"])
+            self.assertEqual(by_label["unmeasured"]["swap_bytes"], 600 * mib)
+            self.assertEqual(by_label["unmeasured"]["zswap_bytes"], 0)
+
+        with self.subTest("invalid_sort_values_exit_2_without_scanning"):
+            for bad in ("rss", "RAM", "", "invalid", "bad\x1b[31m"):
+                for extra in ((), ("--json",)):
+                    with self.subTest(bad=bad, extra=extra):
+                        stderr = io.StringIO()
+                        with (
+                            patch(
+                                "ramcleaner.cli.scan_processes",
+                                side_effect=AssertionError("unexpected scan"),
+                            ),
+                            redirect_stderr(stderr),
+                            self.assertRaises(SystemExit) as error,
+                        ):
+                            main(["report", "--sort", bad, *extra])
+                        self.assertEqual(error.exception.code, 2)
+                        self.assertIn("--sort", stderr.getvalue())
+                        self.assertNotIn("\x1b", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()
