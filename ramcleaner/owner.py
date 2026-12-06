@@ -62,6 +62,7 @@ class OwnerUsage:
     held_by: Proc
     mixed_users: bool = False
     ram_is_upper_bound: bool = False
+    procs: tuple[Proc, ...] = ()
 
     @property
     def ram_bytes(self) -> int:
@@ -250,6 +251,7 @@ def group_by_owner(
         cg_swap_bytes = cg_mem[1] if cg_mem is not None else None
         cg_zswap_bytes = cg_mem[2] if cg_mem is not None else None
         held_by = _pick_held_by(members)
+        ordered = tuple(sorted(members, key=lambda p: (-(p.rss_kb + p.swap_kb), p.pid)))
 
         usages.append(
             OwnerUsage(
@@ -262,6 +264,7 @@ def group_by_owner(
                 cgroup_zswap_bytes=cg_zswap_bytes,
                 held_by=held_by,
                 mixed_users=mixed_users,
+                procs=ordered,
             )
         )
 

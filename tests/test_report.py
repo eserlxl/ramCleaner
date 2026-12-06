@@ -3357,5 +3357,425 @@ class CheckExampleConfigTest(unittest.TestCase):
         )
 
 
+class OwnerFilterReportTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.history = self.root / "state" / "ramcleaner" / "history.json"
+        environment = patch.dict(
+            os.environ,
+            {
+                "HOME": str(self.root / "home"),
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_report_owner_filters_and_lists_processes(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        kate_cg = f"{base}/app-org.kde.kate-100.scope"
+        firefox_cg = f"{base}/app-org.mozilla.firefox-200.scope"
+        ide_cg = f"{base}/app-antigravity\\x2dide@09ea.service"
+        raw_bad = "bad\x1b[31m.scope"
+        bad_cg = f"/user.slice/user-1000.slice/{raw_bad}"
+        postgres_cg = "/batch.slice/postgres.service"
+        redis_cg = "/system.slice/redis.service"
+        mib = 1024**2
+
+        procs = [
+            *(
+                {
+                    "pid": 100 + idx,
+                    "ppid": 1,
+                    "comm": "kate-worker",
+                    "cmdline": ("/usr/bin/kate-worker", "/opt/kate/run.js"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": kate_cg,
+                }
+                for idx in range(4)
+            ),
+            {
+                "pid": 200,
+                "ppid": 1,
+                "comm": "firefox",
+                "cmdline": ("/usr/bin/firefox",),
+                "rss_kb": 100 * 1024,
+                "swap_kb": 0,
+                "cgroup": firefox_cg,
+            },
+            {
+                "pid": 310,
+                "ppid": 1,
+                "comm": "node",
+                "cmdline": ("/usr/bin/node", "/opt/app/worker.js", "--tag=ev\x1b[2J\x9b", ""),
+                "state": "S",
+                "rss_kb": 400 * 1024,
+                "swap_kb": 100 * 1024,
+                "cgroup": ide_cg,
+            },
+            {
+                "pid": 305,
+                "ppid": 1,
+                "comm": "helper",
+                "cmdline": (),
+                "state": "D",
+                "rss_kb": 100 * 1024,
+                "swap_kb": 400 * 1024,
+                "cgroup": ide_cg,
+            },
+            {
+                "pid": 320,
+                "ppid": 1,
+                "comm": "runner",
+                "cmdline": ("   ", "--flag"),
+                "state": "R",
+                "rss_kb": 50 * 1024,
+                "swap_kb": 0,
+                "cgroup": ide_cg,
+            },
+            *(
+                {
+                    "pid": 401 + idx,
+                    "ppid": 1,
+                    "comm": "bgworker",
+                    "cmdline": ("/usr/bin/bgworker", "--idle"),
+                    "state": "S",
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": bad_cg,
+                }
+                for idx in range(4)
+            ),
+            {
+                "pid": 500,
+                "ppid": 1,
+                "uid": 0,
+                "comm": "postgres",
+                "rss_kb": 600 * 1024,
+                "swap_kb": 0,
+                "cgroup": postgres_cg,
+            },
+            {
+                "pid": 501,
+                "ppid": 1,
+                "uid": 0,
+                "comm": "redis",
+                "rss_kb": 700 * 1024,
+                "swap_kb": 0,
+                "cgroup": redis_cg,
+            },
+        ]
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            procs,
+            cgroups={
+                kate_cg: (2 * 1024**3, 0),
+                firefox_cg: (1500 * mib, 0),
+                ide_cg: (600 * mib, 200 * mib),
+                bad_cg: (400 * mib, 0),
+            },
+        )
+
+        def run(*extra: str) -> str:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+                patch("ramcleaner.watch._user_name", return_value="root"),
+            ):
+                rc = main([
+                    "report", "--interval", "0",
+                    "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                    *extra,
+                ])
+            self.assertEqual(rc, 0, stderr.getvalue())
+            return stdout.getvalue()
+
+        # Default report and report --details keep existing output without owner cgroup/proc lines.
+        plain = run()
+        detailed = run("--details")
+        for output in (plain, detailed):
+            self.assertNotIn("  cgroup:", output)
+            self.assertNotIn("  305  100 MiB RSS", output)
+            self.assertIn("org.kde.kate", output)
+            self.assertIn("org.mozilla.firefox", output)
+            self.assertIn("antigravity-ide", output)
+            self.assertIn("root  redis.service  700 MiB", output)
+            self.assertIn("root  postgres.service  600 MiB", output)
+            self.assertIn("idle-clones  org.kde.kate ", output)
+            self.assertIn(r"idle-clones  bad\x1b[31m.scope ", output)
+        self.assertIn("  key: idle-clones:", detailed)
+        self.assertNotIn("antigravity-ide", run("--top", "2"))
+
+        # Match case-insensitively by label or resolved cgroup path, even when ranked beyond --top.
+        expected_ide_tail = [
+            f"  cgroup: {ide_cg}",
+            "  305  100 MiB RSS  400 MiB swap  D  helper",
+            r"  310  400 MiB RSS  100 MiB swap  S  /usr/bin/node /opt/app/worker.js --tag=ev\x1b[2J\x9b",
+            "  320  50 MiB RSS  0 KiB swap  R  runner --flag",
+            "Findings: none",
+        ]
+        by_label = run("--top", "1", "--owner", "ANTIGRAVITY-IDE")
+        by_cgroup = run("--top", "1", "--owner", "09EA")
+        self.assertEqual(by_label, by_cgroup)
+        self.assertNotIn("\x1b", by_label)
+        self.assertNotIn("\x9b", by_label)
+        ide_lines = by_label.splitlines()
+        self.assertEqual(len(ide_lines), 7)
+        self.assertEqual(ide_lines[0], "RAM = anonymous memory, page cache excluded")
+        self.assertEqual(
+            " ".join(ide_lines[1].split()),
+            "antigravity-ide helper (pid 305) 600 MiB RAM 200 MiB swap",
+        )
+        self.assertEqual(ide_lines[2:], expected_ide_tail)
+
+        # Repeated --owner is OR; escapes cgroup controls; filters other-user rows and findings.
+        combined = run("--owner", "09ea", "--owner", "31M.SCOPE", "--owner", "BATCH.SLICE")
+        self.assertNotIn("\x1b", combined)
+        self.assertNotIn("\x9b", combined)
+        combined_lines = combined.splitlines()
+        self.assertIn(f"  cgroup: {ide_cg}", combined_lines)
+        bad_cg_line = r"  cgroup: /user.slice/user-1000.slice/bad\x1b[31m.scope"
+        bad_at = combined_lines.index(bad_cg_line)
+        self.assertTrue(combined_lines[bad_at - 1].startswith(r"bad\x1b[31m.scope "))
+        self.assertEqual(
+            combined_lines[bad_at + 1 : bad_at + 5],
+            [
+                f"  {pid}  300 MiB RSS  0 KiB swap  S  /usr/bin/bgworker --idle"
+                for pid in range(401, 405)
+            ],
+        )
+        self.assertNotIn("org.kde.kate", combined)
+        self.assertNotIn("org.mozilla.firefox", combined)
+        self.assertIn("Other users (information only):\nroot  postgres.service  600 MiB\n", combined)
+        self.assertNotIn("redis.service", combined)
+        finding_lines = [line for line in combined_lines if line.startswith("idle-clones ")]
+        self.assertEqual(len(finding_lines), 1)
+        self.assertTrue(finding_lines[0].startswith(r"idle-clones  bad\x1b[31m.scope "))
+
+    def test_report_owner_rejects_blank_patterns(self) -> None:
+        cases = (
+            ["report", "--owner", ""],
+            ["report", "--owner", "   "],
+            ["report", "--owner", "\t\n"],
+            ["report", "--owner", "valid", "--owner", "  "],
+        )
+        for argv in cases:
+            with self.subTest(argv=argv):
+                stderr = io.StringIO()
+                with (
+                    patch(
+                        "ramcleaner.cli.scan_processes",
+                        side_effect=AssertionError("unexpected scan"),
+                    ),
+                    redirect_stderr(stderr),
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    main(argv)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("--owner", stderr.getvalue())
+
+    def test_report_owner_preserves_nested_cgroup_deductions(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        parent = f"{base}/my\\x2dsvc.service"
+        child = f"{parent}/worker.scope"
+        mib = 1024**2
+        proc_root, cgroup_root = build_tree(
+            self.root,
+            [
+                {
+                    "pid": 10,
+                    "ppid": 1,
+                    "comm": "supervisor",
+                    "cmdline": ("/usr/bin/supervisor",),
+                    "rss_kb": 10 * 1024,
+                    "swap_kb": 0,
+                    "cgroup": parent,
+                },
+                {
+                    "pid": 20,
+                    "ppid": 10,
+                    "comm": "worker",
+                    "cmdline": ("/usr/bin/worker", "--pool"),
+                    "rss_kb": 20 * 1024,
+                    "swap_kb": 0,
+                    "cgroup": child,
+                },
+            ],
+            cgroups={
+                parent: (1000 * mib, 200 * mib, 80 * mib),
+                child: (800 * mib, 150 * mib, 60 * mib),
+            },
+        )
+
+        # "my-svc" matches parent's decoded label, not child's label or escaped cgroup path.
+        stdout = io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(io.StringIO()):
+            rc = main([
+                "report", "--owner", "my-svc", "--interval", "0",
+                "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+            ])
+        self.assertEqual(rc, 0)
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(lines[0], "RAM = anonymous memory, page cache excluded")
+        self.assertEqual(
+            " ".join(lines[1].split()),
+            "my-svc supervisor (pid 10) 200 MiB RAM 50 MiB swap 20 MiB in zswap",
+        )
+        self.assertEqual(lines[2], f"  cgroup: {parent}")
+        self.assertEqual(lines[3], "  10  10 MiB RSS  0 KiB swap  S  /usr/bin/supervisor")
+        self.assertEqual(lines[4], "Findings: none")
+        self.assertEqual(len(lines), 5)
+
+        child_out = io.StringIO()
+        with redirect_stdout(child_out), redirect_stderr(io.StringIO()):
+            rc = main([
+                "report", "--owner", "worker.scope", "--interval", "0",
+                "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+            ])
+        self.assertEqual(rc, 0)
+        child_lines = child_out.getvalue().splitlines()
+        self.assertEqual(
+            " ".join(child_lines[1].split()),
+            "worker.scope worker (pid 20) 800 MiB RAM 150 MiB swap 60 MiB in zswap",
+        )
+        self.assertEqual(child_lines[2], f"  cgroup: {child}")
+        self.assertEqual(child_lines[3], "  20  20 MiB RSS  0 KiB swap  S  /usr/bin/worker --pool")
+        self.assertEqual(child_lines[4], "Findings: none")
+        self.assertEqual(len(child_lines), 5)
+
+    def test_report_owner_scopes_exit_findings_and_ignored(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        alpha_cg = f"{base}/app-alpha-111.scope"
+        beta_cg = f"{base}/app-beta-222.scope"
+        gamma_cg = f"{base}/app-gamma-333.scope"
+        procs = [
+            *(
+                {
+                    "pid": 100 + idx,
+                    "ppid": 1,
+                    "comm": "worker-a",
+                    "cmdline": ("/usr/bin/worker-a", "--serve"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": alpha_cg,
+                }
+                for idx in range(4)
+            ),
+            *(
+                {
+                    "pid": 200 + idx,
+                    "ppid": 1,
+                    "comm": "worker-b",
+                    "cmdline": ("/usr/bin/worker-b", "--serve"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": beta_cg,
+                }
+                for idx in range(4)
+            ),
+            {
+                "pid": 300,
+                "ppid": 1,
+                "comm": "gamma",
+                "cmdline": ("/usr/bin/gamma",),
+                "rss_kb": 50 * 1024,
+                "swap_kb": 0,
+                "cgroup": gamma_cg,
+            },
+            {
+                "pid": 400,
+                "ppid": 1,
+                "uid": 0,
+                "comm": "gammadb",
+                "rss_kb": 600 * 1024,
+                "swap_kb": 0,
+                "cgroup": "/system.slice/gamma-db.service",
+            },
+        ]
+        proc_root, cgroup_root = build_tree(self.root, procs)
+        state_dir = self.root / "state-owner-exit"
+        state_dir.mkdir()
+        history = state_dir / "history.json"
+        ignored_path = state_dir / "ignored.json"
+
+        def run(*extra: str) -> tuple[int, str, str]:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+                patch("ramcleaner.watch._user_name", return_value="root"),
+            ):
+                rc = main([
+                    "report", "--interval", "0", "--exit-findings",
+                    "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                    "--history-file", str(history), *extra,
+                ])
+            return rc, stdout.getvalue(), stderr.getvalue()
+
+        # Matching owner with an unsuppressed finding exits 3 (both by label and by cgroup id).
+        for pattern in ("alpha", "alpha-111"):
+            with self.subTest(pattern=pattern):
+                rc, out, err = run("--owner", pattern)
+                self.assertEqual(rc, 3, err)
+                self.assertIn("idle-clones  alpha ", out)
+                self.assertNotIn("idle-clones  beta ", out)
+
+        # Matching owner with no findings (even with a matching other-user row) exits 0.
+        rc, out, err = run("--owner", "gamma")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Other users (information only):\nroot  gamma-db.service  600 MiB\n", out)
+        self.assertIn("Findings: none\n", out)
+
+        # Hiding alpha's finding makes --owner alpha exit 0 while --owner beta and combined exit 3.
+        alpha_job = detect_module.job_key("idle-clones", scan_processes(proc_root=proc_root)[100])
+        ignored_path.write_text(
+            json.dumps({alpha_job: time.time() + 3600}),
+            encoding="utf-8",
+        )
+        rc, out, err = run("--owner", "alpha")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("  hidden by watch until ", out)
+        self.assertNotIn("idle-clones  beta ", out)
+
+        rc, out, err = run("--owner", "beta")
+        self.assertEqual(rc, 3, err)
+        self.assertIn("idle-clones  beta ", out)
+        self.assertNotIn("idle-clones  alpha ", out)
+
+        rc, out, err = run("--owner", "alpha", "--owner", "beta")
+        self.assertEqual(rc, 3, err)
+        self.assertIn("idle-clones  alpha ", out)
+        self.assertIn("idle-clones  beta ", out)
+
+        # Filtering happens before ignored.json lookup: corrupt ignored.json fails only when a
+        # matched finding needs a suppression check.
+        ignored_path.write_text("null", encoding="utf-8")
+        rc, out, err = run("--rule", "idle-clones", "--owner", "gamma-333")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("cannot read ignored", err)
+        self.assertIn("Findings: none\n", out)
+
+        rc, out, err = run("--rule", "idle-clones", "--owner", "alpha")
+        self.assertEqual(rc, 1, err)
+        self.assertIn(str(ignored_path), err)
+
+
 if __name__ == "__main__":
     unittest.main()

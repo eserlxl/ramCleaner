@@ -42,7 +42,12 @@ from ramcleaner.detect import (
 )
 from ramcleaner.history import default_history_path, load_history, read_history_snapshot
 from ramcleaner.notify import NotifySend
-from ramcleaner.owner import OwnerUsage, _escape_unprintable, group_by_owner
+from ramcleaner.owner import (
+    OwnerUsage,
+    _escape_unprintable,
+    group_by_owner,
+    resolve_owner,
+)
 from ramcleaner.procscan import (
     Proc,
     ScanError,
@@ -133,6 +138,12 @@ def _hide_hours(text: str) -> int:
     return value
 
 
+def _owner_pattern(text: str) -> str:
+    if not text.strip():
+        raise argparse.ArgumentTypeError("must not be empty")
+    return text
+
+
 class _ArgumentParser(argparse.ArgumentParser):
     def error(self, message: str) -> NoReturn:
         super().error(_escape_unprintable(message))
@@ -169,6 +180,14 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=15,
         help="Maximum number of owners to display (default: 15).",
+    )
+    report_p.add_argument(
+        "--owner",
+        action="append",
+        type=_owner_pattern,
+        dest="owners",
+        metavar="PATTERN",
+        help="Limit output to matching owners (case-insensitive substring of label or cgroup; repeatable) and list their processes.",
     )
     report_p.add_argument(
         "--growth-history",
@@ -338,6 +357,29 @@ def _protect_snippet(finding: Finding) -> str | None:
     if not words or not words[0].strip():
         return None
     return f"protected_commands = [[{', '.join(_toml_string(word) for word in words)}]]"
+
+
+def _matches_owner(
+    patterns: Sequence[str],
+    label: str,
+    owner_cg: str | None = None,
+) -> bool:
+    folded_label = label.casefold()
+    folded_cg = owner_cg.casefold() if owner_cg is not None else None
+    return any(
+        pattern in folded_label or (folded_cg is not None and pattern in folded_cg)
+        for pattern in patterns
+    )
+
+
+def _print_owner_procs(usage: OwnerUsage) -> None:
+    print(f"  cgroup: {_escape_unprintable(usage.cgroup)}")
+    for proc in usage.procs:
+        rss = format_size(proc.rss_kb)
+        swap = format_size(proc.swap_kb)
+        state = _escape_unprintable(proc.state)
+        cmd = _escape_unprintable(_format_proc_command(proc))
+        print(f"  {proc.pid}  {rss} RSS  {swap} swap  {state}  {cmd}")
 
 
 def _print_finding_procs(
@@ -1068,6 +1110,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         )
 
         if args.command == "report":
+            owner_patterns = tuple(pattern.casefold() for pattern in args.owners or ())
             print("RAM = anonymous memory, page cache excluded")
             if args.top > 0:
                 usages = group_by_owner(
@@ -1075,9 +1118,32 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     cgroup_root=args.cgroup_root,
                     foreign_cgroups={p.cgroup for p in others.values()},
                 )
+                if owner_patterns:
+                    usages = [
+                        usage
+                        for usage in usages
+                        if _matches_owner(owner_patterns, usage.owner.label, usage.cgroup)
+                    ]
                 for usage in usages[:args.top]:
                     print(_format_row(usage))
+                    if owner_patterns:
+                        _print_owner_procs(usage)
             other_groups = other_user_groups(others, config.other_users_min_mb)
+            if owner_patterns:
+                other_groups = [
+                    group
+                    for group in other_groups
+                    if _matches_owner(owner_patterns, group.label, group.owner_cg)
+                ]
+                findings = [
+                    finding
+                    for finding in findings
+                    if _matches_owner(
+                        owner_patterns,
+                        finding.owner_label,
+                        resolve_owner(finding.procs[0].cgroup)[1] if finding.procs else None,
+                    )
+                ]
             state_error = snapshot.error is not None and (
                 args.rules is None or "zombie" in args.rules or "growth" in args.rules
             )

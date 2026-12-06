@@ -674,6 +674,51 @@ class OwnerTest(unittest.TestCase):
                 self.assertEqual(owner.app, expected)
                 self.assertEqual(owner.label, expected)
 
+    def test_group_by_owner_retains_sorted_procs(self) -> None:
+        parent = (
+            "/user.slice/user-1000.slice/user@1000.service/app.slice/"
+            "app-org.kde.konsole-2469.scope"
+        )
+        child = f"{parent}/tab(20).scope"
+        mib = 1024**2
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, cgroup_root = build_tree(
+                tmp,
+                [
+                    {"pid": 15, "ppid": 1, "comm": "konsole", "uid": 1000,
+                     "rss_kb": 40 * 1024, "swap_kb": 10 * 1024, "cgroup": parent},
+                    {"pid": 10, "ppid": 1, "comm": "helper", "uid": 1000,
+                     "rss_kb": 20 * 1024, "swap_kb": 30 * 1024, "cgroup": parent},
+                    {"pid": 25, "ppid": 15, "comm": "worker-b", "uid": 1000,
+                     "rss_kb": 300 * 1024, "swap_kb": 0, "cgroup": child},
+                    {"pid": 22, "ppid": 15, "comm": "worker-a", "uid": 1000,
+                     "rss_kb": 100 * 1024, "swap_kb": 250 * 1024, "cgroup": child},
+                    {"pid": 21, "ppid": 15, "comm": "worker-tie", "uid": 1000,
+                     "rss_kb": 200 * 1024, "swap_kb": 100 * 1024, "cgroup": child},
+                    {"pid": 20, "ppid": 15, "comm": "bash", "uid": 1000,
+                     "rss_kb": 5 * 1024, "swap_kb": 0, "cgroup": child},
+                ],
+                cgroups={
+                    parent: (1000 * mib, 200 * mib),
+                    child: (700 * mib, 150 * mib),
+                },
+            )
+            usages = group_by_owner(
+                scan_processes(proc_root=proc_root, uid=1000),
+                cgroup_root=cgroup_root,
+            )
+
+        by_cg = {u.cgroup: u for u in usages}
+        parent_usage = by_cg[parent]
+        child_usage = by_cg[child]
+        self.assertIsInstance(parent_usage.procs, tuple)
+        self.assertIsInstance(child_usage.procs, tuple)
+        self.assertEqual(parent_usage.ram_bytes, 300 * mib)
+        self.assertEqual(parent_usage.swap_bytes, 50 * mib)
+        self.assertEqual([p.pid for p in parent_usage.procs], [10, 15])
+        self.assertEqual([p.pid for p in child_usage.procs], [22, 21, 25, 20])
+
 
 if __name__ == "__main__":
     unittest.main()

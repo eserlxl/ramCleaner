@@ -208,15 +208,21 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report [--top N] [--growth-history] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings]` — memory by owner, then the findings. Reads history
+- `ramcleaner report [--top N] [--owner PATTERN] [--growth-history] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
   beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
   `hidden by watch until reboot` after each finding watch is currently suppressing; `Other users (information only):`
-  rows show `hidden by watch until ...` when watch is suppressing them. `--growth-history`
-  prints the RSS + swap samples used by each growth finding. `--details` prints the pid, RSS + swap size
-  and command of each finding's processes, followed by the `stop:`, `key:` and `protect:` lines.
-  `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
-  after `--rule`, else 0. While fewer than 4 watch scans from the current boot are recorded within
+  rows show `hidden by watch until ...` when watch is suppressing them. `--owner PATTERN` (repeatable,
+  rejecting blank patterns with exit 2) filters owners, other-user rows, and findings by case-insensitive
+  substring match against owner label or resolved owner cgroup path (OR across repeated flags). Owner
+  grouping still runs across all processes before filtering and slicing `--top`, preserving exclusive
+  nested cgroup deductions and finding owners ranked below `--top`. Under each matched owner row, `report`
+  prints `  cgroup: <escaped cgroup>` and each process in that owner's bucket sorted by `VmRSS + VmSwap`
+  descending then PID ascending (`  <pid>  <rss> RSS  <swap> swap  <state>  <escaped command>`).
+  `--growth-history` prints the RSS + swap samples used by each growth finding. `--details` prints the pid,
+  RSS + swap size and command of each finding's processes, followed by the `stop:`, `key:` and `protect:`
+  lines. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
+  after `--rule` and `--owner`, else 0. While fewer than 4 watch scans from the current boot are recorded within
   `history_hours`, a note on stderr says growth checks need 4 and zombie checks need 1.
 - `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
   (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
