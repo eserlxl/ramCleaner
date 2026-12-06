@@ -34,11 +34,13 @@ from ramcleaner.config import (
 from ramcleaner.detect import (
     GROWTH_MIN_RECORDED_SCANS,
     Finding,
+    ProcessChange,
     command_key,
     command_label,
     detect,
     format_age,
     format_size,
+    memory_changes,
     same_boot_history,
 )
 from ramcleaner.history import default_history_path, load_history, read_history_snapshot
@@ -197,6 +199,11 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print the RSS + swap samples behind each growth finding.",
     )
     report_p.add_argument(
+        "--changes",
+        action="store_true",
+        help="Print live user processes whose RSS + swap grew over the history window (information only).",
+    )
+    report_p.add_argument(
         "--details",
         action="store_true",
         help="Print the pid, RSS + swap size and command of each finding's processes, "
@@ -310,6 +317,17 @@ def _format_row(usage: OwnerUsage) -> str:
     return row
 
 
+def _format_change(change: ProcessChange, now: float) -> str:
+    delta = f"+{format_size(change.delta_kb)}"
+    span = f"{format_size(change.start_kb)} -> {format_size(change.current_kb)}"
+    age = format_age(max(0.0, now - change.first_time))
+    cmd = _escape_unprintable(_format_proc_command(change.proc))
+    return (
+        f"{delta}  {change.owner_label}  pid {change.proc.pid}  "
+        f"{span}  {change.scans} scans in {age}  {cmd}"
+    )
+
+
 def _format_terminal_finding(finding: Finding) -> str:
     if finding.rule == "growth" and finding.procs:
         label = command_label(*command_key(finding.procs[0]))
@@ -414,6 +432,7 @@ def _report_json_payload(
     now: float,
     boot_id: str | None,
     recent_scans: int,
+    changes: Sequence[ProcessChange] | None = None,
 ) -> dict[str, Any]:
     owners = [
         {
@@ -466,7 +485,7 @@ def _report_json_payload(
         }
         for finding in findings
     ]
-    return {
+    payload: dict[str, Any] = {
         "owners": owners,
         "other_users": other_users,
         "findings": finding_items,
@@ -476,6 +495,23 @@ def _report_json_payload(
             "history_hours": config.history_hours,
         },
     }
+    if changes is not None:
+        payload["changes"] = [
+            {
+                "owner_label": change.owner_label,
+                "cgroup": change.cgroup,
+                "pid": change.proc.pid,
+                "comm": change.proc.comm,
+                "command": _format_proc_command(change.proc),
+                "start_kb": change.start_kb,
+                "current_kb": change.current_kb,
+                "delta_kb": change.delta_kb,
+                "first_time": change.first_time,
+                "scans": change.scans,
+            }
+            for change in changes
+        ]
+    return payload
 
 
 def _matches_owner(
@@ -1259,7 +1295,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     )
                 ]
             state_error = snapshot.error is not None and (
-                args.rules is None or "zombie" in args.rules or "growth" in args.rules
+                args.rules is None
+                or "zombie" in args.rules
+                or "growth" in args.rules
+                or args.changes
             )
             ignored_path = Path(args.history_file).parent / "ignored.json"
             if args.exit_findings and findings:
@@ -1272,7 +1311,30 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     state_error = True
             else:
                 ignored = load_ignored(ignored_path) if findings or other_groups else {}
-            boot_id = read_boot_id(args.proc_root) if ignored else None
+            boot_id = (
+                read_boot_id(args.proc_root)
+                if ignored or (args.changes and args.top > 0)
+                else None
+            )
+            changes: list[ProcessChange] | None = None
+            if args.changes:
+                if args.top > 0:
+                    changes = memory_changes(
+                        procs,
+                        config,
+                        snapshot.entries,
+                        now,
+                        boot_id=boot_id,
+                    )
+                    if owner_patterns:
+                        changes = [
+                            change
+                            for change in changes
+                            if _matches_owner(owner_patterns, change.owner_label, change.cgroup)
+                        ]
+                    changes = changes[:args.top]
+                else:
+                    changes = []
             unsuppressed = sum(
                 1
                 for finding in findings
@@ -1288,6 +1350,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     now=now,
                     boot_id=boot_id,
                     recent_scans=recent,
+                    changes=changes,
                 )
                 print(json.dumps(payload, indent=2))
             else:
@@ -1306,6 +1369,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                             print(f"  hidden by watch until {_format_until(hidden)}")
                         if args.details:
                             print(f"  key: {_escape_unprintable(key)}")
+                if changes is not None:
+                    heading = f"Changes (last {config.history_hours} h):"
+                    print(heading if changes else f"{heading} none")
+                    for change in changes:
+                        print(_format_change(change, now))
                 print("Findings:" if findings else "Findings: none")
                 for finding in findings:
                     print(_format_terminal_finding(finding))

@@ -4,12 +4,13 @@ from __future__ import annotations
 import errno
 import tempfile
 import unittest
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from pathlib import Path
 from unittest.mock import patch
 
 from ramcleaner.config import Config
 from ramcleaner.detect import (
+    ProcessChange,
     _is_browser_child,
     command_key,
     command_label,
@@ -18,6 +19,7 @@ from ramcleaner.detect import (
     format_size,
     is_protected,
     job_key,
+    memory_changes,
 )
 from ramcleaner.history import load_history, write_json_atomic
 from ramcleaner.procscan import oomd_spared, scan_processes
@@ -1452,6 +1454,254 @@ class GrowthLimitsTest(DetectFixture):
                 config=Config(min_group_mb=1600, growth_limits=((bun, 99999),)),
             )],
             ["idle-clones"],
+        )
+
+
+class MemoryChangesTest(DetectFixture):
+    NOW = 1_000_000.0
+
+    def _entry(
+        self,
+        stamp: float,
+        sizes_kb: dict[str, int],
+        exe_ids: dict[str, str] | None = None,
+        *,
+        boot_id: str | None = "boot-fixture",
+    ) -> dict:
+        entry: dict = {
+            "time": stamp,
+            "procs": dict(sizes_kb),
+            "zombies": [],
+        }
+        if exe_ids is not None:
+            entry["exe_ids"] = dict(exe_ids)
+        if boot_id is not None:
+            entry["boot_id"] = boot_id
+        return entry
+
+    def test_ranks_by_delta_then_current_then_pid_and_populates_frozen_fields(self) -> None:
+        # pid 10: +300 MiB (100 -> 400 MiB, rss + swap), nested child cgroup -> owner cgroup
+        # pid 11: +100 MiB (400 -> 500 MiB, higher current_kb)
+        # pid 12: +100 MiB (150 -> 250 MiB, lower pid than 13)
+        # pid 13: +100 MiB (150 -> 250 MiB, higher pid than 12)
+        # pid 14: +1 KiB across 1 recorded scan (sub-threshold, single-scan baseline)
+        # pid 15: unchanged (0 delta) -> excluded
+        # pid 16: shrunk (-50 MiB) -> excluded
+        # pid 17: exe_id is None -> excluded
+        base = self.procs[10]
+        procs = {
+            10: replace(base, pid=10, rss_kb=300 * 1024, swap_kb=100 * 1024),
+            11: replace(base, pid=11, rss_kb=500 * 1024, swap_kb=0),
+            12: replace(base, pid=12, rss_kb=250 * 1024, swap_kb=0),
+            13: replace(base, pid=13, rss_kb=250 * 1024, swap_kb=0),
+            14: replace(base, pid=14, rss_kb=100 * 1024 + 1, swap_kb=0),
+            15: replace(base, pid=15, rss_kb=200 * 1024, swap_kb=0),
+            16: replace(base, pid=16, rss_kb=100 * 1024, swap_kb=0),
+            17: replace(base, pid=17, rss_kb=500 * 1024, swap_kb=0, exe_id=None),
+        }
+        exe = base.exe_id
+        assert exe is not None
+        history = [
+            self._entry(
+                self.NOW - 600,
+                {
+                    "10:100": 100 * 1024,
+                    "11:100": 400 * 1024,
+                    "12:100": 150 * 1024,
+                    "13:100": 150 * 1024,
+                    "15:100": 200 * 1024,
+                    "16:100": 150 * 1024,
+                    "17:100": 100 * 1024,
+                },
+                {f"{pid}:100": exe for pid in (10, 11, 12, 13, 15, 16, 17)},
+            ),
+            self._entry(
+                self.NOW - 300,
+                {
+                    "10:100": 250 * 1024,
+                    "14:100": 100 * 1024,
+                },
+                {"10:100": exe, "14:100": exe},
+            ),
+        ]
+
+        changes = memory_changes(procs, Config(), history, self.NOW, boot_id="boot-fixture")
+        self.assertEqual([c.proc.pid for c in changes], [10, 11, 12, 13, 14])
+
+        top = changes[0]
+        self.assertIsInstance(top, ProcessChange)
+        self.assertEqual(top.proc, procs[10])
+        self.assertEqual(top.owner_label, "org.kde.yakuake tab 850422")
+        self.assertEqual(top.cgroup, self.cgroup)
+        self.assertEqual(top.start_kb, 100 * 1024)
+        self.assertEqual(top.current_kb, 400 * 1024)
+        self.assertEqual(top.delta_kb, 300 * 1024)
+        self.assertEqual(top.first_time, self.NOW - 600)
+        self.assertEqual(top.scans, 3)
+
+        tiny = changes[-1]
+        self.assertEqual(tiny.delta_kb, 1)
+        self.assertEqual(tiny.first_time, self.NOW - 300)
+        self.assertEqual(tiny.scans, 2)
+
+        with self.assertRaises(FrozenInstanceError):
+            top.delta_kb = 0  # type: ignore[misc]
+
+    def test_exec_reset_restarts_baseline_and_skips_unmatched_post_exec(self) -> None:
+        proc = replace(self.procs[10], rss_kb=180 * 1024, swap_kb=0)
+        assert proc.exe_id is not None
+        device, inode = map(int, proc.exe_id.split(":"))
+        before = [
+            self._entry(
+                self.NOW - 500, {"10:100": 50 * 1024}, {"10:100": proc.exe_id},
+            ),
+        ]
+        post_exec = [
+            self._entry(
+                self.NOW - 200, {"10:100": 100 * 1024}, {"10:100": proc.exe_id},
+            ),
+            self._entry(
+                self.NOW - 100, {"10:100": 130 * 1024}, {"10:100": proc.exe_id},
+            ),
+        ]
+        for boundary_exe in (
+            {"10:100": f"{device}:{inode + 1}"},
+            {"10:100": f"{device + 1}:{inode}"},
+            {},
+            None,
+        ):
+            with self.subTest(boundary_exe=boundary_exe):
+                boundary = self._entry(self.NOW - 300, {"10:100": 20 * 1024}, boundary_exe)
+                # No post-exec sample -> excluded.
+                self.assertEqual(
+                    memory_changes(
+                        {10: proc}, Config(), [*before, boundary], self.NOW, boot_id="boot-fixture",
+                    ),
+                    [],
+                )
+                # With post-exec samples -> baseline resets to post_exec[0].
+                change, = memory_changes(
+                    {10: proc},
+                    Config(),
+                    [*before, boundary, *post_exec],
+                    self.NOW,
+                    boot_id="boot-fixture",
+                )
+                self.assertEqual(change.start_kb, 100 * 1024)
+                self.assertEqual(change.current_kb, 180 * 1024)
+                self.assertEqual(change.delta_kb, 80 * 1024)
+                self.assertEqual(change.first_time, self.NOW - 200)
+                self.assertEqual(change.scans, 3)
+
+        # If post-exec baseline exceeds current size, the process is excluded even if pre-exec was lower.
+        higher_post = self._entry(self.NOW - 200, {"10:100": 200 * 1024}, {"10:100": proc.exe_id})
+        boundary = self._entry(self.NOW - 300, {"10:100": 20 * 1024}, {"10:100": f"{device}:{inode + 1}"})
+        self.assertEqual(
+            memory_changes(
+                {10: proc}, Config(), [*before, boundary, higher_post], self.NOW, boot_id="boot-fixture",
+            ),
+            [],
+        )
+
+    def test_dip_tolerance_keeps_non_monotonic_net_increases(self) -> None:
+        proc = replace(self.procs[10], rss_kb=200 * 1024, swap_kb=0)
+        dipped = self.growth_history((100, 300, 50, 120))
+        self.assertEqual(self.findings(second={10: proc}, history=dipped), [])
+        change, = memory_changes({10: proc}, Config(), dipped, self.NOW, boot_id="boot-fixture")
+        self.assertEqual(change.start_kb, 100 * 1024)
+        self.assertEqual(change.current_kb, 200 * 1024)
+        self.assertEqual(change.delta_kb, 100 * 1024)
+        self.assertEqual(change.scans, 5)
+
+        # Partial drop from peak still has positive net delta; full drop to start is excluded.
+        peaked = self.growth_history((100, 500))
+        change, = memory_changes(
+            {10: replace(proc, rss_kb=250 * 1024)}, Config(), peaked, self.NOW, boot_id="boot-fixture",
+        )
+        self.assertEqual(change.delta_kb, 150 * 1024)
+        self.assertEqual(change.scans, 3)
+        self.assertEqual(
+            memory_changes(
+                {10: replace(proc, rss_kb=100 * 1024)}, Config(), peaked, self.NOW, boot_id="boot-fixture",
+            ),
+            [],
+        )
+
+    def test_includes_protected_and_browser_child_processes(self) -> None:
+        base = self.procs[10]
+        assert base.exe_id is not None
+        config = Config(
+            protected=("custom-guard",),
+            protected_commands=(("/usr/bin/keep-me",),),
+        )
+        specs = {
+            1: replace(base, pid=1, comm="init", rss_kb=200 * 1024, swap_kb=0),
+            9000: replace(base, pid=9000, comm="ramcleaner", rss_kb=200 * 1024, swap_kb=0),
+            20: replace(base, pid=20, comm="plasmashell", rss_kb=300 * 1024, swap_kb=0),
+            21: replace(base, pid=21, comm="kwin_wayland", rss_kb=280 * 1024, swap_kb=0),
+            22: replace(base, pid=22, comm="container-init", innermost_pid=1, rss_kb=260 * 1024, swap_kb=0),
+            23: replace(base, pid=23, comm="custom-guard", rss_kb=240 * 1024, swap_kb=0),
+            24: replace(base, pid=24, comm="keep-me", cmdline=("/usr/bin/keep-me", "--run"), rss_kb=220 * 1024, swap_kb=0),
+            25: replace(base, pid=25, comm="electron", cmdline=("/opt/app/electron", "--type=renderer"), rss_kb=210 * 1024, swap_kb=0),
+            26: replace(base, pid=26, comm="firefox", cmdline=("/usr/lib/firefox/firefox", "-contentproc"), rss_kb=205 * 1024, swap_kb=0),
+        }
+        history = [
+            self._entry(
+                self.NOW - (4 - idx) * 100,
+                {f"{pid}:100": (100 + idx * 20) * 1024 for pid in specs},
+                {f"{pid}:100": base.exe_id for pid in specs},
+            )
+            for idx in range(4)
+        ]
+        # None of these pass detect() because every one is protected or a browser child.
+        self.assertEqual(self.findings(second=specs, config=config, history=history), [])
+
+        changes = memory_changes(specs, config, history, self.NOW, boot_id="boot-fixture")
+        self.assertEqual(
+            [c.proc.pid for c in changes],
+            [20, 21, 22, 23, 24, 25, 26, 1, 9000],
+        )
+
+    def test_cross_boot_window_future_and_reused_pid_exclusions(self) -> None:
+        proc = replace(self.procs[10], rss_kb=300 * 1024, swap_kb=0)
+        assert proc.exe_id is not None
+        exe = {"10:100": proc.exe_id}
+        in_window_early = self._entry(self.NOW - 2 * 3600, {"10:100": 150 * 1024}, exe)
+        in_window_late = self._entry(self.NOW - 600, {"10:100": 200 * 1024}, exe)
+        too_old = self._entry(self.NOW - 2 * 3600 - 1, {"10:100": 50 * 1024}, exe)
+        future = self._entry(self.NOW + 60, {"10:100": 10 * 1024}, exe)
+        other_boot = self._entry(self.NOW - 1000, {"10:100": 10 * 1024}, exe, boot_id="other-boot")
+        no_boot = self._entry(self.NOW - 1000, {"10:100": 10 * 1024}, exe, boot_id=None)
+
+        # Unsorted mix: only in-window same-boot entries <= now qualify.
+        mixed = [in_window_late, future, other_boot, too_old, no_boot, in_window_early]
+        change, = memory_changes(
+            {10: proc}, Config(history_hours=2), mixed, self.NOW, boot_id="boot-fixture",
+        )
+        self.assertEqual(change.start_kb, 150 * 1024)
+        self.assertEqual(change.delta_kb, 150 * 1024)
+        self.assertEqual(change.first_time, self.NOW - 2 * 3600)
+        self.assertEqual(change.scans, 3)
+
+        # boot_id=None disables history comparison.
+        self.assertEqual(
+            memory_changes({10: proc}, Config(history_hours=2), mixed, self.NOW, boot_id=None),
+            [],
+        )
+        # Other boot only -> empty.
+        self.assertEqual(
+            memory_changes(
+                {10: proc}, Config(history_hours=2), [other_boot, no_boot], self.NOW, boot_id="boot-fixture",
+            ),
+            [],
+        )
+        # Reused PID with different start_ticks -> empty.
+        reused = replace(proc, start_ticks=101)
+        self.assertEqual(
+            memory_changes(
+                {10: reused}, Config(history_hours=2), mixed, self.NOW, boot_id="boot-fixture",
+            ),
+            [],
         )
 
 

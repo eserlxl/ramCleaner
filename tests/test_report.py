@@ -4485,5 +4485,542 @@ class ReportJsonTest(unittest.TestCase):
             self.assertEqual(surr_data3["other_users"][0]["hidden_until"], until)
 
 
+class ReportChangesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        environment = patch.dict(
+            os.environ,
+            {
+                "HOME": str(self.root / "home"),
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_report_changes_lists_all_growing_processes_and_honors_filters_and_json(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        plasma_cg = "/user.slice/user-1000.slice/user@1000.service/session.slice/plasma-plasmashell.service"
+        firefox_cg = f"{base}/app-firefox-1.scope"
+        yakuake_cg = f"{base}/app-org.kde.yakuake-100.scope"
+        yakuake_tab_cg = f"{yakuake_cg}/tab(101).scope"
+        yakuake_tab_child_cg = f"{yakuake_tab_cg}/child.scope"
+        editor_cg = f"{base}/editor.service"
+        steady_cg = f"{base}/steady.service"
+        postgres_cg = "/system.slice/postgres.service"
+        now = 1_700_000_000.0
+        mib = 1024**2
+
+        procs = [
+            {
+                "pid": 100,
+                "ppid": 1,
+                "comm": "plasmashell",
+                "cmdline": ("/usr/bin/plasmashell",),
+                "rss_kb": 500 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": plasma_cg,
+            },
+            {
+                "pid": 200,
+                "ppid": 1,
+                "comm": "firefox",
+                "cmdline": ("/usr/lib/firefox/firefox", "-contentproc"),
+                "rss_kb": 300 * 1024,
+                "swap_kb": 100 * 1024,
+                "start_ticks": 100,
+                "cgroup": firefox_cg,
+            },
+            {
+                "pid": 300,
+                "ppid": 1,
+                "comm": "python3",
+                "cmdline": ("/usr/bin/python3", "/opt/worker.py"),
+                "rss_kb": 220 * 1024,
+                "swap_kb": 40 * 1024,
+                "start_ticks": 100,
+                "cgroup": yakuake_tab_child_cg,
+            },
+            {
+                "pid": 400,
+                "ppid": 1,
+                "comm": "editor",
+                "cmdline": ("/usr/bin/editor", "notes.txt"),
+                "rss_kb": 100 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": editor_cg,
+            },
+            {
+                "pid": 500,
+                "ppid": 1,
+                "comm": "steady",
+                "cmdline": ("/usr/bin/steady",),
+                "rss_kb": 100 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": steady_cg,
+            },
+            {
+                "pid": 600,
+                "ppid": 1,
+                "uid": 0,
+                "comm": "postgres",
+                "cmdline": ("/usr/bin/postgres",),
+                "rss_kb": 700 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": postgres_cg,
+            },
+            {
+                "pid": 700,
+                "ppid": 1,
+                "comm": "execed",
+                "cmdline": ("/usr/bin/execed",),
+                "rss_kb": 250 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": steady_cg,
+            },
+        ]
+        proc_root, cgroup_root = build_tree(
+            self.root / "main",
+            procs,
+            cgroups={
+                plasma_cg: (500 * mib, 0),
+                firefox_cg: (300 * mib, 100 * mib),
+                yakuake_tab_cg: (220 * mib, 40 * mib),
+                editor_cg: (100 * mib, 0),
+                steady_cg: (350 * mib, 0),
+            },
+        )
+        live_exe = {pid: exe_id(proc_root, pid) for pid in (100, 200, 300, 400, 500, 600, 700)}
+        dev700, ino700 = map(int, live_exe[700].split(":"))
+        stale_exe700 = f"{dev700}:{ino700 + 1}"
+
+        state_dir = self.root / "state-main"
+        state_dir.mkdir()
+        history = state_dir / "history.json"
+        history_entries = [
+            # Expired (> 24 h) and other-boot entries must be ignored.
+            {
+                "time": now - 25 * 3600,
+                "boot_id": "boot-fixture",
+                "procs": {"500:100": 10 * 1024},
+                "exe_ids": {"500:100": live_exe[500]},
+                "zombies": [],
+            },
+            {
+                "time": now - 1000,
+                "boot_id": "other-boot",
+                "procs": {"500:100": 5 * 1024},
+                "exe_ids": {"500:100": live_exe[500]},
+                "zombies": [],
+            },
+            {
+                "time": now - 7200,
+                "boot_id": "boot-fixture",
+                "procs": {
+                    "100:100": 100 * 1024,
+                    "200:100": 100 * 1024,
+                    "300:100": 100 * 1024,
+                },
+                "exe_ids": {
+                    "100:100": live_exe[100],
+                    "200:100": live_exe[200],
+                    "300:100": live_exe[300],
+                },
+                "zombies": [],
+            },
+            {
+                "time": now - 3600,
+                "boot_id": "boot-fixture",
+                "procs": {
+                    "100:100": 250 * 1024,
+                    "200:100": 200 * 1024,
+                    "300:100": 400 * 1024,
+                },
+                "exe_ids": {
+                    "100:100": live_exe[100],
+                    "200:100": live_exe[200],
+                    "300:100": live_exe[300],
+                },
+                "zombies": [],
+            },
+            {
+                "time": now - 1800,
+                "boot_id": "boot-fixture",
+                "procs": {
+                    "100:100": 400 * 1024,
+                    "200:100": 300 * 1024,
+                    "300:100": 50 * 1024,
+                },
+                "exe_ids": {
+                    "100:100": live_exe[100],
+                    "200:100": live_exe[200],
+                    "300:100": live_exe[300],
+                },
+                "zombies": [],
+            },
+            {
+                "time": now - 600,
+                "boot_id": "boot-fixture",
+                "procs": {
+                    "200:100": 400 * 1024,
+                    "300:100": 180 * 1024,
+                    "400:100": 80 * 1024,
+                    "500:100": 150 * 1024,
+                    "600:100": 100 * 1024,
+                    "700:100": 100 * 1024,
+                },
+                "exe_ids": {
+                    "200:100": live_exe[200],
+                    "300:100": live_exe[300],
+                    "400:100": live_exe[400],
+                    "500:100": live_exe[500],
+                    "600:100": live_exe[600],
+                    "700:100": stale_exe700,
+                },
+                "zombies": [],
+            },
+        ]
+        history_text = json.dumps(history_entries)
+        history.write_text(history_text, encoding="utf-8")
+
+        def run(
+            *extra: str,
+            history_file: Path = history,
+            p_root: Path = proc_root,
+            cg_root: Path = cgroup_root,
+        ) -> tuple[int, str, str]:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch("ramcleaner.detect.time.time", return_value=now),
+                patch("ramcleaner.cli.time.time", return_value=now),
+                patch("ramcleaner.watch._user_name", side_effect=lambda uid: "root" if uid == 0 else str(uid)),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                rc = main([
+                    "report", "--interval", "0",
+                    "--proc-root", str(p_root), "--cgroup-root", str(cg_root),
+                    "--history-file", str(history_file), *extra,
+                ])
+            return rc, stdout.getvalue(), stderr.getvalue()
+
+        expected_changes = [
+            {
+                "owner_label": "plasma-plasmashell",
+                "cgroup": plasma_cg,
+                "pid": 100,
+                "comm": "plasmashell",
+                "command": "/usr/bin/plasmashell",
+                "start_kb": 100 * 1024,
+                "current_kb": 500 * 1024,
+                "delta_kb": 400 * 1024,
+                "first_time": now - 7200,
+                "scans": 4,
+            },
+            {
+                "owner_label": "firefox",
+                "cgroup": firefox_cg,
+                "pid": 200,
+                "comm": "firefox",
+                "command": "/usr/lib/firefox/firefox -contentproc",
+                "start_kb": 100 * 1024,
+                "current_kb": 400 * 1024,
+                "delta_kb": 300 * 1024,
+                "first_time": now - 7200,
+                "scans": 5,
+            },
+            {
+                "owner_label": "org.kde.yakuake tab 101",
+                "cgroup": yakuake_tab_cg,
+                "pid": 300,
+                "comm": "python3",
+                "command": "/usr/bin/python3 /opt/worker.py",
+                "start_kb": 100 * 1024,
+                "current_kb": 260 * 1024,
+                "delta_kb": 160 * 1024,
+                "first_time": now - 7200,
+                "scans": 5,
+            },
+            {
+                "owner_label": "editor",
+                "cgroup": editor_cg,
+                "pid": 400,
+                "comm": "editor",
+                "command": "/usr/bin/editor notes.txt",
+                "start_kb": 80 * 1024,
+                "current_kb": 100 * 1024,
+                "delta_kb": 20 * 1024,
+                "first_time": now - 600,
+                "scans": 2,
+            },
+        ]
+        expected_lines = [
+            "+400 MiB  plasma-plasmashell  pid 100  100 MiB -> 500 MiB  4 scans in 2 h  /usr/bin/plasmashell",
+            "+300 MiB  firefox  pid 200  100 MiB -> 400 MiB  5 scans in 2 h  /usr/lib/firefox/firefox -contentproc",
+            "+160 MiB  org.kde.yakuake tab 101  pid 300  100 MiB -> 260 MiB  5 scans in 2 h  /usr/bin/python3 /opt/worker.py",
+            "+20 MiB  editor  pid 400  80 MiB -> 100 MiB  2 scans in 10 min  /usr/bin/editor notes.txt",
+        ]
+
+        with self.subTest("default_report_unchanged_without_flag"):
+            rc_text, out_text, err_text = run()
+            self.assertEqual(rc_text, 0, err_text)
+            self.assertEqual(err_text, "")
+            self.assertNotIn("Changes (", out_text)
+            self.assertIn("Other users (information only):\n", out_text)
+            self.assertIn("Findings: none\n", out_text)
+
+            rc_json, out_json, err_json = run("--json")
+            self.assertEqual(rc_json, 0, err_json)
+            self.assertEqual(err_json, "")
+            default_payload = json.loads(out_json)
+            self.assertEqual(
+                list(default_payload.keys()),
+                ["owners", "other_users", "findings", "history"],
+            )
+
+        with self.subTest("changes_text_output_and_ordering"):
+            rc, out, err = run("--changes")
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(err, "")
+            lines = out.splitlines()
+            other_idx = lines.index("Other users (information only):")
+            changes_idx = lines.index("Changes (last 24 h):")
+            findings_idx = lines.index("Findings: none")
+            self.assertLess(other_idx, changes_idx)
+            self.assertLess(changes_idx, findings_idx)
+            self.assertEqual(lines[changes_idx + 1 : findings_idx], expected_lines)
+            self.assertEqual(history.read_text(encoding="utf-8"), history_text)
+            self.assertEqual(set(state_dir.iterdir()), {history})
+
+        with self.subTest("changes_json_output"):
+            rc, out, err = run("--changes", "--json")
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(err, "")
+            self.assertTrue(out.isascii())
+            payload = json.loads(out)
+            self.assertEqual(payload["changes"], expected_changes)
+            self.assertEqual(payload["findings"], [])
+
+        with self.subTest("owner_filters_before_top_slicing"):
+            rc_txt, out_txt, err_txt = run("--changes", "--owner", "TAB(101)", "--top", "1")
+            self.assertEqual(rc_txt, 0, err_txt)
+            lines = out_txt.splitlines()
+            changes_idx = lines.index("Changes (last 24 h):")
+            findings_idx = lines.index("Findings: none")
+            self.assertEqual(lines[changes_idx + 1 : findings_idx], [expected_lines[2]])
+
+            rc_js, out_js, err_js = run("--changes", "--json", "--owner", "TAB(101)", "--top", "1")
+            self.assertEqual(rc_js, 0, err_js)
+            self.assertEqual(json.loads(out_js)["changes"], [expected_changes[2]])
+
+            rc_multi, out_multi, err_multi = run(
+                "--changes", "--json", "--owner", "EDITOR", "--owner", "firefox", "--top", "2",
+            )
+            self.assertEqual(rc_multi, 0, err_multi)
+            self.assertEqual(
+                json.loads(out_multi)["changes"],
+                [expected_changes[1], expected_changes[3]],
+            )
+
+            rc_none, out_none, err_none = run("--changes", "--owner", "steady")
+            self.assertEqual(rc_none, 0, err_none)
+            self.assertIn("Changes (last 24 h): none\nFindings: none\n", out_none)
+
+            rc_none_js, out_none_js, err_none_js = run("--changes", "--json", "--owner", "steady")
+            self.assertEqual(rc_none_js, 0, err_none_js)
+            self.assertEqual(json.loads(out_none_js)["changes"], [])
+
+        with self.subTest("top_caps_changes_and_handles_non_positive_top"):
+            rc_t2, out_t2, err_t2 = run("--changes", "--top", "2")
+            self.assertEqual(rc_t2, 0, err_t2)
+            lines = out_t2.splitlines()
+            changes_idx = lines.index("Changes (last 24 h):")
+            findings_idx = lines.index("Findings: none")
+            self.assertEqual(lines[changes_idx + 1 : findings_idx], expected_lines[:2])
+
+            rc_t2_js, out_t2_js, err_t2_js = run("--changes", "--json", "--top", "2")
+            self.assertEqual(rc_t2_js, 0, err_t2_js)
+            self.assertEqual(json.loads(out_t2_js)["changes"], expected_changes[:2])
+
+            for top in ("0", "-1"):
+                rc_t0, out_t0, err_t0 = run("--changes", "--top", top)
+                self.assertEqual(rc_t0, 0, err_t0)
+                self.assertIn("Changes (last 24 h): none\nFindings: none\n", out_t0)
+
+                rc_t0_js, out_t0_js, err_t0_js = run("--changes", "--json", "--top", top)
+                self.assertEqual(rc_t0_js, 0, err_t0_js)
+                self.assertEqual(json.loads(out_t0_js)["changes"], [])
+
+        with self.subTest("exit_findings_ignores_informational_changes_and_checks_history"):
+            # Informational changes alone never trigger exit status 3.
+            rc_ef, _, err_ef = run("--changes", "--exit-findings")
+            self.assertEqual(rc_ef, 0, err_ef)
+            rc_ef_js, out_ef_js, err_ef_js = run("--changes", "--json", "--exit-findings")
+            self.assertEqual(rc_ef_js, 0, err_ef_js)
+            self.assertEqual(len(json.loads(out_ef_js)["changes"]), 4)
+
+            # Corrupt history counts as state_error under --exit-findings even with --rule idle-clones.
+            corrupt_history = self.root / "state-corrupt" / "history.json"
+            corrupt_history.parent.mkdir()
+            corrupt_history.write_text("{not json", encoding="utf-8")
+
+            rc_bad, out_bad, err_bad = run(
+                "--changes", "--rule", "idle-clones", "--exit-findings",
+                history_file=corrupt_history,
+            )
+            self.assertEqual(rc_bad, 1)
+            self.assertIn("Warning: cannot read history", err_bad)
+            self.assertIn("Changes (last 24 h): none\nFindings: none\n", out_bad)
+
+            rc_bad_js, out_bad_js, err_bad_js = run(
+                "--changes", "--json", "--rule", "idle-clones", "--exit-findings",
+                history_file=corrupt_history,
+            )
+            self.assertEqual(rc_bad_js, 1)
+            self.assertIn("Warning: cannot read history", err_bad_js)
+            self.assertEqual(json.loads(out_bad_js)["changes"], [])
+
+            # Without --exit-findings, corrupt history warns and exits 0.
+            rc_warn, _, err_warn = run(
+                "--changes", "--rule", "idle-clones", history_file=corrupt_history,
+            )
+            self.assertEqual(rc_warn, 0)
+            self.assertIn("Warning: cannot read history", err_warn)
+
+            # Without --changes, --rule idle-clones --exit-findings still ignores corrupt history.
+            rc_no_changes, _, _ = run(
+                "--rule", "idle-clones", "--exit-findings", history_file=corrupt_history,
+            )
+            self.assertEqual(rc_no_changes, 0)
+
+            # Missing history is empty, not a state error.
+            missing_history = self.root / "state-missing" / "history.json"
+            rc_miss, out_miss, _ = run("--changes", "--exit-findings", history_file=missing_history)
+            self.assertEqual(rc_miss, 0)
+            self.assertIn("Changes (last 24 h): none\nFindings: none\n", out_miss)
+
+        with self.subTest("real_finding_still_exits_3_under_exit_findings"):
+            clones_cg = f"{base}/clones.service"
+            clone_procs = [
+                {
+                    "pid": 800 + idx,
+                    "ppid": 1,
+                    "comm": "worker",
+                    "cmdline": ("/usr/bin/worker", "--pool"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": clones_cg,
+                }
+                for idx in range(4)
+            ]
+            c_proc, c_cg = build_tree(
+                self.root / "with-finding",
+                clone_procs,
+                cgroups={clones_cg: (1200 * mib, 0)},
+            )
+            c_hist = self.root / "state-finding" / "history.json"
+            c_hist.parent.mkdir()
+            c_hist.write_text(
+                json.dumps([
+                    {
+                        "time": now - 600,
+                        "boot_id": "boot-fixture",
+                        "procs": {"800:100": 100 * 1024},
+                        "exe_ids": {"800:100": exe_id(c_proc, 800)},
+                        "zombies": [],
+                    },
+                ]),
+                encoding="utf-8",
+            )
+            rc_f, out_f, _ = run(
+                "--changes", "--exit-findings",
+                history_file=c_hist, p_root=c_proc, cg_root=c_cg,
+            )
+            self.assertEqual(rc_f, 3)
+            self.assertIn("Changes (last 24 h):\n", out_f)
+            self.assertIn("Findings:\nidle-clones", out_f)
+
+        with self.subTest("custom_history_hours_and_escaped_output"):
+            self.config_file.parent.mkdir(parents=True, exist_ok=True)
+            self.config_file.write_text("history_hours = 1\n", encoding="utf-8")
+            rc_h1, out_h1, err_h1 = run("--changes", "--json")
+            self.assertEqual(rc_h1, 0, err_h1)
+            h1_changes = json.loads(out_h1)["changes"]
+            # Within 1 h: pid 100 starts at 250 MiB (+250 MiB, 3 scans); pid 200 starts at 200 MiB (+200 MiB, 4 scans);
+            # pid 300 started at 400 MiB at now - 3600 so net is -140 MiB (excluded); pid 400 (+20 MiB, 2 scans).
+            self.assertEqual(
+                [(c["pid"], c["delta_kb"], c["scans"]) for c in h1_changes],
+                [(100, 250 * 1024, 3), (200, 200 * 1024, 4), (400, 20 * 1024, 2)],
+            )
+            rc_h1_txt, out_h1_txt, _ = run("--changes")
+            self.assertEqual(rc_h1_txt, 0)
+            self.assertIn("Changes (last 1 h):\n", out_h1_txt)
+            self.config_file.unlink()
+
+            raw_cg = b"/user.slice/user-1000.slice/job\xff.scope"
+            esc_proc, esc_cg = build_tree(
+                self.root / "escaped",
+                [
+                    {
+                        "pid": 900,
+                        "ppid": 1,
+                        "comm": "evil",
+                        "cmdline": ("/usr/bin/evil", "arg\x1b[2J"),
+                        "rss_kb": 200 * 1024,
+                        "swap_kb": 0,
+                        "start_ticks": 100,
+                    },
+                ],
+            )
+            (esc_proc / "900" / "cgroup").write_bytes(b"0::" + raw_cg + b"\n")
+            esc_hist = self.root / "state-escaped" / "history.json"
+            esc_hist.parent.mkdir()
+            esc_hist.write_text(
+                json.dumps([
+                    {
+                        "time": now - 300,
+                        "boot_id": "boot-fixture",
+                        "procs": {"900:100": 100 * 1024},
+                        "exe_ids": {"900:100": exe_id(esc_proc, 900)},
+                        "zombies": [],
+                    },
+                ]),
+                encoding="utf-8",
+            )
+            rc_esc, out_esc, _ = run(
+                "--changes", history_file=esc_hist, p_root=esc_proc, cg_root=esc_cg,
+            )
+            self.assertEqual(rc_esc, 0)
+            self.assertNotIn("\x1b", out_esc)
+            self.assertIn(r"/usr/bin/evil arg\x1b[2J", out_esc)
+            rc_esc_js, out_esc_js, err_esc_js = run(
+                "--changes", "--json", history_file=esc_hist, p_root=esc_proc, cg_root=esc_cg,
+            )
+            self.assertEqual(rc_esc_js, 0, err_esc_js)
+            self.assertTrue(out_esc_js.isascii())
+            self.assertTrue(out_esc_js.encode("utf-8"))
+            esc_item, = json.loads(out_esc_js)["changes"]
+            self.assertEqual(esc_item["cgroup"], os.fsdecode(raw_cg))
+            self.assertEqual(esc_item["owner_label"], r"job\udcff.scope")
+
+
 if __name__ == "__main__":
     unittest.main()

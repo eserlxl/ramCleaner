@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -33,6 +33,18 @@ class Finding:
     @property
     def ignore_key(self) -> str:
         return self.job or self.key
+
+
+@dataclass(frozen=True)
+class ProcessChange:
+    proc: Proc
+    owner_label: str
+    cgroup: str
+    start_kb: int
+    current_kb: int
+    delta_kb: int
+    first_time: float
+    scans: int
 
 
 _PROTECTED_COMMS = frozenset({
@@ -427,6 +439,30 @@ def _zombie_findings(
         )
 
 
+def _recent_history(history: list[dict], config: Config, now: float) -> list[dict]:
+    cutoff = now - config.history_hours * 3600
+    return sorted(
+        (entry for entry in history if cutoff <= entry["time"] <= now),
+        key=lambda entry: entry["time"],
+    )
+
+
+def _recorded_samples(proc: Proc, recent: Sequence[dict]) -> list[tuple[float, int]]:
+    if proc.exe_id is None:
+        return []
+    identity = f"{proc.pid}:{proc.start_ticks}"
+    recorded: list[tuple[float, int]] = []
+    for entry in reversed(recent):
+        if identity not in entry["procs"]:
+            continue
+        # An exec or an unidentified sample ends this executable's run.
+        if entry.get("exe_ids", {}).get(identity) != proc.exe_id:
+            break
+        recorded.append((entry["time"], entry["procs"][identity]))
+    recorded.reverse()
+    return recorded
+
+
 def _growth_findings(
     eligible: dict[int, Proc],
     config: Config,
@@ -434,28 +470,14 @@ def _growth_findings(
     now: float,
     boot_id: str | None,
 ) -> Iterator[Finding]:
-    recent = sorted(
-        (entry for entry in history if now - config.history_hours * 3600 <= entry["time"] <= now),
-        key=lambda entry: entry["time"],
-    )
+    recent = _recent_history(history, config, now)
     for proc in eligible.values():
-        if proc.exe_id is None:
-            continue
-        identity = f"{proc.pid}:{proc.start_ticks}"
-        recorded = []
-        for entry in reversed(recent):
-            if identity not in entry["procs"]:
-                continue
-            # An exec or an unidentified sample ends this executable's run.
-            if entry.get("exe_ids", {}).get(identity) != proc.exe_id:
-                break
-            recorded.append((entry["time"], entry["procs"][identity]))
-        recorded.reverse()
+        recorded = _recorded_samples(proc, recent)
         if is_growing(proc, recorded, config):
             live_kb = proc.rss_kb + proc.swap_kb
             owner, _ = resolve_owner(proc.cgroup)
             yield Finding(
-                key=f"growth:{boot_id}:{identity}",
+                key=f"growth:{boot_id}:{proc.pid}:{proc.start_ticks}",
                 rule="growth",
                 owner_label=owner.label,
                 pids=(proc.pid,),
@@ -467,3 +489,42 @@ def _growth_findings(
                 samples=(*recorded, (now, live_kb)),
                 job=job_key("growth", proc),
             )
+
+
+def memory_changes(
+    procs: Mapping[int, Proc],
+    config: Config,
+    history: list[dict],
+    now: float | None = None,
+    boot_id: str | None = None,
+) -> list[ProcessChange]:
+    if now is None:
+        now = time.time()
+    recent = _recent_history(same_boot_history(history, boot_id), config, now)
+    if not recent:
+        return []
+    changes: list[ProcessChange] = []
+    for proc in procs.values():
+        recorded = _recorded_samples(proc, recent)
+        if not recorded:
+            continue
+        start_kb = recorded[0][1]
+        current_kb = proc.rss_kb + proc.swap_kb
+        delta_kb = current_kb - start_kb
+        if delta_kb <= 0:
+            continue
+        owner, owner_cg = resolve_owner(proc.cgroup)
+        changes.append(
+            ProcessChange(
+                proc=proc,
+                owner_label=owner.label,
+                cgroup=owner_cg,
+                start_kb=start_kb,
+                current_kb=current_kb,
+                delta_kb=delta_kb,
+                first_time=recorded[0][0],
+                scans=len(recorded) + 1,
+            )
+        )
+    changes.sort(key=lambda change: (-change.delta_kb, -change.current_kb, change.proc.pid))
+    return changes

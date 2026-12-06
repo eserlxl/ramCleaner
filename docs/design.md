@@ -208,26 +208,37 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report [--top N] [--owner PATTERN] [--growth-history] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings] [--json]` — memory by owner, then the findings. Reads history
+- `ramcleaner report [--top N] [--owner PATTERN] [--growth-history] [--changes] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings] [--json]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
   beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
   `hidden by watch until reboot` after each finding watch is currently suppressing; `Other users (information only):`
   rows show `hidden by watch until ...` when watch is suppressing them. `--owner PATTERN` (repeatable,
-  rejecting blank patterns with exit 2) filters owners, other-user rows, and findings by case-insensitive
+  rejecting blank patterns with exit 2) filters owners, other-user rows, `--changes` rows, and findings by case-insensitive
   substring match against owner label or resolved owner cgroup path (OR across repeated flags). Owner
   grouping still runs across all processes before filtering and slicing `--top`, preserving exclusive
   nested cgroup deductions and finding owners ranked below `--top`. Under each matched owner row, `report`
   prints `  cgroup: <escaped cgroup>` and each process in that owner's bucket sorted by `VmRSS + VmSwap`
   descending then PID ascending (`  <pid>  <rss> RSS  <swap> swap  <state>  <escaped command>`).
-  `--growth-history` prints the RSS + swap samples used by each growth finding. `--details` prints the pid,
+  `--growth-history` prints the RSS + swap samples used by each growth finding. `--changes` scans all live
+  user processes (including protected processes and browser children, skipping only processes with no `exe_id`)
+  against same-boot history within `history_hours` up to now using the same `exe_id`-validated sample series
+  as `growth` (so `exec` resets the baseline), keeps every process with at least one matched recorded sample
+  and `delta_kb > 0` (tolerating dips, single-scan baselines, and sub-`min_growth_mb` increases), sorts by
+  `(-delta_kb, -current_kb, pid)`, filters by `--owner` before slicing to `--top`, and prints a
+  `Changes (last <history_hours> h):` section (or `...: none`) before `Findings:` in text mode. Changes are
+  information only: they are never stopped and never trigger `--exit-findings` status 3, though unreadable
+  or malformed history counts as a state error (exit 1) under `--exit-findings` when `--changes` is set.
+  `--details` prints the pid,
   RSS + swap size and command of each finding's processes, followed by the `stop:`, `key:` and `protect:`
   lines. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
   after `--rule` and `--owner`, else 0. `--json` emits a single ASCII-escaped (`ensure_ascii=True`,
   matching `ignored.json`) JSON object to `stdout` with `owners` (exact byte counters, raw cgroup path,
   measurement flags, and `held_by`), `other_users` (`users`, `uids`, `label`, `cgroup`, `total_kb`, `pids`,
   `key`, and `hidden_until`), `findings` (always including `ignore_key`, `hidden_until`, structured `stop`
-  preview, `protect` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops), and
-  `history` (`recent_scans`, `required_scans`, `history_hours`); it honors `--top`, `--rule`, `--owner`,
+  preview, `protect` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
+  `history` (`recent_scans`, `required_scans`, `history_hours`), and—only when `--changes` is passed—`changes`
+  (`owner_label`, `cgroup`, `pid`, `comm`, `command`, `start_kb`, `current_kb`, `delta_kb`, `first_time`, and
+  `scans`); it honors `--top`, `--rule`, `--owner`, `--changes`,
   and `--exit-findings` identically to text mode and omits the short-history `Note:` on `stderr` while
   keeping state `Warning:` messages on `stderr`. In text mode, while fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie
