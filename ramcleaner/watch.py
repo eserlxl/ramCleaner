@@ -25,6 +25,7 @@ from ramcleaner.actions import (
 from ramcleaner.config import Config
 from ramcleaner.detect import Finding, detect, format_size
 from ramcleaner.history import (
+    HistorySnapshot,
     append_scan,
     keep_corrupt_note,
     read_history_snapshot,
@@ -366,11 +367,56 @@ def acquire_watch_lock(state_dir: Path) -> Iterator[TextIO]:
         yield lock_file
 
 
+def _record_scan(
+    history_path: Path,
+    procs: Mapping[int, Proc],
+    *,
+    stamp: float,
+    boot_id: str | None,
+    keep_hours: float,
+    snapshot: HistorySnapshot | None = None,
+    protected_paths: set[Path] | None = None,
+) -> int:
+    # A zombie leader with live threads cannot be reaped yet.
+    zombie_parents = {
+        f"{proc.pid}:{proc.start_ticks}": procs.get(proc.ppid)
+        for proc in procs.values()
+        if proc.state == "Z" and proc.threads <= 1
+    }
+    entry: dict[str, Any] = {
+        "time": stamp,
+        "procs": {
+            f"{proc.pid}:{proc.start_ticks}": proc.rss_kb + proc.swap_kb
+            for proc in procs.values()
+        },
+        "exe_ids": {
+            f"{proc.pid}:{proc.start_ticks}": proc.exe_id
+            for proc in procs.values() if proc.exe_id is not None
+        },
+        "zombies": sorted(zombie_parents),
+        "zombie_parents": {
+            child: f"{parent.pid}:{parent.start_ticks}"
+            for child, parent in zombie_parents.items() if parent is not None
+        },
+    }
+    if boot_id is not None:
+        entry["boot_id"] = boot_id
+    try:
+        append_scan(
+            history_path, entry, keep_hours=keep_hours, now=stamp,
+            snapshot=snapshot, protected_paths=protected_paths,
+        )
+    except OSError as exc:
+        print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {_escape_unprintable(str(exc))}")
+        return 1
+    return 0
+
+
 def run_watch(
     args_like: Any,
     config: Config,
     *,
-    notifier: Any,
+    notifier: Any = None,
     stopper: Callable[..., StopResult] = stop_finding,
     now: Callable[[], float] = time.time,
     session_locked: Callable[[], bool] = _session_locked,
@@ -390,6 +436,16 @@ def run_watch(
         except OSError as exc:
             print(f"{_journal_prefix(_LOG_ERR)}{_escape_unprintable(str(exc))}")
             return 1
+
+        if getattr(args_like, "record_only", False):
+            procs = scan_processes(proc_root=args_like.proc_root)
+            return _record_scan(
+                history_path,
+                procs,
+                stamp=float(now()),
+                boot_id=read_boot_id(args_like.proc_root),
+                keep_hours=config.history_hours,
+            )
 
         history = read_history_snapshot(history_path)
         if isinstance(history.error, OSError):
@@ -424,40 +480,16 @@ def run_watch(
             rules=rules,
         )
 
-        # A zombie leader with live threads cannot be reaped yet.
-        zombie_parents = {
-            f"{proc.pid}:{proc.start_ticks}": procs.get(proc.ppid)
-            for proc in procs.values()
-            if proc.state == "Z" and proc.threads <= 1
-        }
-        entry = {
-            "time": stamp,
-            "procs": {
-                f"{proc.pid}:{proc.start_ticks}": proc.rss_kb + proc.swap_kb
-                for proc in procs.values()
-            },
-            "exe_ids": {
-                f"{proc.pid}:{proc.start_ticks}": proc.exe_id
-                for proc in procs.values() if proc.exe_id is not None
-            },
-            "zombies": sorted(zombie_parents),
-            "zombie_parents": {
-                child: f"{parent.pid}:{parent.start_ticks}"
-                for child, parent in zombie_parents.items() if parent is not None
-            },
-        }
-        exit_code = 0
-        if boot_id is not None:
-            entry["boot_id"] = boot_id
         protected_paths: set[Path] = set()
-        try:
-            append_scan(
-                history_path, entry, keep_hours=config.history_hours, now=stamp,
-                snapshot=history, protected_paths=protected_paths,
-            )
-        except OSError as exc:
-            print(f"{_journal_prefix(_LOG_ERR)}cannot record history: {_escape_unprintable(str(exc))}")
-            exit_code = 1
+        exit_code = _record_scan(
+            history_path,
+            procs,
+            stamp=stamp,
+            boot_id=boot_id,
+            keep_hours=config.history_hours,
+            snapshot=history,
+            protected_paths=protected_paths,
+        )
 
         ignored_path = state_dir / "ignored.json"
         try:

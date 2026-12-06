@@ -939,6 +939,172 @@ class WatchTest(unittest.TestCase):
                 self.assertEqual(latest["exe_ids"]["14:100"], java_id)
                 self.assertEqual(latest["zombies"], ["30:200"])
 
+    def test_record_only_builds_history_for_terminal_review(self) -> None:
+        worker_exe = self.root / "python3"
+        worker_exe.touch()
+        worker_cgroup = "/app.slice/app-org.kde.konsole-1.scope/tab(7).scope"
+        write_proc(self.proc_root, {
+            "pid": 80, "uid": 0, "cgroup": "/system.slice/other.service", "rss_kb": 512 * 1024,
+        })
+        self.state_dir.mkdir(parents=True)
+        original_ignored = b'{"expired:key": 1,  "active:key": 9999999999}\n'
+        self.ignored_file.write_bytes(original_ignored)
+
+        def write_worker(rss_mb: int) -> None:
+            write_proc(self.proc_root, {
+                "pid": 42,
+                "ppid": 20,
+                "comm": "python3",
+                "cmdline": ("/usr/bin/python3", "/jobs/export.py"),
+                "exe": worker_exe,
+                "rss_kb": rss_mb * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": worker_cgroup,
+            })
+
+        base = 1_700_000_000.0
+        watch_argv = [
+            "watch",
+            "--record-only",
+            "--proc-root",
+            str(self.proc_root),
+            "--cgroup-root",
+            str(self.cgroup_root),
+            "--history-file",
+            str(self.history_file),
+        ]
+        samples = (
+            (base, 128),
+            (base + 300.0, 320),
+            (base + 600.0, 512),
+            (base + 900.0, 704),
+        )
+        for stamp, rss_mb in samples:
+            write_worker(rss_mb)
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with (
+                patch.dict(run_watch.__kwdefaults__, now=lambda stamp=stamp: stamp),
+                patch("ramcleaner.cli.NotifySend") as notify_cls,
+                patch("ramcleaner.notify.subprocess.Popen") as popen,
+                patch("ramcleaner.watch.scan_processes", wraps=scan_processes) as scan,
+                patch("ramcleaner.watch.time.sleep") as sleep,
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                rc = main(watch_argv)
+            self.assertEqual(rc, 0)
+            self.assertEqual(stdout.getvalue(), "")
+            self.assertEqual(stderr.getvalue(), "")
+            scan.assert_called_once_with(proc_root=str(self.proc_root))
+            sleep.assert_not_called()
+            notify_cls.assert_not_called()
+            popen.assert_not_called()
+            self.assertEqual(self.ignored_file.read_bytes(), original_ignored)
+
+        worker_id = exe_id(self.proc_root, 42)
+        history = load_history(self.history_file)
+        self.assertEqual(len(history), 4)
+        self.assertEqual([entry["time"] for entry in history], [stamp for stamp, _ in samples])
+        self.assertEqual(
+            [entry["procs"]["42:100"] for entry in history],
+            [rss_mb * 1024 for _, rss_mb in samples],
+        )
+        for entry in history:
+            self.assertEqual(entry["boot_id"], "boot-fixture")
+            self.assertEqual(entry["exe_ids"]["42:100"], worker_id)
+            self.assertEqual(entry["zombies"], ["30:200"])
+            self.assertNotIn("80:100", entry["procs"])
+
+        write_worker(896)
+        report_now = base + 1200.0
+        report_stdout = io.StringIO()
+        report_stderr = io.StringIO()
+        with (
+            patch("ramcleaner.cli.time.time", return_value=report_now),
+            patch("ramcleaner.detect.time.time", return_value=report_now),
+            redirect_stdout(report_stdout),
+            redirect_stderr(report_stderr),
+        ):
+            rc = main([
+                "report",
+                "--rule",
+                "growth",
+                "--details",
+                "--proc-root",
+                str(self.proc_root),
+                "--cgroup-root",
+                str(self.cgroup_root),
+                "--history-file",
+                str(self.history_file),
+            ])
+        self.assertEqual(rc, 0)
+        self.assertEqual(report_stderr.getvalue(), "")
+        findings_lines = report_stdout.getvalue().partition("Findings:\n")[2].splitlines()
+        self.assertEqual(
+            findings_lines[:2],
+            [
+                (
+                    "growth  org.kde.konsole tab 7  1 pid  896 MiB RSS  0 KiB swap  "
+                    "python3 export.py — RSS + swap grew by 768 MiB across 5 scans in 20 min"
+                ),
+                "  42  896 MiB  /usr/bin/python3 /jobs/export.py",
+            ],
+        )
+        self.assertEqual(self.ignored_file.read_bytes(), original_ignored)
+
+    def test_record_only_reuses_validation_lock_and_write_status(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        original_ignored = b'{"expired:key": 1}\n'
+        self.ignored_file.write_bytes(original_ignored)
+
+        def record_argv(history_file: Path) -> list[str]:
+            return [
+                "watch",
+                "--record-only",
+                "--proc-root",
+                str(self.proc_root),
+                "--cgroup-root",
+                str(self.cgroup_root),
+                "--history-file",
+                str(history_file),
+            ]
+
+        with (
+            patch("ramcleaner.watch.scan_processes") as scan,
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            rc = main(record_argv(self.ignored_file))
+        self.assertEqual(rc, 2)
+        self.assertIn("--history-file", stderr.getvalue())
+        scan.assert_not_called()
+
+        lock_path = self.state_dir / "watch.lock"
+        with lock_path.open("w", encoding="utf-8") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with (
+                patch("ramcleaner.watch.scan_processes") as scan,
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                rc = main(record_argv(self.history_file))
+        self.assertEqual(rc, 0)
+        self.assertEqual(stderr.getvalue().strip(), "another watch is running")
+        scan.assert_not_called()
+        self.assertFalse(self.history_file.exists())
+
+        full = OSError(errno.ENOSPC, "No space left on device")
+        with (
+            patch("ramcleaner.cli.NotifySend") as notify_cls,
+            patch("ramcleaner.watch.append_scan", side_effect=full),
+            redirect_stdout(io.StringIO()) as stdout,
+        ):
+            rc = main(record_argv(self.history_file))
+        self.assertEqual(rc, 1)
+        self.assertEqual(stdout.getvalue().splitlines(), [f"cannot record history: {full}"])
+        notify_cls.assert_not_called()
+        self.assertEqual(self.ignored_file.read_bytes(), original_ignored)
+
     def test_previous_boot_zombie_does_not_prompt(self) -> None:
         write_proc(self.proc_root, {"pid": 20, "comm": "daemon"})
         self.state_dir.mkdir(parents=True)

@@ -118,7 +118,7 @@ When the stop used a configured `stop_rules` command (`Method: rule: ...` or `Me
 ```text
 usage: ramcleaner watch [-h] [--interval INTERVAL]
                         [--history-file HISTORY_FILE]
-                        [--rule {idle-clones,zombie,growth}]
+                        [--rule {idle-clones,zombie,growth}] [--record-only]
 
 options:
   -h, --help            show this help message and exit
@@ -128,11 +128,15 @@ options:
                         XDG state directory).
   --rule {idle-clones,zombie,growth}
                         Limit findings to this rule (repeatable).
+  --record-only         Record one scan to history without checking findings
+                        or sending notifications.
 ```
 
 Refuses to run as root (real or effective uid 0): prints `watch stops your own processes; run it as your user, not root` to `stderr` and exits `2` without loading the config or scanning.
 
 `watch` checks all three rules by default. Use `ramcleaner watch --rule idle-clones` to limit finding prompts to groups of idle workers, or repeat `--rule` to include more rules. The scan still records the history used by `ramcleaner report --rule growth`.
+
+With `--record-only`, `watch` validates `--history-file`, acquires `watch.lock`, takes one scan of the invoking user's processes without waiting `--interval` seconds, atomically appends the sample to `history.json` (pruning entries older than `history_hours` or stamped in the future), and returns that write's status (`0` on success or when another `watch` holds `watch.lock`, `1` when `watch.lock` cannot be opened or locked or `history.json` cannot be written, `2` when `--history-file` conflicts with another state file). It skips finding detection (`--rule` has no effect), other-user scanning, `ignored.json` reads and writes, session or pressure checks, notifications, and stops, so terminal-only `report` and `clean` reviews can collect history without waiting on desktop popups.
 
 A growth finding's popup and `Details...` row show the scanned command (for example, `python3 export.py`) alongside the PID, RSS + swap increase, scan count, and elapsed time. If a stop rule matches, its daemon warning appears first.
 

@@ -214,6 +214,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "History file to read and append each scan to (default: XDG state directory).",
     )
     _add_rule_option(watch_p)
+    watch_p.add_argument(
+        "--record-only",
+        action="store_true",
+        help="Record one scan to history without checking findings or sending notifications.",
+    )
 
     ignored_p = subparsers.add_parser(
         "ignored",
@@ -1038,7 +1043,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
         if args.command == "watch":
             with _raise_on_sigterm():
-                return run_watch(args, config, notifier=NotifySend())
+                return run_watch(
+                    args,
+                    config,
+                    notifier=None if args.record_only else NotifySend(),
+                )
 
         snapshot = read_history_snapshot(args.history_file)
         snapshot.handle_error(args.history_file)
