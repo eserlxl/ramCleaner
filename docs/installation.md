@@ -117,6 +117,23 @@ OnUnitActiveSec=<value>
 
 The empty `OnUnitActiveSec=` clears both inherited triggers, including the shipped 15-minute interval. `OnBootSec=10min` restores the first scan ten minutes after boot. Replace `<value>` with the interval for subsequent scans. Keep `ask_timeout_minutes` below the new interval so unanswered notifications finish before the next scheduled scan.
 
+## Bash completion
+
+`ramcleaner completion bash` prints a self-contained bash completion script using pure shell builtins (no `bash-completion` dependency). Load it from `~/.bashrc` or save it to your user completion directory.
+
+Add to `~/.bashrc`:
+
+```sh
+eval "$(ramcleaner completion bash)"
+```
+
+Or save to the user bash-completion directory:
+
+```sh
+mkdir -p "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+ramcleaner completion bash > "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions/ramcleaner"
+```
+
 ## Uninstall
 
 Before uninstalling, disable the user timer to prevent new runs, then stop the watch service to end any run waiting for approval. Run `make uninstall` with the same `PREFIX` and any `BINDIR`, `LIBDIR`, `USERUNITDIR` or `XDG_DATA_HOME` value used for installation.

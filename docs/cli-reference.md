@@ -5,12 +5,12 @@
 ```text
 usage: ramcleaner [-h] [--proc-root PROC_ROOT] [--cgroup-root CGROUP_ROOT]
                   [--version]
-                  {report,clean,watch,ignored,check} ...
+                  {report,clean,watch,ignored,check,completion} ...
 
 Report memory usage attributed to owning applications and units.
 
 positional arguments:
-  {report,clean,watch,ignored,check}
+  {report,clean,watch,ignored,check,completion}
     report              Print memory usage grouped by owning application or
                         unit.
     clean               Interactively approve and stop reported findings.
@@ -19,6 +19,7 @@ positional arguments:
     ignored             List, add or clear active watch suppressions.
     check               Check the config, notification tools, and watch timer
                         without scanning.
+    completion          Print a bash completion script.
 
 options:
   -h, --help            show this help message and exit
@@ -231,6 +232,29 @@ The `config:` and `history:` lines describe the shell's setup. When the systemd 
 
 Exits `1` when the shell's `config.toml` is invalid or unreadable, `notify-send` is missing, or `notify-send` lacks `--action` support, and `0` otherwise, including when only warnings were printed. `check` never scans processes, sends notifications, or creates state files. It reads `history.json` only when the shell's configuration loaded.
 
+### `ramcleaner completion`
+
+```text
+usage: ramcleaner completion [-h] {bash}
+
+positional arguments:
+  {bash}      Target shell to generate completions for.
+
+options:
+  -h, --help  show this help message and exit
+```
+
+Prints a self-contained bash completion script to `stdout` and exits `0`. The script is generated directly from the CLI parser, covering every public subcommand, option, enumerated choice (`--sort`, `--rule`, and the `completion` shell argument), and file-path option (`--history-file`, `--proc-root`, `--cgroup-root`), while omitting hidden test-aid options. It uses pure bash builtins with no `bash-completion` dependency.
+
+`completion` never reads `config.toml`, scans `/proc`, or touches state files, and may be run by any user (including root). An unsupported shell name exits with status `2`.
+
+Quick setup (see [installation.md](installation.md#bash-completion) for saving to the user completion directory):
+
+```sh
+# ~/.bashrc
+eval "$(ramcleaner completion bash)"
+```
+
 ## State files
 
 By default, state files live in `$XDG_STATE_HOME/ramcleaner/` when `XDG_STATE_HOME` is an absolute path. If the variable is unset, empty, or relative, state files live in `~/.local/state/ramcleaner/`. Passing `--history-file PATH` places `ignored.json` and the scan lock `watch.lock` in `PATH`'s parent directory. `history.json` and `ignored.json` are written with mode 0600 because `ignored.json` holds command lines.
@@ -255,7 +279,7 @@ If `history.json` or `ignored.json` is malformed or unreadable, ramCleaner norma
 
 | Exit status | Meaning |
 | --- | --- |
-| `0` | Success: `report` completed (or had no unsuppressed findings under `--exit-findings`); `check` found a valid config and `notify-send`; `ignored` listed active suppressions, emptied `ignored.json`, removed one suppression, or recorded one with `--hide-key`; `clean` or `watch` (with its state writes succeeding) had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop completed without errors and left no surviving processes (`still_alive` is empty), counting `clean`'s approved `SIGTERM` follow-up after a stop rule. |
+| `0` | Success: `report` completed (or had no unsuppressed findings under `--exit-findings`); `check` found a valid config and `notify-send`; `completion` printed a bash completion script; `ignored` listed active suppressions, emptied `ignored.json`, removed one suppression, or recorded one with `--hide-key`; `clean` or `watch` (with its state writes succeeding) had no findings, no finding was approved, another `watch` held `watch.lock`, or every approved stop completed without errors and left no surviving processes (`still_alive` is empty), counting `clean`'s approved `SIGTERM` follow-up after a stop rule. |
 | `1` | `report --exit-findings` could not read or validate a state file required for its verdict. An unreadable or malformed `ignored.json` prevented `ignored` from listing suppressions or `clean --skip-hidden` from checking findings. An approved stop in `clean` or `watch` reported an error (including `stop lock unavailable`) or still had surviving target processes (`still_alive` is non-empty) after waiting for exit (in `clean`, after a stop rule: when the `SIGTERM` follow-up was declined or also left processes running); `watch` could not write `history.json` or `ignored.json` (`cannot record history:` / `cannot save hides:`) or open `watch.lock` (`cannot open watch.lock:`), even with nothing found or stopped; `ramcleaner ignored --clear`, `--clear-key` or `--hide-key` found `watch.lock` held by another watch process; `--clear-key` named a key that is not stored; `--hide-key --until-reboot` could not read the boot id, or `--hide-key` without `--hours` met `ignore_for_hours = 0`; `ramcleaner check` found an invalid or unreadable `config.toml`, no `notify-send`, or `notify-send` lacking `--action` support. |
 | `2` | Usage or configuration error: invalid CLI arguments (including negative or non-finite `--interval`, or empty or whitespace-only `--owner`), invalid or unreadable `config.toml`, `ramcleaner clean` run when `stdin` is not a TTY, `clean` or `watch` run as root, or a `ramcleaner ignored --hide-key` key that is empty or contains control characters. |
 | `3` | Findings present: `ramcleaner report --exit-findings` found at least one finding that watch is not actively hiding in `ignored.json`. |

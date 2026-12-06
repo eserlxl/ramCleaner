@@ -23,6 +23,7 @@ from ramcleaner.actions import (
     stop_finding,
     stop_rule_preview,
 )
+from ramcleaner.completion import SUPPORTED_SHELLS, render_completion
 from ramcleaner.config import (
     MAX_DURATION_HOURS,
     MAX_DURATION_SECONDS,
@@ -319,6 +320,16 @@ def _build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser(
         "check",
         help="Check the config, notification tools, and watch timer without scanning.",
+    )
+
+    completion_p = subparsers.add_parser(
+        "completion",
+        help="Print a bash completion script.",
+    )
+    completion_p.add_argument(
+        "shell",
+        choices=SUPPORTED_SHELLS,
+        help="Target shell to generate completions for.",
     )
     return parser
 
@@ -1184,6 +1195,10 @@ def run_cli() -> int:
 
 
 def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    if args.command == "completion":
+        print(render_completion(parser, args.shell), end="")
+        return 0
+
     if args.command == "check":
         if getattr(args, "proc_root", "/proc") == "/proc":
             return _check_setup()
