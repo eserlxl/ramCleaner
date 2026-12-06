@@ -3777,5 +3777,713 @@ class OwnerFilterReportTest(unittest.TestCase):
         self.assertIn(str(ignored_path), err)
 
 
+class ReportJsonTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        environment = patch.dict(
+            os.environ,
+            {
+                "HOME": str(self.root / "home"),
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_report_json_emits_structured_owners_findings_and_history(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        yakuake_cg = f"{base}/app-org.kde.yakuake-100.scope"
+        yakuake_tab_cg = f"{yakuake_cg}/tab(101).scope"
+        unmeasured_tab_cg = f"{yakuake_cg}/tab(102).scope"
+        grower_cg = f"{base}/grower.service"
+        mixed_cg = "/user.slice/user-1000.slice/shared.scope"
+        daemon_cg = "/user.slice/user-1000.slice/session-1.scope"
+        postgres_cg = "/system.slice/postgres.service"
+        mib = 1024**2
+        now = 1_700_000_000.0
+        until = now + 3600.0
+
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text(
+            '[[stop_rules]]\n'
+            'pattern = "context-mode"\n'
+            'command = "codex app-server daemon stop"\n',
+            encoding="utf-8",
+        )
+
+        procs = [
+            {
+                "pid": 100,
+                "ppid": 1,
+                "comm": "yakuake",
+                "cmdline": ("/usr/bin/yakuake",),
+                "rss_kb": 50 * 1024,
+                "swap_kb": 0,
+                "cgroup": yakuake_cg,
+            },
+            {
+                "pid": 102,
+                "ppid": 1,
+                "comm": "tiny",
+                "cmdline": ("/usr/bin/tiny",),
+                "rss_kb": 20 * 1024,
+                "swap_kb": 10 * 1024,
+                "cgroup": unmeasured_tab_cg,
+            },
+            {
+                "pid": 200,
+                "ppid": 1,
+                "comm": "codex",
+                "cmdline": ("codex", "app-server"),
+                "rss_kb": 100 * 1024,
+                "swap_kb": 20 * 1024,
+                "start_ticks": 100,
+                "cgroup": yakuake_tab_cg,
+            },
+            *(
+                {
+                    "pid": 201 + idx,
+                    "ppid": 200,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs", ""),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 50 * 1024,
+                    "start_ticks": 100,
+                    "cgroup": yakuake_tab_cg,
+                }
+                for idx in range(4)
+            ),
+            {
+                "pid": 300,
+                "ppid": 1,
+                "comm": "grower",
+                "cmdline": ("/usr/bin/grower", "--serve"),
+                "rss_kb": 548 * 1024,
+                "swap_kb": 64 * 1024,
+                "start_ticks": 100,
+                "cgroup": grower_cg,
+            },
+            {
+                "pid": 400,
+                "ppid": 1,
+                "comm": "daemon",
+                "cmdline": (),
+                "rss_kb": 10 * 1024,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": daemon_cg,
+            },
+            {
+                "pid": 401,
+                "ppid": 400,
+                "state": "Z",
+                "comm": "dead",
+                "cmdline": (),
+                "rss_kb": 0,
+                "swap_kb": 0,
+                "start_ticks": 100,
+                "cgroup": daemon_cg,
+            },
+            {
+                "pid": 500,
+                "ppid": 1,
+                "comm": "shared-app",
+                "cmdline": ("/usr/bin/shared-app",),
+                "rss_kb": 80 * 1024,
+                "swap_kb": 5 * 1024,
+                "cgroup": mixed_cg,
+            },
+            {
+                "pid": 501,
+                "ppid": 1,
+                "uid": 0,
+                "comm": "shared-root",
+                "rss_kb": 10 * 1024,
+                "swap_kb": 0,
+                "cgroup": mixed_cg,
+            },
+            {
+                "pid": 600,
+                "ppid": 1,
+                "uid": 0,
+                "comm": "postgres",
+                "rss_kb": 600 * 1024,
+                "swap_kb": 50 * 1024,
+                "cgroup": postgres_cg,
+            },
+            {
+                "pid": 601,
+                "ppid": 1,
+                "uid": 65534,
+                "comm": "pghelper",
+                "rss_kb": 100 * 1024,
+                "swap_kb": 0,
+                "cgroup": postgres_cg,
+            },
+        ]
+        proc_root, cgroup_root = build_tree(
+            self.root / "main",
+            procs,
+            cgroups={
+                yakuake_cg: (1200 * mib, 300 * mib, 100 * mib),
+                yakuake_tab_cg: (1000 * mib, 250 * mib, 80 * mib),
+                grower_cg: (548 * mib, 64 * mib, 16 * mib),
+                mixed_cg: (999 * mib, 0, 0),
+                daemon_cg: (10 * mib, 0, 0),
+            },
+        )
+        state_dir = self.root / "state-main"
+        state_dir.mkdir()
+        history = state_dir / "history.json"
+        ignored_path = state_dir / "ignored.json"
+        exe_ids = {
+            "300:100": exe_id(proc_root, 300),
+            "400:100": exe_id(proc_root, 400),
+        }
+        history_entries = [
+            {
+                "time": now - (4 - idx) * 100,
+                "boot_id": "boot-fixture",
+                "procs": {"300:100": size * 1024, "400:100": 10 * 1024},
+                "exe_ids": exe_ids,
+                "zombies": ["401:100"] if idx == 3 else [],
+                "zombie_parents": {"401:100": "400:100"} if idx == 3 else {},
+            }
+            for idx, size in enumerate((100, 200, 300, 612))
+        ]
+        history_text = json.dumps(history_entries)
+        history.write_text(history_text, encoding="utf-8")
+
+        user_names = {0: "root", 65534: "nobody"}
+
+        def run(
+            *extra: str,
+            history_file: Path = history,
+            p_root: Path = proc_root,
+            cg_root: Path = cgroup_root,
+        ) -> tuple[int, str, str]:
+            stdout, stderr = io.StringIO(), io.StringIO()
+            with (
+                patch("ramcleaner.detect.time.time", return_value=now),
+                patch("ramcleaner.cli.time.time", return_value=now),
+                patch(
+                    "ramcleaner.watch._user_name",
+                    side_effect=lambda uid: user_names.get(uid, str(uid)),
+                ),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                rc = main([
+                    "report", "--interval", "0",
+                    "--proc-root", str(p_root), "--cgroup-root", str(cg_root),
+                    "--history-file", str(history_file), *extra,
+                ])
+            return rc, stdout.getvalue(), stderr.getvalue()
+
+        rc, raw_out, raw_err = run("--json")
+        self.assertEqual(rc, 0, raw_err)
+        self.assertEqual(raw_err, "")
+        self.assertTrue(raw_out.isascii())
+        payload = json.loads(raw_out)
+        self.assertEqual(list(payload.keys()), ["owners", "other_users", "findings", "history"])
+
+        expected_owners = [
+            {
+                "label": "org.kde.yakuake tab 101",
+                "app": "org.kde.yakuake",
+                "unit": None,
+                "tab": "101",
+                "cgroup": yakuake_tab_cg,
+                "held_by": {
+                    "pid": 200,
+                    "comm": "codex",
+                    "command": "codex app-server",
+                    "rss_kb": 100 * 1024,
+                    "swap_kb": 20 * 1024,
+                },
+                "ram_bytes": 1000 * mib,
+                "swap_bytes": 250 * mib,
+                "zswap_bytes": 80 * mib,
+                "total_bytes": 1250 * mib,
+                "cgroup_measured": True,
+                "mixed_users": False,
+                "ram_is_upper_bound": False,
+            },
+            {
+                "label": "grower",
+                "app": None,
+                "unit": "grower",
+                "tab": None,
+                "cgroup": grower_cg,
+                "held_by": {
+                    "pid": 300,
+                    "comm": "grower",
+                    "command": "/usr/bin/grower --serve",
+                    "rss_kb": 548 * 1024,
+                    "swap_kb": 64 * 1024,
+                },
+                "ram_bytes": 548 * mib,
+                "swap_bytes": 64 * mib,
+                "zswap_bytes": 16 * mib,
+                "total_bytes": 612 * mib,
+                "cgroup_measured": True,
+                "mixed_users": False,
+                "ram_is_upper_bound": False,
+            },
+            {
+                "label": "org.kde.yakuake",
+                "app": "org.kde.yakuake",
+                "unit": None,
+                "tab": None,
+                "cgroup": yakuake_cg,
+                "held_by": {
+                    "pid": 100,
+                    "comm": "yakuake",
+                    "command": "/usr/bin/yakuake",
+                    "rss_kb": 50 * 1024,
+                    "swap_kb": 0,
+                },
+                "ram_bytes": 200 * mib,
+                "swap_bytes": 40 * mib,
+                "zswap_bytes": 20 * mib,
+                "total_bytes": 240 * mib,
+                "cgroup_measured": True,
+                "mixed_users": False,
+                "ram_is_upper_bound": True,
+            },
+            {
+                "label": "shared.scope",
+                "app": None,
+                "unit": "shared.scope",
+                "tab": None,
+                "cgroup": mixed_cg,
+                "held_by": {
+                    "pid": 500,
+                    "comm": "shared-app",
+                    "command": "/usr/bin/shared-app",
+                    "rss_kb": 80 * 1024,
+                    "swap_kb": 5 * 1024,
+                },
+                "ram_bytes": 80 * mib,
+                "swap_bytes": 5 * mib,
+                "zswap_bytes": 0,
+                "total_bytes": 85 * mib,
+                "cgroup_measured": False,
+                "mixed_users": True,
+                "ram_is_upper_bound": False,
+            },
+            {
+                "label": "org.kde.yakuake tab 102",
+                "app": "org.kde.yakuake",
+                "unit": None,
+                "tab": "102",
+                "cgroup": unmeasured_tab_cg,
+                "held_by": {
+                    "pid": 102,
+                    "comm": "tiny",
+                    "command": "/usr/bin/tiny",
+                    "rss_kb": 20 * 1024,
+                    "swap_kb": 10 * 1024,
+                },
+                "ram_bytes": 20 * mib,
+                "swap_bytes": 10 * mib,
+                "zswap_bytes": 0,
+                "total_bytes": 30 * mib,
+                "cgroup_measured": False,
+                "mixed_users": False,
+                "ram_is_upper_bound": False,
+            },
+            {
+                "label": "session-1.scope",
+                "app": None,
+                "unit": "session-1.scope",
+                "tab": None,
+                "cgroup": daemon_cg,
+                "held_by": {
+                    "pid": 400,
+                    "comm": "daemon",
+                    "command": "daemon",
+                    "rss_kb": 10 * 1024,
+                    "swap_kb": 0,
+                },
+                "ram_bytes": 10 * mib,
+                "swap_bytes": 0,
+                "zswap_bytes": 0,
+                "total_bytes": 10 * mib,
+                "cgroup_measured": True,
+                "mixed_users": False,
+                "ram_is_upper_bound": False,
+            },
+        ]
+        self.assertEqual(payload["owners"], expected_owners)
+
+        expected_other_users = [
+            {
+                "users": ["root", "nobody"],
+                "uids": [0, 65534],
+                "label": "postgres.service",
+                "cgroup": postgres_cg,
+                "total_kb": 750 * 1024,
+                "pids": [600, 601],
+                "key": f"other-user:{postgres_cg}",
+                "hidden_until": None,
+            }
+        ]
+        self.assertEqual(payload["other_users"], expected_other_users)
+
+        idle_ignore_key = "idle-clones:('/usr/bin/bun', ('/opt/context-mode/start.mjs', ''))"
+        growth_ignore_key = "growth:('/usr/bin/grower', ('--serve',))"
+        zombie_ignore_key = "zombie:('daemon', ())"
+        expected_findings = [
+            {
+                "key": f"idle-clones:{yakuake_tab_cg}:('/usr/bin/bun', ('/opt/context-mode/start.mjs', ''))",
+                "ignore_key": idle_ignore_key,
+                "rule": "idle-clones",
+                "owner_label": "org.kde.yakuake tab 101",
+                "pids": [201, 202, 203, 204],
+                "rss_kb": 1200 * 1024,
+                "swap_kb": 200 * 1024,
+                "reason": "4 idle copies of bun start.mjs, running for at least 27 h",
+                "hidden_until": None,
+                "stop": {"method": "rule", "command": "codex app-server daemon stop"},
+                "protect": 'protected_commands = [["/usr/bin/bun", "/opt/context-mode/start.mjs"]]',
+                "procs": [
+                    {
+                        "pid": 201 + idx,
+                        "comm": "bun",
+                        "command": "/usr/bin/bun /opt/context-mode/start.mjs",
+                        "rss_kb": 300 * 1024,
+                        "swap_kb": 50 * 1024,
+                    }
+                    for idx in range(4)
+                ],
+                "samples": [],
+            },
+            {
+                "key": "growth:boot-fixture:300:100",
+                "ignore_key": growth_ignore_key,
+                "rule": "growth",
+                "owner_label": "grower",
+                "pids": [300],
+                "rss_kb": 548 * 1024,
+                "swap_kb": 64 * 1024,
+                "reason": "RSS + swap grew by 512 MiB across 5 scans in 6 min",
+                "hidden_until": None,
+                "stop": {"method": "sigterm"},
+                "protect": 'protected_commands = [["/usr/bin/grower", "--serve"]]',
+                "procs": [
+                    {
+                        "pid": 300,
+                        "comm": "grower",
+                        "command": "/usr/bin/grower --serve",
+                        "rss_kb": 548 * 1024,
+                        "swap_kb": 64 * 1024,
+                    }
+                ],
+                "samples": [
+                    {"time": now - 400, "kb": 100 * 1024},
+                    {"time": now - 300, "kb": 200 * 1024},
+                    {"time": now - 200, "kb": 300 * 1024},
+                    {"time": now - 100, "kb": 612 * 1024},
+                    {"time": now, "kb": 612 * 1024},
+                ],
+            },
+            {
+                "key": "zombie:boot-fixture:400:100",
+                "ignore_key": zombie_ignore_key,
+                "rule": "zombie",
+                "owner_label": "session-1.scope",
+                "pids": [400],
+                "rss_kb": 10 * 1024,
+                "swap_kb": 0,
+                "reason": "Parent 400 (daemon) does not reap zombie 401",
+                "hidden_until": None,
+                "stop": {"method": "sigchld_sigterm"},
+                "protect": 'protected = ["daemon"]',
+                "procs": [
+                    {
+                        "pid": 400,
+                        "comm": "daemon",
+                        "command": "daemon",
+                        "rss_kb": 10 * 1024,
+                        "swap_kb": 0,
+                    }
+                ],
+                "samples": [],
+            },
+        ]
+        self.assertEqual(payload["findings"], expected_findings)
+        self.assertEqual(
+            payload["history"],
+            {"recent_scans": 4, "required_scans": 4, "history_hours": 24},
+        )
+        self.assertEqual(history.read_text(encoding="utf-8"), history_text)
+        self.assertEqual(set(state_dir.iterdir()), {history})
+
+        with self.subTest("details_and_growth_history_are_no_ops"):
+            rc_flags, out_flags, err_flags = run("--json", "--details", "--growth-history")
+            self.assertEqual(rc_flags, 0, err_flags)
+            self.assertEqual(err_flags, "")
+            self.assertEqual(out_flags, raw_out)
+
+        with self.subTest("short_history_omits_stderr_note_in_json_only"):
+            missing_history = self.root / "state-short" / "history.json"
+            rc_text, out_text, err_text = run(history_file=missing_history)
+            self.assertEqual(rc_text, 0)
+            self.assertIn("Note: 0 of 4 watch scans in the last 24 h;", err_text)
+            self.assertTrue(out_text.startswith("RAM = anonymous memory, page cache excluded\n"))
+            self.assertIn("Findings:\n", out_text)
+
+            rc_json, out_json, err_json = run("--json", history_file=missing_history)
+            self.assertEqual(rc_json, 0)
+            self.assertEqual(err_json, "")
+            short_data = json.loads(out_json)
+            self.assertEqual(
+                short_data["history"],
+                {"recent_scans": 0, "required_scans": 4, "history_hours": 24},
+            )
+            self.assertEqual([f["rule"] for f in short_data["findings"]], ["idle-clones"])
+
+        with self.subTest("top_limits_owners_only"):
+            rc_top2, out_top2, err_top2 = run("--json", "--top", "2")
+            self.assertEqual(rc_top2, 0, err_top2)
+            data_top2 = json.loads(out_top2)
+            self.assertEqual(data_top2["owners"], expected_owners[:2])
+            self.assertEqual(data_top2["other_users"], expected_other_users)
+            self.assertEqual(data_top2["findings"], expected_findings)
+
+            rc_top0, out_top0, err_top0 = run("--json", "--top", "0")
+            self.assertEqual(rc_top0, 0, err_top0)
+            data_top0 = json.loads(out_top0)
+            self.assertEqual(data_top0["owners"], [])
+            self.assertEqual(data_top0["other_users"], expected_other_users)
+            self.assertEqual(data_top0["findings"], expected_findings)
+
+        with self.subTest("rule_filters_findings"):
+            with patch("ramcleaner.cli.scan_processes", wraps=scan_processes) as scan:
+                rc_rule, out_rule, err_rule = run("--json", "--rule", "growth")
+            self.assertEqual(rc_rule, 0, err_rule)
+            self.assertEqual(scan.call_count, 1)
+            data_rule = json.loads(out_rule)
+            self.assertEqual(data_rule["owners"], expected_owners)
+            self.assertEqual([f["rule"] for f in data_rule["findings"]], ["growth"])
+
+            rc_two, out_two, err_two = run("--json", "--rule", "growth", "--rule", "zombie")
+            self.assertEqual(rc_two, 0, err_two)
+            self.assertEqual(
+                [f["rule"] for f in json.loads(out_two)["findings"]],
+                ["growth", "zombie"],
+            )
+
+        with self.subTest("owner_filters_and_preserves_deductions"):
+            rc_owner, out_owner, err_owner = run("--json", "--owner", "org.kde.yakuake")
+            self.assertEqual(rc_owner, 0, err_owner)
+            data_owner = json.loads(out_owner)
+            self.assertEqual(
+                [o["cgroup"] for o in data_owner["owners"]],
+                [yakuake_tab_cg, yakuake_cg, unmeasured_tab_cg],
+            )
+            parent_owner = next(o for o in data_owner["owners"] if o["cgroup"] == yakuake_cg)
+            self.assertEqual(parent_owner["ram_bytes"], 200 * mib)
+            self.assertEqual(parent_owner["swap_bytes"], 40 * mib)
+            self.assertEqual(parent_owner["zswap_bytes"], 20 * mib)
+            self.assertTrue(parent_owner["ram_is_upper_bound"])
+            self.assertEqual(data_owner["other_users"], [])
+            self.assertEqual([f["rule"] for f in data_owner["findings"]], ["idle-clones"])
+
+            rc_pg, out_pg, err_pg = run("--json", "--exit-findings", "--owner", "postgres")
+            self.assertEqual(rc_pg, 0, err_pg)
+            data_pg = json.loads(out_pg)
+            self.assertEqual(data_pg["owners"], [])
+            self.assertEqual(data_pg["other_users"], expected_other_users)
+            self.assertEqual(data_pg["findings"], [])
+
+        with self.subTest("active_hides_and_exit_findings"):
+            ignored_path.write_text(
+                json.dumps({
+                    idle_ignore_key: until,
+                    growth_ignore_key: {"boot_id": "boot-fixture"},
+                    zombie_ignore_key: now - 1,
+                    f"other-user:{postgres_cg}": {"boot_id": "boot-fixture"},
+                }),
+                encoding="utf-8",
+            )
+            before_ignored = ignored_path.read_bytes()
+            rc_hide, out_hide, err_hide = run("--json", "--exit-findings")
+            self.assertEqual(rc_hide, 3, err_hide)
+            self.assertEqual(err_hide, "")
+            self.assertEqual(ignored_path.read_bytes(), before_ignored)
+            data_hide = json.loads(out_hide)
+            hidden_by_rule = {f["rule"]: f["hidden_until"] for f in data_hide["findings"]}
+            self.assertEqual(hidden_by_rule["idle-clones"], until)
+            self.assertIsInstance(hidden_by_rule["idle-clones"], float)
+            self.assertEqual(hidden_by_rule["growth"], "reboot")
+            self.assertIsNone(hidden_by_rule["zombie"])
+            self.assertEqual(data_hide["other_users"][0]["hidden_until"], "reboot")
+
+            # Another boot's hide is inactive; hiding every finding makes --exit-findings exit 0.
+            ignored_path.write_text(
+                json.dumps({
+                    idle_ignore_key: until,
+                    growth_ignore_key: {"boot_id": "previous-boot"},
+                    zombie_ignore_key: until,
+                }),
+                encoding="utf-8",
+            )
+            rc_other_boot, out_other_boot, _ = run("--json", "--exit-findings", "--rule", "growth")
+            self.assertEqual(rc_other_boot, 3)
+            self.assertIsNone(json.loads(out_other_boot)["findings"][0]["hidden_until"])
+
+            ignored_path.write_text(
+                json.dumps({
+                    idle_ignore_key: until,
+                    growth_ignore_key: {"boot_id": "boot-fixture"},
+                    zombie_ignore_key: until,
+                }),
+                encoding="utf-8",
+            )
+            rc_all_hidden, _, err_all_hidden = run("--json", "--exit-findings")
+            self.assertEqual(rc_all_hidden, 0, err_all_hidden)
+            self.assertEqual(err_all_hidden, "")
+
+        with self.subTest("state_warnings_and_exit_code_1"):
+            corrupt_dir = self.root / "state-corrupt"
+            corrupt_dir.mkdir()
+            corrupt_history = corrupt_dir / "history.json"
+            corrupt_history.write_text("{not json", encoding="utf-8")
+
+            rc_warn, out_warn, err_warn = run("--json", history_file=corrupt_history)
+            self.assertEqual(rc_warn, 0)
+            self.assertIn("Warning: cannot read history", err_warn)
+            self.assertNotIn("Note:", err_warn)
+            self.assertEqual(json.loads(out_warn)["history"]["recent_scans"], 0)
+
+            rc_fail_hist, out_fail_hist, err_fail_hist = run(
+                "--json", "--exit-findings", history_file=corrupt_history,
+            )
+            self.assertEqual(rc_fail_hist, 1)
+            self.assertIn("Warning: cannot read history", err_fail_hist)
+            self.assertNotIn("Note:", err_fail_hist)
+            self.assertIsInstance(json.loads(out_fail_hist), dict)
+
+            corrupt_history.write_text(history_text, encoding="utf-8")
+            (corrupt_dir / "ignored.json").write_text("null", encoding="utf-8")
+            rc_fail_ign, out_fail_ign, err_fail_ign = run(
+                "--json", "--exit-findings", history_file=corrupt_history,
+            )
+            self.assertEqual(rc_fail_ign, 1)
+            self.assertIn("Warning: cannot read ignored", err_fail_ign)
+            self.assertNotIn("Note:", err_fail_ign)
+            self.assertIsInstance(json.loads(out_fail_ign), dict)
+
+        with self.subTest("surrogate_escaped_keys_and_non_utf8_cgroups"):
+            raw_owner_cg = b"/user.slice/user-1000.slice/job\xff.scope"
+            raw_other_cg = b"/system.slice/svc-\xfe.service"
+            surr_proc, surr_cg = build_tree(
+                self.root / "surrogate",
+                [
+                    *(
+                        {
+                            "pid": pid,
+                            "ppid": 1,
+                            "comm": "worker",
+                            "cmdline": ("/usr/bin/worker", "/jobs/x"),
+                            "rss_kb": 300 * 1024,
+                            "swap_kb": 0,
+                            "start_ticks": 100,
+                        }
+                        for pid in range(10, 14)
+                    ),
+                    {
+                        "pid": 20,
+                        "ppid": 1,
+                        "uid": 0,
+                        "comm": "svc",
+                        "rss_kb": 600 * 1024,
+                        "swap_kb": 0,
+                    },
+                ],
+            )
+            for pid in range(10, 14):
+                (surr_proc / str(pid) / "cmdline").write_bytes(b"/usr/bin/worker\x00/jobs/\xff\x00")
+                (surr_proc / str(pid) / "cgroup").write_bytes(b"0::" + raw_owner_cg + b"\n")
+            (surr_proc / "20" / "cgroup").write_bytes(b"0::" + raw_other_cg + b"\n")
+
+            surr_state = self.root / "state-surrogate"
+            surr_history = surr_state / "history.json"
+            rc_s, out_s, err_s = run(
+                "--json",
+                history_file=surr_history,
+                p_root=surr_proc,
+                cg_root=surr_cg,
+            )
+            self.assertEqual(rc_s, 0, err_s)
+            self.assertEqual(err_s, "")
+            self.assertTrue(out_s.isascii())
+            self.assertTrue(out_s.encode("utf-8"))
+            surr_data = json.loads(out_s)
+            expected_owner_cg = os.fsdecode(raw_owner_cg)
+            expected_other_cg = os.fsdecode(raw_other_cg)
+            expected_ignore_key = "idle-clones:('/usr/bin/worker', ('/jobs/\\udcff',))"
+            expected_other_key = f"other-user:{expected_other_cg}"
+            self.assertEqual(surr_data["owners"][0]["cgroup"], expected_owner_cg)
+            self.assertEqual(surr_data["findings"][0]["ignore_key"], expected_ignore_key)
+            self.assertEqual(surr_data["other_users"][0]["cgroup"], expected_other_cg)
+            self.assertEqual(surr_data["other_users"][0]["key"], expected_other_key)
+
+            # Hide key from JSON round-trips through `ramcleaner ignored --hide-key`.
+            hide_out, hide_err = io.StringIO(), io.StringIO()
+            with (
+                patch("ramcleaner.cli.time.time", return_value=now),
+                redirect_stdout(hide_out),
+                redirect_stderr(hide_err),
+            ):
+                rc_hide_cmd = main([
+                    "--proc-root", str(surr_proc),
+                    "ignored",
+                    "--history-file", str(surr_history),
+                    "--hide-key", surr_data["findings"][0]["ignore_key"],
+                    "--hours", "1",
+                ])
+            self.assertEqual(rc_hide_cmd, 0, hide_err.getvalue())
+            rc_s2, out_s2, err_s2 = run(
+                "--json", "--exit-findings",
+                history_file=surr_history,
+                p_root=surr_proc,
+                cg_root=surr_cg,
+            )
+            self.assertEqual(rc_s2, 0, err_s2)
+            self.assertEqual(json.loads(out_s2)["findings"][0]["hidden_until"], until)
+
+            # Non-UTF-8 other-user cgroup keys in ignored.json also round-trip in ASCII JSON.
+            (surr_state / "ignored.json").write_text(
+                json.dumps({expected_ignore_key: until, expected_other_key: until}),
+                encoding="utf-8",
+            )
+            rc_s3, out_s3, err_s3 = run(
+                "--json", "--exit-findings",
+                history_file=surr_history,
+                p_root=surr_proc,
+                cg_root=surr_cg,
+            )
+            self.assertEqual(rc_s3, 0, err_s3)
+            self.assertTrue(out_s3.isascii())
+            surr_data3 = json.loads(out_s3)
+            self.assertEqual(surr_data3["findings"][0]["hidden_until"], until)
+            self.assertEqual(surr_data3["other_users"][0]["hidden_until"], until)
+
+
 if __name__ == "__main__":
     unittest.main()

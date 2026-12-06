@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import json
 import os
 import re
 import shlex
@@ -10,10 +11,10 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 from ramcleaner import __version__
 from ramcleaner.actions import (
@@ -57,6 +58,7 @@ from ramcleaner.procscan import (
     scan_processes,
 )
 from ramcleaner.watch import (
+    OtherUserGroup,
     WatchLockBusy,
     _active,
     _check_state_paths,
@@ -205,6 +207,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--exit-findings",
         action="store_true",
         help="Exit with status 3 for unsuppressed findings or 1 for unreadable or malformed required state.",
+    )
+    report_p.add_argument(
+        "--json",
+        action="store_true",
+        help="Print the report as JSON, including finding details and growth samples.",
     )
 
     clean_p = subparsers.add_parser(
@@ -359,6 +366,118 @@ def _protect_snippet(finding: Finding) -> str | None:
     return f"protected_commands = [[{', '.join(_toml_string(word) for word in words)}]]"
 
 
+def _finding_protect(finding: Finding) -> str | None:
+    snippet = _protect_snippet(finding)
+    if snippet is None and finding.procs:
+        return f"protected = [{_toml_string(finding.procs[0].comm)}]"
+    return snippet
+
+
+def _proc_json(proc: Proc) -> dict[str, Any]:
+    return {
+        "pid": proc.pid,
+        "comm": proc.comm,
+        "command": _format_proc_command(proc),
+        "rss_kb": proc.rss_kb,
+        "swap_kb": proc.swap_kb,
+    }
+
+
+def _active_hidden_until(
+    ignored: Mapping[str, float | dict[str, str]],
+    key: str,
+    now: float,
+    boot_id: str | None,
+) -> float | str | None:
+    hidden = ignored.get(key)
+    if hidden is None or not _active(hidden, now, boot_id):
+        return None
+    return "reboot" if isinstance(hidden, dict) else float(hidden)
+
+
+def _finding_stop_preview(finding: Finding, config: Config) -> dict[str, str]:
+    command = match_stop_rule(finding.procs, config)
+    if command is not None:
+        return {"method": "rule", "command": command}
+    if finding.rule == "zombie" and finding.zombies:
+        return {"method": "sigchld_sigterm"}
+    return {"method": "sigterm"}
+
+
+def _report_json_payload(
+    usages: Sequence[OwnerUsage],
+    other_groups: Sequence[OtherUserGroup],
+    findings: Sequence[Finding],
+    ignored: Mapping[str, float | dict[str, str]],
+    config: Config,
+    *,
+    now: float,
+    boot_id: str | None,
+    recent_scans: int,
+) -> dict[str, Any]:
+    owners = [
+        {
+            "label": usage.owner.label,
+            "app": usage.owner.app,
+            "unit": usage.owner.unit,
+            "tab": usage.owner.tab,
+            "cgroup": usage.cgroup,
+            "held_by": _proc_json(usage.held_by),
+            "ram_bytes": usage.ram_bytes,
+            "swap_bytes": usage.swap_bytes,
+            "zswap_bytes": usage.zswap_bytes,
+            "total_bytes": usage.total_bytes,
+            "cgroup_measured": usage.cgroup_bytes is not None,
+            "mixed_users": usage.mixed_users,
+            "ram_is_upper_bound": usage.ram_is_upper_bound,
+        }
+        for usage in usages
+    ]
+    other_users = []
+    for group in other_groups:
+        key = f"other-user:{group.owner_cg}"
+        other_users.append(
+            {
+                "users": group.names.split(", ") if group.names else [],
+                "uids": sorted({proc.uid for proc in group.members}),
+                "label": group.label,
+                "cgroup": group.owner_cg,
+                "total_kb": group.total_kb,
+                "pids": [proc.pid for proc in group.members],
+                "key": key,
+                "hidden_until": _active_hidden_until(ignored, key, now, boot_id),
+            }
+        )
+    finding_items = [
+        {
+            "key": finding.key,
+            "ignore_key": finding.ignore_key,
+            "rule": finding.rule,
+            "owner_label": finding.owner_label,
+            "pids": list(finding.pids),
+            "rss_kb": finding.rss_kb,
+            "swap_kb": finding.swap_kb,
+            "reason": finding.reason,
+            "hidden_until": _active_hidden_until(ignored, finding.ignore_key, now, boot_id),
+            "stop": _finding_stop_preview(finding, config),
+            "protect": _finding_protect(finding),
+            "procs": [_proc_json(proc) for proc in finding.procs],
+            "samples": [{"time": stamp, "kb": kb} for stamp, kb in finding.samples],
+        }
+        for finding in findings
+    ]
+    return {
+        "owners": owners,
+        "other_users": other_users,
+        "findings": finding_items,
+        "history": {
+            "recent_scans": recent_scans,
+            "required_scans": GROWTH_MIN_RECORDED_SCANS,
+            "history_hours": config.history_hours,
+        },
+    }
+
+
 def _matches_owner(
     patterns: Sequence[str],
     label: str,
@@ -405,9 +524,7 @@ def _print_finding_procs(
     else:
         print("  stop: SIGTERM")
     print(f"  key: {_escape_unprintable(finding.ignore_key)}")
-    snippet = _protect_snippet(finding)
-    if snippet is None and finding.procs:
-        snippet = f"protected = [{_toml_string(finding.procs[0].comm)}]"
+    snippet = _finding_protect(finding)
     if snippet is not None:
         print(f"  protect: {snippet}")
 
@@ -1111,7 +1228,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
 
         if args.command == "report":
             owner_patterns = tuple(pattern.casefold() for pattern in args.owners or ())
-            print("RAM = anonymous memory, page cache excluded")
+            usages: list[OwnerUsage] = []
             if args.top > 0:
                 usages = group_by_owner(
                     procs,
@@ -1124,10 +1241,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         for usage in usages
                         if _matches_owner(owner_patterns, usage.owner.label, usage.cgroup)
                     ]
-                for usage in usages[:args.top]:
-                    print(_format_row(usage))
-                    if owner_patterns:
-                        _print_owner_procs(usage)
+                usages = usages[:args.top]
             other_groups = other_user_groups(others, config.other_users_min_mb)
             if owner_patterns:
                 other_groups = [
@@ -1159,31 +1273,51 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             else:
                 ignored = load_ignored(ignored_path) if findings or other_groups else {}
             boot_id = read_boot_id(args.proc_root) if ignored else None
-            if other_groups:
-                print("Other users (information only):")
-                for group in other_groups:
-                    print(f"{group.names}  {group.label}  {format_size(group.total_kb)}")
-                    key = f"other-user:{group.owner_cg}"
-                    hidden = ignored.get(key)
+            unsuppressed = sum(
+                1
+                for finding in findings
+                if _active_hidden_until(ignored, finding.ignore_key, now, boot_id) is None
+            )
+            if args.json:
+                payload = _report_json_payload(
+                    usages,
+                    other_groups,
+                    findings,
+                    ignored,
+                    config,
+                    now=now,
+                    boot_id=boot_id,
+                    recent_scans=recent,
+                )
+                print(json.dumps(payload, indent=2))
+            else:
+                print("RAM = anonymous memory, page cache excluded")
+                for usage in usages:
+                    print(_format_row(usage))
+                    if owner_patterns:
+                        _print_owner_procs(usage)
+                if other_groups:
+                    print("Other users (information only):")
+                    for group in other_groups:
+                        print(f"{group.names}  {group.label}  {format_size(group.total_kb)}")
+                        key = f"other-user:{group.owner_cg}"
+                        hidden = ignored.get(key)
+                        if hidden is not None and _active(hidden, now, boot_id):
+                            print(f"  hidden by watch until {_format_until(hidden)}")
+                        if args.details:
+                            print(f"  key: {_escape_unprintable(key)}")
+                print("Findings:" if findings else "Findings: none")
+                for finding in findings:
+                    print(_format_terminal_finding(finding))
+                    hidden = ignored.get(finding.ignore_key)
                     if hidden is not None and _active(hidden, now, boot_id):
                         print(f"  hidden by watch until {_format_until(hidden)}")
                     if args.details:
-                        print(f"  key: {_escape_unprintable(key)}")
-            print("Findings:" if findings else "Findings: none")
-            unsuppressed = 0
-            for finding in findings:
-                print(_format_terminal_finding(finding))
-                hidden = ignored.get(finding.ignore_key)
-                if hidden is not None and _active(hidden, now, boot_id):
-                    print(f"  hidden by watch until {_format_until(hidden)}")
-                else:
-                    unsuppressed += 1
-                if args.details:
-                    _print_finding_procs(finding, config)
-                if args.growth_history and finding.rule == "growth":
-                    _print_growth_samples(finding)
-            if note:
-                print(note, file=sys.stderr)
+                        _print_finding_procs(finding, config)
+                    if args.growth_history and finding.rule == "growth":
+                        _print_growth_samples(finding)
+                if note:
+                    print(note, file=sys.stderr)
             if args.exit_findings and state_error:
                 return 1
             return 3 if args.exit_findings and unsuppressed > 0 else 0

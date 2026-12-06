@@ -208,7 +208,7 @@ Stopping is per finding and only after approval.
 
 ## Interfaces
 
-- `ramcleaner report [--top N] [--owner PATTERN] [--growth-history] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings]` — memory by owner, then the findings. Reads history
+- `ramcleaner report [--top N] [--owner PATTERN] [--growth-history] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings] [--json]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
   beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
   `hidden by watch until reboot` after each finding watch is currently suppressing; `Other users (information only):`
@@ -222,8 +222,16 @@ Stopping is per finding and only after approval.
   `--growth-history` prints the RSS + swap samples used by each growth finding. `--details` prints the pid,
   RSS + swap size and command of each finding's processes, followed by the `stop:`, `key:` and `protect:`
   lines. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
-  after `--rule` and `--owner`, else 0. While fewer than 4 watch scans from the current boot are recorded within
-  `history_hours`, a note on stderr says growth checks need 4 and zombie checks need 1.
+  after `--rule` and `--owner`, else 0. `--json` emits a single ASCII-escaped (`ensure_ascii=True`,
+  matching `ignored.json`) JSON object to `stdout` with `owners` (exact byte counters, raw cgroup path,
+  measurement flags, and `held_by`), `other_users` (`users`, `uids`, `label`, `cgroup`, `total_kb`, `pids`,
+  `key`, and `hidden_until`), `findings` (always including `ignore_key`, `hidden_until`, structured `stop`
+  preview, `protect` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops), and
+  `history` (`recent_scans`, `required_scans`, `history_hours`); it honors `--top`, `--rule`, `--owner`,
+  and `--exit-findings` identically to text mode and omits the short-history `Note:` on `stderr` while
+  keeping state `Warning:` messages on `stderr`. In text mode, while fewer than 4 watch scans from the
+  current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie
+  checks need 1.
 - `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
   (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
   samples, and the `stop:`, `key:` and `protect:` lines, and asks again; `h` hides the finding's job from

@@ -49,7 +49,7 @@ usage: ramcleaner report [-h] [--interval INTERVAL]
                          [--history-file HISTORY_FILE] [--top TOP]
                          [--owner PATTERN] [--growth-history] [--details]
                          [--rule {idle-clones,zombie,growth}]
-                         [--exit-findings]
+                         [--exit-findings] [--json]
 
 options:
   -h, --help            show this help message and exit
@@ -71,6 +71,8 @@ options:
                         Limit findings to this rule (repeatable).
   --exit-findings       Exit with status 3 for unsuppressed findings or 1 for
                         unreadable or malformed required state.
+  --json                Print the report as JSON, including finding details
+                        and growth samples.
 ```
 
 `report` takes two process samples `--interval` seconds apart when checking for `idle-clones` (included by default). With only `--rule growth`, `--rule zombie`, or both, it takes one sample without waiting.
@@ -83,7 +85,14 @@ options:
 
 With `--details`, each `Other users (information only):` row shows `  key: other-user:<owner_cgroup>` with control characters escaped. For a printable cgroup path, pass the displayed key to `ramcleaner ignored --hide-key` to silence watch notifications for that owner.
 
-`report` reads `--history-file` if it exists (for `zombie` and `growth` detection) and never creates or modifies state files. When fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `report` prints an advisory note to `stderr` after the findings (`Note: <n> of 4 watch scans in the last <h> h; growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer`).
+`--json` prints the report as a single indented JSON object to `stdout` using ASCII escaping (`ensure_ascii=True`, matching `ignored.json`), so surrogate-escaped argv bytes in `ignore_key` and non-UTF-8 cgroup paths emit valid ASCII UTF-8 JSON without encoding errors. Finding details and growth samples are always included (`--details` and `--growth-history` are accepted as no-ops). `--top`, `--rule`, `--owner`, and `--exit-findings` (exit statuses `0`, `1`, and `3`) behave identically to text mode. The advisory short-history `Note:` is omitted from `stderr` because the `history` object carries those counts, while `Warning:` messages for unreadable or malformed state files still print to `stderr`. Top-level keys:
+
+- `owners`: list of up to `--top` owner objects sorted by `total_bytes` descending, each with `label`, `app`, `unit`, `tab`, `cgroup` (raw owner cgroup path), `held_by` (`{pid, comm, command, rss_kb, swap_kb}`), `ram_bytes`, `swap_bytes`, `zswap_bytes`, `total_bytes`, `cgroup_measured`, `mixed_users`, and `ram_is_upper_bound`.
+- `other_users`: list of other-user owner groups at or above `other_users_min_mb` sorted by `total_kb` descending, each with `users` (list of user names or numeric UID strings), `uids` (sorted list of UIDs), `label`, `cgroup`, `total_kb`, `pids` (sorted list of PIDs), `key` (`other-user:<cgroup>`), and `hidden_until` (`null`, `"reboot"`, or a float expiry timestamp).
+- `findings`: list of findings sorted by `rss_kb + swap_kb` descending, each with `key`, `ignore_key`, `rule`, `owner_label`, `pids`, `rss_kb`, `swap_kb`, `reason`, `hidden_until` (`null`, `"reboot"`, or a float expiry timestamp), `stop` (`{"method": "rule", "command": "..."}`, `{"method": "sigchld_sigterm"}`, or `{"method": "sigterm"}`), `protect` (TOML snippet string or `null`), `procs` (list of `{pid, comm, command, rss_kb, swap_kb}`), and `samples` (list of `{time, kb}` growth samples in chronological order ending with the live sample, empty for non-growth findings).
+- `history`: `{"recent_scans": <int>, "required_scans": 4, "history_hours": <int>}`.
+
+`report` reads `--history-file` if it exists (for `zombie` and `growth` detection) and never creates or modifies state files. In text mode, when fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `report` prints an advisory note to `stderr` after the findings (`Note: <n> of 4 watch scans in the last <h> h; growth checks need 4 and zombie checks need 1, recorded by the ramcleaner-watch timer`).
 
 ### `ramcleaner clean`
 
