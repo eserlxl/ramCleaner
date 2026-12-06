@@ -131,6 +131,17 @@ def _add_rule_option(subparser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_owner_option(subparser: argparse.ArgumentParser, help_text: str) -> None:
+    subparser.add_argument(
+        "--owner",
+        action="append",
+        type=_owner_pattern,
+        dest="owners",
+        metavar="PATTERN",
+        help=help_text,
+    )
+
+
 def _positive_int(text: str) -> int:
     try:
         value = int(text)
@@ -199,13 +210,9 @@ def _build_parser() -> argparse.ArgumentParser:
         default="total",
         help="Sort owners by memory metric before applying --top (default: total).",
     )
-    report_p.add_argument(
-        "--owner",
-        action="append",
-        type=_owner_pattern,
-        dest="owners",
-        metavar="PATTERN",
-        help="Limit output to matching owners (case-insensitive substring of label or cgroup; repeatable) and list their processes.",
+    _add_owner_option(
+        report_p,
+        "Limit output to matching owners (case-insensitive substring of label or cgroup; repeatable) and list their processes.",
     )
     report_p.add_argument(
         "--growth-history",
@@ -246,6 +253,10 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Send SIGKILL to processes that survive SIGTERM.",
     )
     _add_rule_option(clean_p)
+    _add_owner_option(
+        clean_p,
+        "Limit findings to matching owners (case-insensitive substring of label or cgroup; repeatable).",
+    )
     clean_p.add_argument(
         "--skip-hidden",
         action="store_true",
@@ -539,6 +550,24 @@ def _matches_owner(
         pattern in folded_label or (folded_cg is not None and pattern in folded_cg)
         for pattern in patterns
     )
+
+
+def _filter_findings_by_owner(
+    findings: Sequence[Finding],
+    owner_patterns: Sequence[str],
+) -> list[Finding]:
+    if not owner_patterns:
+        return list(findings)
+    folded = tuple(pattern.casefold() for pattern in owner_patterns)
+    return [
+        finding
+        for finding in findings
+        if _matches_owner(
+            folded,
+            finding.owner_label,
+            resolve_owner(finding.procs[0].cgroup)[1] if finding.procs else None,
+        )
+    ]
 
 
 def _print_owner_procs(usage: OwnerUsage) -> None:
@@ -1300,15 +1329,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                     for group in other_groups
                     if _matches_owner(owner_patterns, group.label, group.owner_cg)
                 ]
-                findings = [
-                    finding
-                    for finding in findings
-                    if _matches_owner(
-                        owner_patterns,
-                        finding.owner_label,
-                        resolve_owner(finding.procs[0].cgroup)[1] if finding.procs else None,
-                    )
-                ]
+                findings = _filter_findings_by_owner(findings, owner_patterns)
             state_error = snapshot.error is not None and (
                 args.rules is None
                 or "zombie" in args.rules
@@ -1405,6 +1426,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 return 1
             return 3 if args.exit_findings and unsuppressed > 0 else 0
 
+        findings = _filter_findings_by_owner(findings, args.owners or ())
         ignored = {}
         if args.skip_hidden and findings:
             ignored_path = Path(args.history_file).parent / "ignored.json"

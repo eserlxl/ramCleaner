@@ -2227,5 +2227,307 @@ class CleanSkipHiddenTest(unittest.TestCase):
         self.assertIn("Note: 0 of 4 watch scans", stderr.getvalue())
 
 
+class CleanOwnerFilterTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.state_dir = self.root / "state" / "ramcleaner"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_file = self.state_dir / "ignored.json"
+        self.history_file = self.state_dir / "history.json"
+        environment = patch.dict(
+            os.environ,
+            {
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        for target, value in (
+            ("ramcleaner.detect.os.getpid", 9000),
+            ("ramcleaner.detect.os.getppid", 9001),
+        ):
+            mock = patch(target, return_value=value)
+            mock.start()
+            self.addCleanup(mock.stop)
+
+        self.now = 1_700_000_000.0
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        yakuake_cg = f"{base}/app-org.kde.yakuake-1234.scope/tab(567).scope"
+        svc_child_cg = f"{base}/my\\x2dsvc.service/sub/worker"
+        alpha_cg = f"{base}/app-alpha-9999.scope"
+        procs = [
+            *(
+                {
+                    "pid": 100 + idx,
+                    "ppid": 1,
+                    "comm": "bun",
+                    "cmdline": ("/usr/bin/bun", "/opt/context-mode/start.mjs"),
+                    "rss_kb": 300 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": yakuake_cg,
+                }
+                for idx in range(4)
+            ),
+            {
+                "pid": 200,
+                "ppid": 1,
+                "comm": "svc-daemon",
+                "cmdline": ("/usr/bin/svc-daemon",),
+                "rss_kb": 4096,
+                "swap_kb": 0,
+                "start_ticks": 50,
+                "cgroup": svc_child_cg,
+            },
+            {
+                "pid": 201,
+                "ppid": 200,
+                "comm": "child",
+                "cmdline": ("/usr/bin/child",),
+                "rss_kb": 0,
+                "swap_kb": 0,
+                "state": "Z",
+                "start_ticks": 100,
+                "cgroup": svc_child_cg,
+            },
+            *(
+                {
+                    "pid": 300 + idx,
+                    "ppid": 1,
+                    "comm": "worker-a",
+                    "cmdline": ("/usr/bin/worker-a", "--serve"),
+                    "rss_kb": 260 * 1024,
+                    "swap_kb": 0,
+                    "start_ticks": 100,
+                    "cgroup": alpha_cg,
+                }
+                for idx in range(4)
+            ),
+        ]
+        self.proc_root, self.cgroup_root = build_tree(self.root, procs)
+        self.history_file.write_text(
+            json.dumps([
+                {
+                    "time": self.now - 60,
+                    "procs": {},
+                    "zombies": ["201:100"],
+                    "zombie_parents": {"201:100": "200:50"},
+                    "boot_id": "boot-fixture",
+                }
+            ]),
+            encoding="utf-8",
+        )
+
+    def test_clean_owner_filters_findings_and_scopes_skip_hidden(self) -> None:
+        all_labels = {"org.kde.yakuake tab 567", "alpha", "my-svc"}
+
+        def run(
+            *extra: str,
+            answers: tuple[str, ...] = ("y",),
+        ) -> tuple[int, str, str, list[Finding], Mock]:
+            stopped: list[Finding] = []
+
+            def fake_stop(finding, *args, **kwargs):
+                stopped.append(finding)
+                return StopResult(finding.key, "SIGTERM", finding.pids, (), ())
+
+            stdout = io.StringIO()
+            stderr = io.StringIO()
+            with (
+                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                patch("ramcleaner.cli.time.time", return_value=self.now),
+                patch("ramcleaner.detect.time.time", return_value=self.now),
+                patch("builtins.input", side_effect=list(answers)) as mock_input,
+                patch("ramcleaner.cli.stop_finding", side_effect=fake_stop),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                rc = main([
+                    "clean",
+                    "--interval",
+                    "0",
+                    "--proc-root",
+                    str(self.proc_root),
+                    "--cgroup-root",
+                    str(self.cgroup_root),
+                    "--history-file",
+                    str(self.history_file),
+                    *extra,
+                ])
+            return rc, stdout.getvalue(), stderr.getvalue(), stopped, mock_input
+
+        with self.subTest("without_owner_unchanged"):
+            rc, out, _, stopped, mock_input = run(answers=("n", "n", "n"))
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 3)
+            self.assertEqual(stopped, [])
+            positions = [
+                out.find("org.kde.yakuake tab 567"),
+                out.find("alpha"),
+                out.find("my-svc"),
+            ]
+            self.assertTrue(all(pos != -1 for pos in positions), out)
+            self.assertEqual(positions, sorted(positions))
+
+        for pattern, expected_label, expected_pids in (
+            ("TAB 567", "org.kde.yakuake tab 567", (100, 101, 102, 103)),
+            ("YAKUAKE-1234", "org.kde.yakuake tab 567", (100, 101, 102, 103)),
+            ("MY-SVC", "my-svc", (200,)),
+            (r"MY\X2DSVC.SERVICE", "my-svc", (200,)),
+            ("ALPHA-9999", "alpha", (300, 301, 302, 303)),
+        ):
+            with self.subTest(pattern=pattern):
+                rc, out, _, stopped, mock_input = run("--owner", pattern, answers=("y",))
+                self.assertEqual(rc, 0)
+                self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")])
+                self.assertEqual([finding.owner_label for finding in stopped], [expected_label])
+                self.assertEqual([finding.pids for finding in stopped], [expected_pids])
+                self.assertIn(expected_label, out)
+                for other in all_labels - {expected_label}:
+                    self.assertNotIn(other, out)
+
+        with self.subTest("repeated_owner_or_semantics"):
+            rc, out, _, stopped, mock_input = run(
+                "--owner", "MY-SVC", "--owner", "yakuake-1234", answers=("n", "y"),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
+            self.assertEqual([finding.owner_label for finding in stopped], ["my-svc"])
+            self.assertEqual([finding.pids for finding in stopped], [(200,)])
+            self.assertIn("org.kde.yakuake tab 567", out)
+            self.assertIn("my-svc", out)
+            self.assertNotIn("alpha", out)
+
+        for pattern in ("no-such-owner", "sub/worker"):
+            with self.subTest(unmatched=pattern):
+                rc, out, _, stopped, mock_input = run("--owner", pattern, answers=())
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.strip(), "Findings: none")
+                mock_input.assert_not_called()
+                self.assertEqual(stopped, [])
+
+        with self.subTest("rule_and_owner_scoping"):
+            rc, out, _, stopped, mock_input = run(
+                "--rule", "zombie", "--owner", "yakuake", answers=(),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(out.strip(), "Findings: none")
+            mock_input.assert_not_called()
+            self.assertEqual(stopped, [])
+
+            rc, out, _, stopped, mock_input = run(
+                "--rule", "idle-clones", "--owner", "ALPHA", answers=("y",),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")])
+            self.assertEqual([finding.owner_label for finding in stopped], ["alpha"])
+            self.assertEqual([finding.pids for finding in stopped], [(300, 301, 302, 303)])
+            self.assertNotIn("org.kde.yakuake tab 567", out)
+            self.assertNotIn("my-svc", out)
+
+            rc, out, _, stopped, mock_input = run(
+                "--rule", "zombie", "--owner", "my-svc", answers=("y",),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")])
+            self.assertEqual([finding.owner_label for finding in stopped], ["my-svc"])
+            self.assertEqual([finding.pids for finding in stopped], [(200,)])
+            self.assertNotIn("org.kde.yakuake tab 567", out)
+            self.assertNotIn("alpha", out)
+
+        with self.subTest("skip_hidden_scoped_to_matched_owners"):
+            scanned = scan_processes(proc_root=self.proc_root)
+            yakuake_job = detect_module.job_key("idle-clones", scanned[100])
+            until = self.now + 3600
+            expected_iso = datetime.fromtimestamp(until).isoformat(timespec="seconds")
+            self.ignored_file.write_text(json.dumps({yakuake_job: until}), encoding="utf-8")
+
+            rc, out, _, stopped, mock_input = run(
+                "--owner", "yakuake", "--skip-hidden", answers=(),
+            )
+            self.assertEqual(rc, 0)
+            mock_input.assert_not_called()
+            self.assertEqual(stopped, [])
+            lines = out.splitlines()
+            self.assertIn("org.kde.yakuake tab 567", out)
+            self.assertIn(f"  hidden by watch until {expected_iso}; skipped", lines)
+            self.assertEqual(lines[-1], "Findings: none")
+            self.assertNotIn("alpha", out)
+            self.assertNotIn("my-svc", out)
+
+            rc, out, _, stopped, mock_input = run(
+                "--owner", "alpha", "--skip-hidden", answers=("y",),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")])
+            self.assertEqual([finding.owner_label for finding in stopped], ["alpha"])
+            self.assertNotIn("; skipped", out)
+            self.assertNotIn("org.kde.yakuake tab 567", out)
+            self.assertNotIn("my-svc", out)
+
+            rc, out, _, stopped, mock_input = run(
+                "--owner", "yakuake", "--owner", "alpha", "--skip-hidden", answers=("y",),
+            )
+            self.assertEqual(rc, 0)
+            self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")])
+            self.assertEqual([finding.owner_label for finding in stopped], ["alpha"])
+            self.assertIn(f"  hidden by watch until {expected_iso}; skipped", out)
+            self.assertNotIn("my-svc", out)
+
+        with self.subTest("skip_hidden_skips_ignored_json_when_no_matched_findings"):
+            self.ignored_file.write_text("{bad", encoding="utf-8")
+            with patch(
+                "ramcleaner.cli.read_ignored",
+                side_effect=AssertionError("unexpected ignored.json read"),
+            ):
+                for extra in (
+                    ("--owner", "no-such-owner", "--skip-hidden"),
+                    ("--rule", "zombie", "--owner", "yakuake", "--skip-hidden"),
+                ):
+                    rc, out, err, stopped, mock_input = run(*extra, answers=())
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(out.strip(), "Findings: none")
+                    self.assertNotIn("cannot read ignored", err)
+                    mock_input.assert_not_called()
+                    self.assertEqual(stopped, [])
+
+            rc, _, err, stopped, mock_input = run(
+                "--owner", "alpha", "--skip-hidden", answers=(),
+            )
+            self.assertEqual(rc, 1)
+            self.assertIn(f"cannot read ignored {self.ignored_file}:", err)
+            mock_input.assert_not_called()
+            self.assertEqual(stopped, [])
+
+        for argv in (
+            ["clean", "--owner", ""],
+            ["clean", "--owner", "   "],
+            ["clean", "--owner", "\t\n"],
+            ["clean", "--owner", "alpha", "--owner", "  "],
+        ):
+            with self.subTest(blank_argv=argv):
+                stderr = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch(
+                        "ramcleaner.cli.load_config",
+                        side_effect=AssertionError("unexpected config load"),
+                    ),
+                    patch(
+                        "ramcleaner.cli.scan_processes",
+                        side_effect=AssertionError("unexpected scan"),
+                    ),
+                    redirect_stderr(stderr),
+                    self.assertRaises(SystemExit) as error,
+                ):
+                    main(argv)
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("--owner", stderr.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

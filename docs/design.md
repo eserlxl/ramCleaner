@@ -249,12 +249,16 @@ Stopping is per finding and only after approval.
   addition). In text mode, while fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie
   checks need 1.
-- `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
+- `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--owner PATTERN] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
   (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
   samples, and the `stop:`, `key:` and `protect:` lines, and asks again; `h` hides the finding's job from
   `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
   `another watch is running; not hidden` if the lock is held, or `cannot save hide: <exc>; not hidden` on
   OSError, without stopping the finding) and stopping each approved finding before moving to the next.
+  `--owner PATTERN` (repeatable, rejecting blank patterns with exit 2 before scanning) filters findings by
+  case-insensitive substring match against owner label or resolved owner cgroup path (OR across repeated
+  flags) before `--skip-hidden` reads `ignored.json` and before prompting, printing `Findings: none` and
+  exiting 0 when none match.
   `--skip-hidden` reads `ignored.json` beside `--history-file` without modifying it, prints each finding
   `watch` is currently suppressing (`hidden by watch until <local time>; skipped` or `hidden by watch until reboot; skipped`),
   and omits it from the prompt loop; when no findings are left, it prints `Findings: none`.
