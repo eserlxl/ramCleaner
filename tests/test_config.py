@@ -71,6 +71,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.ask_timeout_minutes, 10)
             self.assertEqual(cfg.other_users_min_mb, 512)
             self.assertEqual(cfg.min_memory_pressure, 0)
+            self.assertEqual(cfg.min_memory_used_percent, 0)
             self.assertIs(cfg.other_users_notify, True)
             self.assertIs(cfg.defer_when_idle, False)
             self.assertEqual(cfg.protected, ())
@@ -310,6 +311,7 @@ class ConfigTest(unittest.TestCase):
             ("ask_timeout_minutes", 1),
             ("other_users_min_mb", 0),
             ("min_memory_pressure", 0),
+            ("min_memory_used_percent", 0),
         )
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"
@@ -341,16 +343,15 @@ class ConfigTest(unittest.TestCase):
                     load_config(cfg_path)
                 self.assertIn("ask_timeout_minutes", str(ctx.exception))
 
-            for bad in ("2.5", '"10"', "true", "[]"):
-                with self.subTest(key="min_memory_pressure", bad=bad):
-                    cfg_path.write_text(
-                        f"min_memory_pressure = {bad}\n", encoding="utf-8"
-                    )
-                    with self.assertRaisesRegex(
-                        ConfigError,
-                        "Expected integer for key 'min_memory_pressure'",
-                    ):
-                        load_config(cfg_path)
+            for key in ("min_memory_pressure", "min_memory_used_percent"):
+                for bad in ("2.5", '"10"', "true", "[]"):
+                    with self.subTest(key=key, bad=bad):
+                        cfg_path.write_text(f"{key} = {bad}\n", encoding="utf-8")
+                        with self.assertRaisesRegex(
+                            ConfigError,
+                            f"Expected integer for key '{key}'",
+                        ):
+                            load_config(cfg_path)
 
     def test_pressure_threshold_percentage_bounds(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -363,6 +364,22 @@ class ConfigTest(unittest.TestCase):
             cfg_path.write_text("min_memory_pressure = 101\n", encoding="utf-8")
             with self.assertRaisesRegex(
                 ConfigError, "Expected integer <= 100 for key 'min_memory_pressure'"
+            ):
+                load_config(cfg_path)
+
+    def test_memory_used_percent_bounds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value in (0, 80, 100):
+                with self.subTest(value=value):
+                    cfg_path.write_text(
+                        f"min_memory_used_percent = {value}\n", encoding="utf-8"
+                    )
+                    self.assertEqual(load_config(cfg_path).min_memory_used_percent, value)
+
+            cfg_path.write_text("min_memory_used_percent = 101\n", encoding="utf-8")
+            with self.assertRaisesRegex(
+                ConfigError, "Expected integer <= 100 for key 'min_memory_used_percent'"
             ):
                 load_config(cfg_path)
 

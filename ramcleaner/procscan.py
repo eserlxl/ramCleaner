@@ -301,6 +301,38 @@ def read_memory_pressure(proc_root: str | Path = "/proc") -> float | None:
     return None
 
 
+def read_memory_used_percent(proc_root: str | Path = "/proc") -> float | None:
+    path = Path(proc_root) / "meminfo"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    mem_total: int | None = None
+    mem_available: int | None = None
+    for line in text.splitlines():
+        parts = line.split()
+        if not parts or parts[0] not in ("MemTotal:", "MemAvailable:"):
+            continue
+        if len(parts) not in (2, 3) or (len(parts) == 3 and parts[2] != "kB"):
+            return None
+        raw_value = parts[1]
+        if not (raw_value.isascii() and raw_value.isdigit()):
+            return None
+        try:
+            value = int(raw_value)
+        except ValueError:
+            return None
+        if parts[0] == "MemTotal:":
+            mem_total = value
+        else:
+            mem_available = value
+    if mem_total is None or mem_available is None:
+        return None
+    if mem_total <= 0 or not (0 <= mem_available <= mem_total):
+        return None
+    return ((mem_total - mem_available) * 1000 // mem_total) / 10
+
+
 def read_uptime(proc_root: str | Path) -> float:
     path = Path(proc_root) / "uptime"
     try:

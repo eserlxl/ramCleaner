@@ -15,6 +15,7 @@ from ramcleaner.procscan import (
     read_boot_id,
     read_cgroup_memory,
     read_memory_pressure,
+    read_memory_used_percent,
     read_uptime,
     scan_processes,
 )
@@ -514,6 +515,80 @@ class ProcscanTest(unittest.TestCase):
             pressure_file.unlink()
             pressure_file.mkdir()
             self.assertIsNone(read_memory_pressure(proc_root))
+
+    def test_read_memory_used_percent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            proc_root, _ = build_tree(tmp, [])
+            self.assertIsNone(read_memory_used_percent(proc_root))
+            meminfo_file = proc_root / "meminfo"
+            meminfo_file.write_text(
+                "MemTotal:       16000000 kB\n"
+                "MemFree:         2000000 kB\n"
+                "MemAvailable:    8000000 kB\n"
+                "Buffers:          500000 kB\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(read_memory_used_percent(proc_root), 50.0)
+
+            meminfo_file.write_text(
+                "MemAvailable:    2000000 kB\n"
+                "MemTotal:       10000000 kB\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(read_memory_used_percent(proc_root), 80.0)
+
+            for total, available, expected in (
+                (1000, 1000, 0.0),
+                (1000, 0, 100.0),
+                (100000, 20001, 79.9),
+                (100000, 20000, 80.0),
+                (100000, 19999, 80.0),
+                (1000000, 1, 99.9),
+                (3, 1, 66.6),
+            ):
+                with self.subTest(total=total, available=available):
+                    meminfo_file.write_text(
+                        f"MemTotal: {total} kB\nMemAvailable: {available} kB\n",
+                        encoding="utf-8",
+                    )
+                    self.assertEqual(read_memory_used_percent(proc_root), expected)
+
+            meminfo_file.write_text("MemTotal: 1000\nMemAvailable: 250\n", encoding="utf-8")
+            self.assertEqual(read_memory_used_percent(proc_root), 75.0)
+
+            with patch.object(
+                Path, "read_text", autospec=True, side_effect=PermissionError("denied")
+            ) as read_text:
+                self.assertIsNone(read_memory_used_percent(proc_root))
+            read_text.assert_called_once_with(meminfo_file, encoding="utf-8")
+
+            for malformed in (
+                "",
+                "MemTotal: 1000 kB\n",
+                "MemAvailable: 500 kB\n",
+                "MemTotal: 0 kB\nMemAvailable: 0 kB\n",
+                "MemTotal: -100 kB\nMemAvailable: 0 kB\n",
+                "MemTotal: 1000 kB\nMemAvailable: -1 kB\n",
+                "MemTotal: 1000 kB\nMemAvailable: 1001 kB\n",
+                "MemTotal: bad kB\nMemAvailable: 500 kB\n",
+                "MemTotal: 1000 kB\nMemAvailable: bad kB\n",
+                "MemTotal: 1000.5 kB\nMemAvailable: 500 kB\n",
+                "MemTotal:\nMemAvailable: 500 kB\n",
+                "MemTotal: 1000 kB\nMemAvailable:\n",
+                "MemTotal: 1000 MB\nMemAvailable: 500 kB\n",
+                "MemTotal: 1000 kB extra\nMemAvailable: 500 kB\n",
+                "MemTotal: 1_000 kB\nMemAvailable: 500 kB\n",
+            ):
+                with self.subTest(malformed=malformed):
+                    meminfo_file.write_text(malformed, encoding="utf-8")
+                    self.assertIsNone(read_memory_used_percent(proc_root))
+
+            meminfo_file.write_bytes(b"MemTotal: 1000 kB\nMemAvailable: \xff kB\n")
+            self.assertIsNone(read_memory_used_percent(proc_root))
+
+            meminfo_file.unlink()
+            meminfo_file.mkdir()
+            self.assertIsNone(read_memory_used_percent(proc_root))
 
     def test_foreign_uid_skips_stat_cmdline_and_cgroup_when_not_all_users(self) -> None:
         specs = [

@@ -29,6 +29,7 @@ _INT_MINIMUMS: dict[str, int] = {
     "ask_timeout_minutes": 1,
     "other_users_min_mb": 0,
     "min_memory_pressure": 0,
+    "min_memory_used_percent": 0,
 }
 _INT_MAXIMUMS = {
     "min_age_hours": MAX_DURATION_HOURS,
@@ -38,6 +39,7 @@ _INT_MAXIMUMS = {
     # notify-send takes signed 32-bit milliseconds and the popup gets one extra minute.
     "ask_timeout_minutes": (2**31 - 1) // 60_000 - 1,
     "min_memory_pressure": 100,
+    "min_memory_used_percent": 100,
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify", "defer_when_idle"})
@@ -60,6 +62,7 @@ class Config:
     ask_timeout_minutes: int = 10
     other_users_min_mb: int = 512
     min_memory_pressure: int = 0
+    min_memory_used_percent: int = 0
     other_users_notify: bool = True
     defer_when_idle: bool = False
     protected: tuple[str, ...] = ()

@@ -202,6 +202,10 @@ class WatchDefaultsTest(unittest.TestCase):
             parameters["read_memory_pressure"].default,
             watch_module.read_memory_pressure,
         )
+        self.assertIs(
+            parameters["read_memory_used_percent"].default,
+            watch_module.read_memory_used_percent,
+        )
         self.assertIs(cli_module.run_watch, watch_module.run_watch)
 
     def test_session_locked_defaults_use_subprocess_run(self) -> None:
@@ -587,6 +591,164 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(stopper.calls, [])
         self.assertFalse(self.ignored_file.exists())
         self.assertIn("memory pressure 3.5% below 10%, will ask again\n", stdout.getvalue())
+
+    def test_min_memory_used_percent_holds_asking_until_threshold(self) -> None:
+        meminfo_file = self.proc_root / "meminfo"
+        original_ignored = '{"expired": 1, "active": 9999999999}\n'
+        cases: tuple[tuple[int, str | None, str | None], ...] = (
+            (80, "MemTotal:       16000000 kB\nMemAvailable:    8000000 kB\n", "50.0"),
+            (80, "MemTotal:         100000 kB\nMemAvailable:      20001 kB\n", "79.9"),
+            (80, "MemTotal:         100000 kB\nMemAvailable:      20000 kB\n", None),
+            (80, "MemTotal:         100000 kB\nMemAvailable:      10000 kB\n", None),
+            (80, None, None),
+            (80, "MemTotal: bad kB\nMemAvailable: 500 kB\n", None),
+            (0, "MemTotal:       16000000 kB\nMemAvailable:    8000000 kB\n", None),
+            (0, None, None),
+        )
+        for threshold, meminfo_text, expected_deferred in cases:
+            with self.subTest(threshold=threshold, meminfo=meminfo_text):
+                self.history_file.unlink(missing_ok=True)
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                self.ignored_file.write_text(original_ignored, encoding="utf-8")
+                if meminfo_text is None:
+                    meminfo_file.unlink(missing_ok=True)
+                else:
+                    meminfo_file.write_text(meminfo_text, encoding="utf-8")
+                notifier = _FakeNotifier("stop")
+                stopper = _FakeStopper()
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    rc = run_watch(
+                        self._args(),
+                        Config(min_memory_used_percent=threshold),
+                        notifier=notifier,
+                        stopper=stopper,
+                        now=lambda: 1000.0,
+                    )
+                self.assertEqual(rc, 0)
+                history = load_history(self.history_file)
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["time"], 1000.0)
+                self.assertEqual(history[0]["procs"]["10:100"], 320 * 1024)
+                self.assertIn("idle-clones", stdout.getvalue())
+                if expected_deferred is not None:
+                    self.assertIn(
+                        f"memory used {expected_deferred}% below {threshold}%, will ask again\n",
+                        stdout.getvalue(),
+                    )
+                    self.assertEqual(notifier.asked, [])
+                    self.assertEqual(notifier.informed, [])
+                    self.assertEqual(stopper.calls, [])
+                    self.assertEqual(
+                        self.ignored_file.read_text(encoding="utf-8"), original_ignored
+                    )
+                else:
+                    self.assertNotIn("memory used", stdout.getvalue())
+                    self.assertEqual(len(notifier.asked), 1)
+                    self.assertNotEqual(stopper.calls, [])
+
+        # Injected reader is respected.
+        self.history_file.unlink(missing_ok=True)
+        self.ignored_file.unlink(missing_ok=True)
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            rc = run_watch(
+                self._args(),
+                Config(min_memory_used_percent=80),
+                notifier=notifier,
+                stopper=stopper,
+                now=lambda: 2000.0,
+                read_memory_used_percent=lambda _root: 42.5,
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(notifier.informed, [])
+        self.assertEqual(stopper.calls, [])
+        self.assertFalse(self.ignored_file.exists())
+        self.assertIn("memory used 42.5% below 80%, will ask again\n", stdout.getvalue())
+
+        # Journal stream adds <6> info prefix to deferral line and <5> to findings.
+        self.history_file.unlink(missing_ok=True)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.ignored_file.write_text(original_ignored, encoding="utf-8")
+        meminfo_file.write_text(
+            "MemTotal:       16000000 kB\nMemAvailable:    8000000 kB\n",
+            encoding="utf-8",
+        )
+        out_path = self.root / "memused-journal-stdout.txt"
+        out_path.unlink(missing_ok=True)
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper()
+        with out_path.open("w", encoding="utf-8") as out:
+            info = os.fstat(out.fileno())
+            with (
+                patch.dict(os.environ, {"JOURNAL_STREAM": f"{info.st_dev}:{info.st_ino}"}),
+                redirect_stdout(out),
+            ):
+                rc = run_watch(
+                    self._args(),
+                    Config(min_memory_used_percent=80),
+                    notifier=notifier,
+                    stopper=stopper,
+                    now=lambda: 3000.0,
+                )
+        self.assertEqual(rc, 0)
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(stopper.calls, [])
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original_ignored)
+        lines = out_path.read_text(encoding="utf-8").splitlines()
+        self.assertTrue(any(line.startswith("<5>idle-clones  ") for line in lines), lines)
+        self.assertIn("<6>memory used 50.0% below 80%, will ask again", lines)
+
+        # CLI watch loads min_memory_used_percent from config.toml.
+        cfg_path = self.root / "config" / "ramcleaner" / "config.toml"
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text("min_memory_used_percent = 80\n", encoding="utf-8")
+        watch_argv = [
+            "watch",
+            "--interval",
+            "0",
+            "--proc-root",
+            str(self.proc_root),
+            "--cgroup-root",
+            str(self.cgroup_root),
+            "--history-file",
+            str(self.history_file),
+        ]
+        self.history_file.unlink(missing_ok=True)
+        self.ignored_file.write_text(original_ignored, encoding="utf-8")
+        notifier = _FakeNotifier("later")
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.NotifySend", return_value=notifier),
+            redirect_stdout(stdout),
+        ):
+            rc = main(watch_argv)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(load_history(self.history_file)), 1)
+        self.assertEqual(notifier.asked, [])
+        self.assertEqual(notifier.informed, [])
+        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original_ignored)
+        self.assertIn("idle-clones", stdout.getvalue())
+        self.assertIn("memory used 50.0% below 80%, will ask again\n", stdout.getvalue())
+
+        meminfo_file.write_text(
+            "MemTotal:         100000 kB\nMemAvailable:      20000 kB\n",
+            encoding="utf-8",
+        )
+        self.history_file.unlink(missing_ok=True)
+        notifier = _FakeNotifier("later")
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.cli.NotifySend", return_value=notifier),
+            redirect_stdout(stdout),
+        ):
+            rc = main(watch_argv)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(notifier.asked), 1)
+        self.assertNotIn("memory used", stdout.getvalue())
 
     def test_session_locked_probe_parses_loginctl(self) -> None:
         cases = [

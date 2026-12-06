@@ -38,6 +38,7 @@ from ramcleaner.procscan import (
     clock_ticks,
     read_boot_id,
     read_memory_pressure,
+    read_memory_used_percent,
     read_uptime,
     scan_processes,
 )
@@ -422,6 +423,7 @@ def run_watch(
     session_locked: Callable[[], bool] = _session_locked,
     session_idle: Callable[[], bool] = _session_idle,
     read_memory_pressure: Callable[[str | Path], float | None] = read_memory_pressure,
+    read_memory_used_percent: Callable[[str | Path], float | None] = read_memory_used_percent,
 ) -> int:
     history_path = Path(args_like.history_file)
     if not _check_state_paths(history_path):
@@ -555,6 +557,15 @@ def run_watch(
                 print(
                     f"{_journal_prefix(_LOG_INFO)}memory pressure {pressure}% below "
                     f"{config.min_memory_pressure}%, will ask again"
+                )
+                return exit_code
+
+        if config.min_memory_used_percent > 0:
+            used_percent = read_memory_used_percent(args_like.proc_root)
+            if used_percent is not None and used_percent < config.min_memory_used_percent:
+                print(
+                    f"{_journal_prefix(_LOG_INFO)}memory used {used_percent}% below "
+                    f"{config.min_memory_used_percent}%, will ask again"
                 )
                 return exit_code
 
