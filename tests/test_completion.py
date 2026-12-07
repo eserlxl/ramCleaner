@@ -247,3 +247,39 @@ class CompletionTest(unittest.TestCase):
                     self.assertEqual(res.returncode, 0, res.stderr)
                     got = [line for line in res.stdout.splitlines() if line]
                     self.assertEqual(got, expected)
+
+    def test_bash_completion_splits_option_values_at_equals(self) -> None:
+        # bash's default COMP_WORDBREAKS splits `--opt=value` into `--opt`, `=`, `value`.
+        if shutil.which("bash") is None:
+            self.skipTest("bash is not installed")
+        bash_script = render_completion(_build_parser(), "bash")
+        cases = (
+            (["ramcleaner", "report", "--sort", "=", ""], 4, ["total", "ram", "swap", "zswap"]),
+            (["ramcleaner", "report", "--rule", "=", "g"], 4, ["growth"]),
+            (
+                ["ramcleaner", "report", "--sort", "=", "total", "--rule", ""],
+                6,
+                ["idle-clones", "zombie", "growth"],
+            ),
+            (["ramcleaner", "--proc-root", "=", "/x", "report", "--s"], 5, ["--sort"]),
+            (["ramcleaner", "report", "--sort", "="], 3, ["=total", "=ram", "=swap", "=zswap"]),
+        )
+        for words, cword, expected in cases:
+            with self.subTest(bash_words=words, cword=cword):
+                words_lit = " ".join(shlex.quote(word) for word in words)
+                driver = (
+                    f"set -eu\n{bash_script}\n"
+                    f"COMP_WORDS=({words_lit})\n"
+                    f"COMP_CWORD={cword}\n"
+                    "_ramcleaner\n"
+                    'if (( ${#COMPREPLY[@]} > 0 )); then printf "%s\\n" "${COMPREPLY[@]}"; fi\n'
+                )
+                res = subprocess.run(
+                    ["bash", "--noprofile", "--norc", "-c", driver],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+                got = [line for line in res.stdout.splitlines() if line]
+                self.assertEqual(got, expected)
