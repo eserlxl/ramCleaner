@@ -247,12 +247,12 @@ Stopping is per finding and only after approval.
   or malformed history counts as a state error (exit 1) under `--exit-findings` when `--changes` is set.
   `--details` prints the pid,
   RSS + swap size and command of each finding's processes, followed by the `stop:`, `key:` and `protect:`
-  lines. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
+  lines and, for a growth or idle-clones finding, the `limit:` line. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
   after `--rule` and `--owner`, else 0. `--json` emits a single ASCII-escaped (`ensure_ascii=True`,
   matching `ignored.json`) JSON object to `stdout` with `owners` (exact byte counters, raw cgroup path,
   measurement flags, and `held_by`), `other_users` (`users`, `uids`, `label`, `cgroup`, `total_kb`, `pids`,
   `key`, and `hidden_until`), `findings` (always including `ignore_key`, `hidden_until`, structured `stop`
-  preview, `protect` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
+  preview, `protect` snippet, `limit` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
   `history` (`recent_scans`, `required_scans`, `history_hours`), and—only when `--changes` is passed—`changes`
   (`owner_label`, `cgroup`, `pid`, `comm`, `command`, `start_kb`, `current_kb`, `delta_kb`, `first_time`, and
   `scans`); it honors `--top`, `--sort`, `--rule`, `--changes`, and `--exit-findings` identically to text
@@ -264,7 +264,7 @@ Stopping is per finding and only after approval.
   checks need 1.
 - `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--owner PATTERN] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
   (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
-  samples, and the `stop:`, `key:` and `protect:` lines, and asks again; `h` hides the finding's job from
+  samples, and the `stop:`, `key:`, `protect:` and (growth or idle-clones) `limit:` lines, and asks again; `h` hides the finding's job from
   `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
   first printing the `waiting for another ramcleaner run to finish ...` notice once and waiting if the lock is
   held, or `cannot save hide: <exc>; not hidden` on OSError, without stopping the finding) and stopping each approved finding before moving to the next.
@@ -284,7 +284,7 @@ Stopping is per finding and only after approval.
   key from the listing when it matches exactly one stored suppression. `--hide-key KEY` records a
   suppression for `KEY` in `ignored.json` under `watch.lock` (for `N` hours with `--hours N`, until the
   next reboot with `--until-reboot`, or for `ignore_for_hours` by default) without stopping a process.
-- `ramcleaner check` — first-run setup, one line each: the config path, or the config error when
+- `ramcleaner check [--notify]` — first-run setup, one line each: the config path, or the config error when
   it does not load (printing a `config:   start from <example> (copy it to <config>)` hint when
   not found and an example exists, and `config:   <name> = <value>` lines for non-default settings);
   `notify-send` and the configured `dialog` tool (`zenity` or `kdialog`) on `PATH`; whether `ramcleaner-watch.timer` is active; and, when
@@ -298,13 +298,16 @@ Stopping is per finding and only after approval.
   history); this warning never changes the exit status. When `notify-send` and `busctl` are on `PATH`, a
   `notifications:` line says whether a notification server owns or can be activated for the session
   bus name and whether it advertises the `actions` capability, without starting a daemon; this line
-  never changes the exit status. It also prints a `session:` warning when
+  never changes the exit status. With `--notify`, it shows one test popup with a finding's buttons in
+  the shell's session, waits at most 60 seconds, and prints the button used; nothing is stopped or
+  hidden, and a test popup that cannot be shown exits 1. It also prints a `session:` warning when
   a `stop_rules` or `owner_stop_rules` executable, `notify-send` or the configured `dialog` tool is not found on the systemd user session
   `PATH`, and a `timer:` warning when the timer is active but `is-enabled` is not `enabled`, so it
   is not started at next login; neither warning changes the exit status. Exits 1 when `config.toml` is invalid or
-  unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when
+  unreadable, `notify-send` is missing or lacks `--action` support, or the `--notify` test
+  notification fails, else 0, including when
   only warnings were printed.
-  Never scans processes, sends notifications, or creates state files; when the configuration
+  Never scans processes or creates state files; sends a notification only with `--notify`. When the configuration
   loaded it reads `history.json` for one `history:` line. If no usable watch scans from the current
   boot fall in the last `history_hours` hours, the line names the history path and window. Otherwise
   it gives the scan count, the last scan time, and how many more scans growth checks need, if any.
@@ -321,6 +324,8 @@ Stopping is per finding and only after approval.
   pressure, or memory-usage checks, notifications, and stops so terminal-only `report` and `clean`
   reviews can collect history without waiting on desktop popups. Otherwise it checks all three
   rules by default; pass `--rule` once for each rule to check.
+  When `config.toml` cannot be loaded, a service run without `--record-only` shows one desktop alert
+  without buttons (`ramCleaner watch cannot run`, naming the error) before exiting 2 without scanning.
   Watch turns each new finding into a desktop notification with "Stop",
   "Later", "Hide...", and "Details..." actions (`notify-send --expire-time --action`), waiting against
   a shared `ask_timeout_minutes` deadline (default 10 min). When the session is locked, history is
@@ -400,6 +405,8 @@ Stopping is per finding and only after approval.
   a SIGTERM handler that raises `SystemExit(143)`, so `notify-send` and dialog (`zenity` or `kdialog`) children are
   reaped and the interrupted ask or stop is logged before watch exits 143; the unit lists 143 in
   `SuccessExitStatus=`, so a deliberate stop still counts as a clean run.
+- `ramcleaner completion bash` prints a bash completion script generated from the CLI parser, without
+  reading `config.toml`, scanning processes or touching state files.
 
 `bin/ramcleaner` locates the package in `../lib/ramcleaner` when installed via `Makefile` or in the
 repository root when run from a checkout.

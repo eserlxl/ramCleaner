@@ -32,7 +32,7 @@ from ramcleaner.cli import (
 from ramcleaner.config import Config, load_config
 from ramcleaner.detect import format_size, is_protected
 from ramcleaner.notify import run_details_dialog
-from ramcleaner.procscan import read_boot_id, scan_processes
+from ramcleaner.procscan import Proc, read_boot_id, scan_processes
 from tests.fakeproc import build_tree, exe_id, fixture_user
 
 
@@ -777,6 +777,33 @@ class ReportTest(unittest.TestCase):
                     main([command, "--help"])
                 self.assertIn(phrase, " ".join(stdout.getvalue().split()))
                 self.assertIn(phrase, docs)
+
+    def test_docs_describe_idle_clones_limit_and_check_notify(self) -> None:
+        proc = Proc(
+            pid=10, ppid=1, state="S", comm="bun", cmdline=("/usr/bin/bun", "start.mjs"),
+            uid=os.getuid(), rss_kb=300 * 1024, swap_kb=0, cpu_ticks=0, start_ticks=100,
+            cgroup="/user.slice",
+        )
+        finding = detect_module.Finding(
+            key="idle-clones:bun", rule="idle-clones", owner_label="bun", pids=(10,),
+            rss_kb=300 * 1024, swap_kb=0, reason="idle copies of bun", procs=(proc,),
+        )
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            cli_module._print_finding_procs(finding, Config())
+        self.assertIn("\n  limit: idle_group_limits = [", stdout.getvalue())
+
+        docs_dir = Path(__file__).resolve().parents[1] / "docs"
+        reference = " ".join((docs_dir / "cli-reference.md").read_text(encoding="utf-8").split())
+        start = reference.index("Answering `d` or `details`")
+        paragraph = reference[start:reference.index("Answering `h` or `hide`", start)]
+        self.assertIn("idle-clones finding, the same ` limit: <toml>` line", paragraph)
+
+        design = (docs_dir / "design.md").read_text(encoding="utf-8")
+        for phrase in ("limit:", "`limit` snippet", "--notify", "ramcleaner completion"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, design)
+        self.assertNotIn("sends notifications, or creates state files", " ".join(design.split()))
 
     def test_report_rejects_invalid_intervals_before_scanning(self) -> None:
         maximum = min(3_153_600_000, sys.maxsize // 2)
