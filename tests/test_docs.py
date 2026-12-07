@@ -164,5 +164,29 @@ class DocLinkTest(unittest.TestCase):
         self.assertGreater(checked, 0, "no relative links found in the docs")
 
 
+class ExitStatusDocsTest(unittest.TestCase):
+    def test_exit_table_names_every_status_path(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("\n## Exit statuses\n")
+        end = reference.find("\n## ", start + 1)
+        table = reference[start:] if end == -1 else reference[start:end]
+        for phrase in (
+            "| `141` |",
+            "cannot scan processes",
+            "invalid --history-file",
+            "cannot update ignored.json",
+            "cannot save hide",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, table)
+
+        design = " ".join((REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8").split())
+        self.assertNotIn(
+            "exits 0 when nothing is approved or every approved stop leaves no survivors, "
+            "and 1 if any survivor remains",
+            design,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
