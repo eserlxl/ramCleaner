@@ -12,7 +12,7 @@ The package is on the AUR as [`ramcleaner`](https://aur.archlinux.org/packages/r
 
 1. Edit `aur/aurgen.install.yaml` when package metadata or the install messages change. Bump `__version__` in `ramcleaner/__init__.py` to the version the tag will name.
 2. In `CHANGELOG.md`, before tagging, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` for the version just bumped and add a fresh `## [Unreleased]` above it. That renamed section is the GitHub release notes.
-3. Run `make lint` and `make test`.
+3. In a fresh clone checked out at the commit to be tagged (so ignored or untracked files cannot hide a failure), run `make lint`, `make test` and `make check-package`; read each exit status directly, never through a pipe, and note the skip count in each summary. In the working tree, check that `git status --ignored` shows no new file swallowed by an ignore rule.
 4. Commit, sign the tag, and check it: `git tag -s vX.Y.Z -m "Release vX.Y.Z"`, then `git tag -v vX.Y.Z`. Push with `git push origin main --follow-tags`. `aurgen aur` takes `pkgver` from that tag.
 5. Generate the release packaging with `aurgen aur`, then test with `aurgen local` or `aurgen test`.
 6. Publish with `aurgen aur-deploy`, which copies the `PKGBUILD`, `.SRCINFO`, and the install scriptlet into the AUR clone and pushes.

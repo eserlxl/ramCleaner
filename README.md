@@ -91,11 +91,12 @@ ramcleaner ignored --hide-key "growth:('/usr/bin/foo', ('--serve',))" --hours 6
 
 ## Development
 
-Run the linter and unit test suite:
+Run the linter and unit test suite, then `make check-package`, the hermetic suite the AUR build runs:
 
 ```sh
 make lint
 make test
+make check-package
 ```
 
 ## License
