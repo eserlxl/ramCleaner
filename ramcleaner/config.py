@@ -173,6 +173,39 @@ def _parse_command_limits(
     return tuple((tuple(entry["command"]), entry[field]) for entry in val)
 
 
+# Field names an array-of-tables entry may hold even though they are also top-level keys:
+# the limit fields stay with the generic shape message, which names the expected field.
+_LIMIT_FIELDS = frozenset({"min_group_mb", "min_growth_mb"})
+
+
+def _captured_key(key: str, val: Any) -> None:
+    """Reject a top-level key that TOML placed inside the [key] or [[key]] table above it."""
+    if isinstance(val, dict):
+        for inner, entry in val.items():
+            if inner in _ALL_KEYS and not isinstance(entry, str):
+                header = f"[{key}]"
+                break
+        else:
+            return
+    elif isinstance(val, list):
+        exempt = _LIMIT_FIELDS if key in ("idle_group_limits", "growth_limits") else frozenset()
+        captured = (
+            inner
+            for item in val if isinstance(item, dict)
+            for inner in item if inner in _ALL_KEYS and inner not in exempt
+        )
+        inner = next(captured, None)
+        if inner is None:
+            return
+        header = f"[[{key}]]"
+    else:
+        return
+    raise ConfigError(
+        f"Key '{inner}' is inside the {header} table (a key written after a table header "
+        "belongs to that table); move it above the first [table] or [[table]] header"
+    )
+
+
 def load_config(path: str | Path | None = None) -> Config:
     cfg_path = _default_config_path() if path is None else Path(path)
     try:
@@ -248,11 +281,14 @@ def load_config(path: str | Path | None = None) -> Config:
                 )
             kwargs["quiet_hours"] = tuple(val)
         elif key in ("idle_group_limits", "growth_limits"):
+            _captured_key(key, val)
             field = "min_group_mb" if key == "idle_group_limits" else "min_growth_mb"
             kwargs[key] = _parse_command_limits(key, val, field)
         elif key == "stop_rules":
+            _captured_key(key, val)
             kwargs["stop_rules"] = _parse_stop_rules(val)
         elif key == "owner_stop_rules":
+            _captured_key(key, val)
             kwargs["owner_stop_rules"] = _parse_owner_stop_rules(val)
 
     return Config(**kwargs)

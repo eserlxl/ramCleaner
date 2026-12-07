@@ -283,6 +283,46 @@ class ConfigTest(unittest.TestCase):
                 with self.assertRaisesRegex(ConfigError, "stop_rules"):
                     load_config(cfg_path)
 
+    def test_key_after_table_header_names_the_table(self) -> None:
+        # A pasted protect: or limit: line below a table header belongs to that table in TOML.
+        cases = (
+            ('[stop_rules]\n"a" = "stop-a"\nprotected_commands = [["/usr/bin/foo"]]\n',
+             "protected_commands", r"\[stop_rules\]"),
+            (('[[stop_rules]]\npattern = "a"\ncommand = "stop-a"\n'
+              'growth_limits = [{command = ["foo"], min_growth_mb = 1}]\n'),
+             "growth_limits", r"\[\[stop_rules\]\]"),
+            # Limit fields are exempt only inside the limit tables that own them.
+            ('[[stop_rules]]\npattern = "a"\ncommand = "stop-a"\nmin_group_mb = 2048\n',
+             "min_group_mb", r"\[\[stop_rules\]\]"),
+            ('[owner_stop_rules]\n"app.service" = "stop-a"\nprotected = ["foo"]\n',
+             "protected", r"\[owner_stop_rules\]"),
+            (('[[owner_stop_rules]]\nowner = "app.service"\ncommand = "stop-a"\n'
+              'protected = ["foo"]\n'),
+             "protected", r"\[\[owner_stop_rules\]\]"),
+            (('[[growth_limits]]\ncommand = ["java"]\nmin_growth_mb = 1\n'
+              'protected_commands = [["/usr/bin/foo"]]\n'),
+             "protected_commands", r"\[\[growth_limits\]\]"),
+            (('[[idle_group_limits]]\ncommand = ["bun"]\nmin_group_mb = 1\n'
+              'protected = ["foo"]\n'),
+             "protected", r"\[\[idle_group_limits\]\]"),
+        )
+        for text, inner, table in cases:
+            with self.subTest(inner=inner, table=table), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(
+                    ConfigError,
+                    rf"^Key '{inner}' is inside the {table} table \(a key written after a "
+                    r"table header belongs to that table\); move it above the first "
+                    r"\[table\] or \[\[table\]\] header$",
+                ):
+                    load_config(cfg_path)
+        # A string value under [stop_rules] is a pattern, even when it spells a key name.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text('[stop_rules]\n"min_clones" = "stop-x"\n', encoding="utf-8")
+            self.assertEqual(load_config(cfg_path).stop_rules, (("min_clones", "stop-x"),))
+
     def test_invalid_toml_raises_config_error(self) -> None:
         for raw in (b"min_clones = \n", b"\xff"):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
