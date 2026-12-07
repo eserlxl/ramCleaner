@@ -17,7 +17,7 @@ from unittest.mock import patch
 import ramcleaner
 import ramcleaner.cli
 from ramcleaner.actions import StopResult, run_approved_stop
-from ramcleaner.config import Config, load_config
+from ramcleaner.config import _DIALOG_TOOLS, Config, load_config
 from ramcleaner.detect import Finding, detect
 from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
@@ -741,6 +741,16 @@ class PackageVersionTest(unittest.TestCase):
         text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")
         package = text.split("\npackage:\n", 1)[1]
         self.assertRegex(package, r"(?m)^  source: 'signed-tag'$")
+
+    def test_aurgen_optdepends_name_every_dialog_tool(self) -> None:
+        text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")
+        package = text.split("\npackage:\n", 1)[1]
+        block = re.search(r"(?m)^  optdepends:\n((?:    - .*\n)+)", package)
+        self.assertIsNotNone(block, "missing package optdepends list")
+        names = set(re.findall(r"(?m)^    - '([^:']+): ", block[1]))
+        self.assertTrue(_DIALOG_TOOLS)
+        for tool in sorted(_DIALOG_TOOLS):
+            self.assertIn(tool, names)
 
     def test_package_compiles_all_optimization_levels(self) -> None:
         text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")

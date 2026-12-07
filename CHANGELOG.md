@@ -88,6 +88,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The AUR package lists `kdialog` as an optional dependency beside `zenity`, so a KDE Plasma or LXQt user installing with pacman is told about the native tool behind `dialog = "kdialog"` (the Hide duration menu and Details checklist of `ramcleaner watch`). Before, only `zenity` was offered, and without either tool **Hide...** fell back to the dismissal duration and **Details...** stopped nothing.
 - Under `clean --force`, the follow-up prompt after a stop rule left survivors now reads `Send SIGTERM, then SIGKILL after <term_timeout> s, to the N still running? [y/N]`, naming the SIGKILL that answer sends.
 - A zombie whose parent is stopped (Ctrl-Z, state `T`) or traced by a debugger (`t`) is no longer reported, since the parent reaps it once resumed.
 - `clean`'s `h` answer, `ignored --hide-key` and `ignored --clear` keep an unparsable `ignored.json` as `ignored.json.corrupt` before rewriting it, instead of silently replacing it.
