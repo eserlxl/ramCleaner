@@ -2432,6 +2432,106 @@ class CheckTest(unittest.TestCase):
             self.assertNotIn("not found on the systemd user session PATH", out)
             self.assertNotIn(("codex", "/opt/session"), self.which_calls)
 
+    def test_kdialog_config_checks_shell_display_and_session_path(self) -> None:
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text('dialog = "kdialog"\n', encoding="utf-8")
+        session_env = (
+            f"DISPLAY=:0\nPATH=/opt/session\n"
+            f"XDG_CONFIG_HOME={self.root / 'config'}\n"
+            f"XDG_STATE_HOME={self.root / 'state'}\n"
+        )
+
+        with self.subTest("kdialog present even without zenity"):
+            self.which_calls.clear()
+            rc, out = self._check(missing=("zenity",), environment=session_env)
+            self.assertEqual(rc, 0)
+            self.assertIn("config:   dialog = 'kdialog'\n", out)
+            self.assertIn("kdialog: /usr/bin/kdialog\n", out)
+            self.assertNotIn("zenity:", out)
+            self.assertNotIn(("zenity", None), self.which_calls)
+            self.assertIn(("kdialog", "/opt/session"), self.which_calls)
+            self.assertNotIn(("zenity", "/opt/session"), self.which_calls)
+
+        with self.subTest("kdialog missing on shell PATH only warns and skips display warning"):
+            self.which_calls.clear()
+            rc, out = self._check(
+                missing=("kdialog",),
+                environment=(
+                    f"PATH=/opt/session\n"
+                    f"XDG_CONFIG_HOME={self.root / 'config'}\n"
+                    f"XDG_STATE_HOME={self.root / 'state'}\n"
+                ),
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn(
+                "kdialog: missing (warning: Hide... falls back to the dismissal duration, "
+                "Details... is unavailable)\n",
+                out,
+            )
+            self.assertNotIn("display:", out)
+            self.assertNotIn("session: kdialog", out)
+
+        with self.subTest("kdialog present without display in systemd session warns"):
+            self.which_calls.clear()
+            rc, out = self._check(
+                environment=(
+                    f"PATH=/opt/session\n"
+                    f"XDG_CONFIG_HOME={self.root / 'config'}\n"
+                    f"XDG_STATE_HOME={self.root / 'state'}\n"
+                ),
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("kdialog: /usr/bin/kdialog\n", out)
+            self.assertIn("display: none in the systemd user session (warning:", out)
+
+        with self.subTest("kdialog missing only on systemd session PATH warns"):
+            self.which_calls.clear()
+            rc, out = self._check(session_missing=("kdialog",), environment=session_env)
+            self.assertEqual(rc, 0)
+            self.assertIn("kdialog: /usr/bin/kdialog\n", out)
+            self.assertIn(
+                "session: kdialog not found on the systemd user session PATH "
+                "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+                out,
+            )
+            self.assertIn(("kdialog", "/opt/session"), self.which_calls)
+
+        with self.subTest("separate timer config selects kdialog on session PATH"):
+            self.which_calls.clear()
+            self.config_file.unlink(missing_ok=True)
+            timer_config_home = self.root / "timer-config"
+            timer_file = timer_config_home / "ramcleaner" / "config.toml"
+            timer_file.parent.mkdir(parents=True, exist_ok=True)
+            timer_file.write_text('dialog = "kdialog"\n', encoding="utf-8")
+            rc, out = self._check(
+                missing=("zenity",),
+                session_missing=("kdialog",),
+                environment=(
+                    f"DISPLAY=:0\nPATH=/opt/session\n"
+                    f"XDG_CONFIG_HOME={timer_config_home}\n"
+                    f"XDG_STATE_HOME={self.root / 'state'}\n"
+                ),
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn("zenity: missing (warning:", out)
+            self.assertIn(
+                "session: kdialog not found on the systemd user session PATH "
+                "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+                out,
+            )
+            self.assertIn(("kdialog", "/opt/session"), self.which_calls)
+            self.assertNotIn(("zenity", "/opt/session"), self.which_calls)
+
+        with self.subTest("invalid dialog config falls back to checking zenity"):
+            self.which_calls.clear()
+            self.config_file.write_text('dialog = "yad"\n', encoding="utf-8")
+            rc, out = self._check(environment=session_env)
+            self.assertEqual(rc, 1)
+            self.assertIn("config: error:", out)
+            self.assertIn("zenity: /usr/bin/zenity\n", out)
+            self.assertIn(("zenity", None), self.which_calls)
+            self.assertNotIn(("kdialog", None), self.which_calls)
+
 
 class CheckConfigValuesTest(unittest.TestCase):
     def setUp(self) -> None:

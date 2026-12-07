@@ -69,6 +69,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.term_timeout, 10)
             self.assertEqual(cfg.ignore_for_hours, 24)
             self.assertEqual(cfg.ask_timeout_minutes, 10)
+            self.assertEqual(cfg.dialog, "zenity")
             self.assertEqual(cfg.other_users_min_mb, 512)
             self.assertEqual(cfg.min_memory_pressure, 0)
             self.assertEqual(cfg.min_memory_used_percent, 0)
@@ -445,6 +446,22 @@ class ConfigTest(unittest.TestCase):
             cfg_path.write_text('defer_when_idle = "false"\n', encoding="utf-8")
             with self.assertRaisesRegex(ConfigError, "defer_when_idle"):
                 load_config(cfg_path)
+
+    def test_dialog_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value in ("zenity", "kdialog"):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f'dialog = "{value}"\n', encoding="utf-8")
+                    self.assertEqual(load_config(cfg_path).dialog, value)
+            for value in (
+                '""', '"yad"', '"ZENITY"', '"KDialog"', '"kdialog "',
+                "1", "true", "false", "[]", '["kdialog"]', "{}",
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"dialog = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "dialog"):
+                        load_config(cfg_path)
 
     def test_valid_stop_rules_shapes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

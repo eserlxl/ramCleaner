@@ -43,9 +43,10 @@ _INT_MAXIMUMS = {
 }
 _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify", "defer_when_idle"})
+_DIALOG_TOOLS = frozenset({"zenity", "kdialog"})
 _ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {
-    "protected", "protected_commands", "stop_rules", "quiet_hours", "idle_group_limits",
-    "growth_limits",
+    "dialog", "protected", "protected_commands", "stop_rules", "quiet_hours",
+    "idle_group_limits", "growth_limits",
 }
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -60,6 +61,7 @@ class Config:
     term_timeout: int = 10
     ignore_for_hours: int = 24
     ask_timeout_minutes: int = 10
+    dialog: str = "zenity"
     other_users_min_mb: int = 512
     min_memory_pressure: int = 0
     min_memory_used_percent: int = 0
@@ -187,6 +189,10 @@ def load_config(path: str | Path | None = None) -> Config:
             if not isinstance(val, bool):
                 raise ConfigError(f"Expected boolean for key '{key}'")
             kwargs[key] = val
+        elif key == "dialog":
+            if not isinstance(val, str) or val not in _DIALOG_TOOLS:
+                raise ConfigError('Expected "zenity" or "kdialog" for key \'dialog\'')
+            kwargs["dialog"] = val
         elif key == "protected":
             if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
                 raise ConfigError("Expected list of strings for key 'protected'")

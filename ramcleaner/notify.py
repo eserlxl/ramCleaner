@@ -21,6 +21,12 @@ _POPUP_DRAIN_GRACE_S = 0.01
 _UNTIL_REBOOT = "Until reboot"
 _HIDE_HOURS = {"1 hour": 1, "6 hours": 6, "24 hours": 24}
 _HIDE_CHOICES = (*_HIDE_HOURS, _UNTIL_REBOOT)
+_ZENITY_DISPLAY_ERRORS = ("cannot open display", "failed to open display")
+_KDIALOG_DISPLAY_ERRORS = (
+    "could not connect to display",
+    "cannot connect to x server",
+    "failed to create wl_display",
+)
 
 
 def _collect_popup_stdout(proc: subprocess.Popen[str], deadline: float) -> str:
@@ -91,26 +97,39 @@ def run_hide_dialog(
     finding: Finding,
     remaining_s: float,
     runner: Callable[[Sequence[str], float], subprocess.CompletedProcess[str]] | None = None,
+    dialog: str = "zenity",
 ) -> tuple[str, str | None]:
     seconds = int(remaining_s)
     # zenity treats --timeout=0 as no timeout and would outlive the ask deadline.
     if seconds < 1:
         return "timeout", None
-    # zenity renders --text as Pango markup; a cgroup label must stay literal.
-    text = html.escape(
+    plain = (
         f"Hide {finding.owner_label} "
-        f"({format_size(finding.rss_kb + finding.swap_kb)}) for:",
-        quote=False,
+        f"({format_size(finding.rss_kb + finding.swap_kb)}) for:"
     )
-    argv = [
-        "zenity",
-        "--forms",
-        "--title=ramCleaner",
-        f"--text={text}",
-        "--add-combo=Hide for",
-        "--combo-values=" + "|".join(_HIDE_CHOICES),
-        f"--timeout={seconds}",
-    ]
+    escaped = html.escape(plain, quote=False)
+    if dialog == "kdialog":
+        # Wrap in <qt> so Qt parses the escaped text consistently and keeps labels literal.
+        argv = [
+            "kdialog",
+            "--title",
+            "ramCleaner",
+            "--combobox",
+            f"<qt>{escaped}</qt>",
+            "--",
+            *_HIDE_CHOICES,
+        ]
+    else:
+        # zenity renders --text as Pango markup; a cgroup label must stay literal.
+        argv = [
+            "zenity",
+            "--forms",
+            "--title=ramCleaner",
+            f"--text={escaped}",
+            "--add-combo=Hide for",
+            "--combo-values=" + "|".join(_HIDE_CHOICES),
+            f"--timeout={seconds}",
+        ]
     try:
         completed = (runner if runner is not None else _spawn_dialog)(argv, remaining_s)
     except subprocess.TimeoutExpired:
@@ -118,16 +137,31 @@ def run_hide_dialog(
     except OSError as exc:
         return (
             "fallback",
-            f"Warning: zenity unavailable, hiding for the default duration: {exc}",
+            f"Warning: {dialog} unavailable, hiding for the default duration: {exc}",
         )
     if completed.returncode == 0:
         choice = (completed.stdout or "").strip()
         if choice in _HIDE_CHOICES:
             return choice, None
         return "cancel", None
+    if dialog == "kdialog":
+        diagnostic = (completed.stderr or "").lower()
+        if any(marker in diagnostic for marker in _KDIALOG_DISPLAY_ERRORS):
+            return (
+                "fallback",
+                "Warning: kdialog cannot open display, hiding for the default duration",
+            )
+        if completed.returncode == 1:
+            return "cancel", None
+        # Without a reachable display kdialog may abort with SIGABRT (-6) and empty stderr.
+        warning = (
+            f"Warning: kdialog exited with status {completed.returncode}, "
+            "hiding for the default duration"
+        )
+        return "fallback", warning
     if completed.returncode == 1:
         diagnostic = (completed.stderr or "").lower()
-        if "cannot open display" in diagnostic or "failed to open display" in diagnostic:
+        if any(marker in diagnostic for marker in _ZENITY_DISPLAY_ERRORS):
             return (
                 "fallback",
                 "Warning: zenity cannot open display, hiding for the default duration",
@@ -160,12 +194,13 @@ def run_details_dialog(
     findings: Sequence[Finding],
     remaining_s: float,
     runner: Callable[[Sequence[str], float], subprocess.CompletedProcess[str]] | None = None,
+    dialog: str = "zenity",
 ) -> tuple[set[str] | None, str | None]:
     seconds = int(remaining_s)
     # zenity treats --timeout=0 as no timeout and would outlive the ask deadline.
     if seconds < 1:
         return None, None
-    # Only --text is Pango markup. Checklist cells are plain, so escape the text
+    # Only the prompt text is markup. Checklist entries are plain, so escape the text
     # and leave owner labels and reasons literal.
     lines = ["Select processes to stop"]
     stoppable: list[Finding] = []
@@ -177,47 +212,73 @@ def run_details_dialog(
             )
         else:
             stoppable.append(finding)
-    text = html.escape("\n".join(lines), quote=False)
-    argv = [
-        "zenity",
-        "--list",
-        "--checklist",
-        "--title=ramCleaner",
-        f"--text={text}",
-        "--column=Stop",
-        "--column=#",
-        "--column=Owner",
-        "--column=Size",
-        "--column=PIDs",
-        "--column=Reason",
-        "--hide-column=2",
-        "--print-column=2",
-        "--separator=|",
-        "--width=800",
-        "--height=400",
-        f"--timeout={seconds}",
-        "--",
-    ]
-    for index, finding in enumerate(stoppable, start=1):
-        argv.extend(
-            [
-                "FALSE",
-                str(index),
-                finding.owner_label,
-                format_size(finding.rss_kb + finding.swap_kb),
-                ", ".join(str(pid) for pid in finding.pids),
-                finding.reason,
-            ]
-        )
+    joined_lines = "\n".join(lines)
+    if dialog == "kdialog":
+        escaped = html.escape(joined_lines, quote=False).replace("\n", "<br>")
+        argv = [
+            "kdialog",
+            "--title",
+            "ramCleaner",
+            "--separate-output",
+            "--checklist",
+            f"<qt>{escaped}</qt>",
+            "--",
+        ]
+        for index, finding in enumerate(stoppable, start=1):
+            reason = " — ".join(part for part in finding.reason.splitlines() if part)
+            pids = ", ".join(str(pid) for pid in finding.pids)
+            size = format_size(finding.rss_kb + finding.swap_kb)
+            label = f"{finding.owner_label} ({size}, PIDs: {pids})"
+            if reason:
+                label = f"{label} — {reason}"
+            argv.extend([str(index), label, "off"])
+    else:
+        text = html.escape(joined_lines, quote=False)
+        argv = [
+            "zenity",
+            "--list",
+            "--checklist",
+            "--title=ramCleaner",
+            f"--text={text}",
+            "--column=Stop",
+            "--column=#",
+            "--column=Owner",
+            "--column=Size",
+            "--column=PIDs",
+            "--column=Reason",
+            "--hide-column=2",
+            "--print-column=2",
+            "--separator=|",
+            "--width=800",
+            "--height=400",
+            f"--timeout={seconds}",
+            "--",
+        ]
+        for index, finding in enumerate(stoppable, start=1):
+            argv.extend(
+                [
+                    "FALSE",
+                    str(index),
+                    finding.owner_label,
+                    format_size(finding.rss_kb + finding.swap_kb),
+                    ", ".join(str(pid) for pid in finding.pids),
+                    finding.reason,
+                ]
+            )
     try:
         completed = (runner if runner is not None else _spawn_dialog)(argv, remaining_s)
     except subprocess.TimeoutExpired:
         return None, None
     except OSError as exc:
-        return None, f"Warning: zenity unavailable, Details stopped nothing: {exc}"
+        return None, f"Warning: {dialog} unavailable, Details stopped nothing: {exc}"
     if completed.returncode == 0:
+        parts = (
+            (completed.stdout or "").splitlines()
+            if dialog == "kdialog"
+            else (completed.stdout or "").split("|")
+        )
         selected: set[str] = set()
-        for part in (completed.stdout or "").split("|"):
+        for part in parts:
             token = part.strip()
             if not token:
                 continue
@@ -229,6 +290,20 @@ def run_details_dialog(
                 continue
             selected.add(stoppable[index - 1].key)
         return selected, None
+    if dialog == "kdialog":
+        diagnostic = (completed.stderr or "").lower()
+        if any(marker in diagnostic for marker in _KDIALOG_DISPLAY_ERRORS):
+            return (
+                None,
+                "Warning: kdialog cannot open display, Details stopped nothing",
+            )
+        if completed.returncode == 1:
+            return None, None
+        warning = (
+            f"Warning: kdialog exited with status {completed.returncode}, "
+            "Details stopped nothing"
+        )
+        return None, warning
     if completed.returncode in (1, 5):
         return None, None
     warning = (
@@ -257,8 +332,10 @@ class NotifySend:
         dialog_runner: (
             Callable[[Sequence[str], float], subprocess.CompletedProcess[str]] | None
         ) = None,
+        dialog: str = "zenity",
     ) -> None:
         self._dialog_runner = dialog_runner
+        self._dialog = dialog
 
     def ask(
         self,
@@ -355,6 +432,7 @@ class NotifySend:
                                 finding,
                                 max(0.0, deadline - time.monotonic()),
                                 self._dialog_runner,
+                                dialog=self._dialog,
                             )
                             answers[key] = token
                             if on_hide is not None and token in _HIDE_CHOICES:
@@ -366,6 +444,7 @@ class NotifySend:
                                 findings,
                                 max(0.0, deadline - time.monotonic()),
                                 self._dialog_runner,
+                                dialog=self._dialog,
                             )
                             if details_warning is not None and dialog_warning is None:
                                 dialog_warning = details_warning

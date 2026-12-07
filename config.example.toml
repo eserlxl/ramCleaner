@@ -30,6 +30,9 @@
 # Minutes ramcleaner watch waits for notification actions.
 # ask_timeout_minutes = 10
 
+# Dialog tool for watch Hide... and Details... prompts ("zenity" or "kdialog").
+# dialog = "zenity"
+
 # Minimum RSS and swap in MiB before another user's owner is reported.
 # other_users_min_mb = 512
 

@@ -731,12 +731,13 @@ def _check_setup(
         print("notify-send: missing (required: watch cannot show notifications)")
         failed = True
 
-    zenity = which("zenity")
-    if zenity:
-        print(f"zenity: {_escape_unprintable(zenity)}")
+    dialog_name = config.dialog if config is not None else "zenity"
+    dialog = which(dialog_name)
+    if dialog:
+        print(f"{dialog_name}: {_escape_unprintable(dialog)}")
     else:
         print(
-            "zenity: missing (warning: Hide... falls back to the dismissal duration, "
+            f"{dialog_name}: missing (warning: Hide... falls back to the dismissal duration, "
             "Details... is unavailable)"
         )
 
@@ -747,7 +748,7 @@ def _check_setup(
         service, service_error = _service_properties(run)
         timer_config = config
         if session is not None:
-            if zenity and not (session.get("DISPLAY") or session.get("WAYLAND_DISPLAY")):
+            if dialog and not (session.get("DISPLAY") or session.get("WAYLAND_DISPLAY")):
                 print(
                     "display: none in the systemd user session (warning: Hide... "
                     "falls back to the dismissal duration and Details... is "
@@ -770,7 +771,7 @@ def _check_setup(
             if "PATH" in session:
                 directory = service.get("WorkingDirectory", "") if service_error is None else None
                 session_notify_send = _check_session_executables(
-                    session, directory, timer_config, notify_send, zenity, which
+                    session, directory, timer_config, notify_send, dialog_name, dialog, which
                 )
                 if session_notify_send and not _same_executable(notify_send, session_notify_send):
                     check_notify_actions(session_notify_send, "session: notify-send")
@@ -903,7 +904,8 @@ def _check_session_executables(
     working_directory: str | None,
     config: Config | None,
     notify_send: str | None,
-    zenity: str | None,
+    shell_dialog_name: str,
+    shell_dialog: str | None,
     which,
 ) -> str | None:
     """Check the session PATH and return its notify-send executable when found."""
@@ -949,8 +951,9 @@ def _check_session_executables(
             if tokens:
                 check(tokens[0])
     session_notify_send = check("notify-send") if notify_send else None
-    if zenity:
-        check("zenity")
+    session_dialog = config.dialog if config is not None else shell_dialog_name
+    if session_dialog != shell_dialog_name or shell_dialog:
+        check(session_dialog)
     return session_notify_send
 
 
@@ -1299,7 +1302,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 return run_watch(
                     args,
                     config,
-                    notifier=None if args.record_only else NotifySend(),
+                    notifier=None if args.record_only else NotifySend(dialog=config.dialog),
                 )
 
         snapshot = read_history_snapshot(args.history_file)

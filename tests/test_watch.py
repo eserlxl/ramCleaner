@@ -5317,5 +5317,400 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(created[1].communicate.call_count, 2)
 
 
+class KdialogTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        environment = patch.dict(
+            os.environ,
+            {
+                "HOME": str(self.root / "home"),
+                "XDG_CONFIG_HOME": str(self.root / "config"),
+                "XDG_STATE_HOME": str(self.root / "state"),
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _finding(
+        self,
+        key: str = "k1",
+        pids: tuple[int, ...] = (10, 11),
+        owner_label: str = "<b>yakuake</b>",
+        rss_kb: int = 512 * 1024,
+        swap_kb: int = 256 * 1024,
+        rule: str = "idle-clones",
+        reason: str = "4 idle copies of bun",
+    ) -> Finding:
+        return Finding(
+            key=key,
+            rule=rule,
+            owner_label=owner_label,
+            pids=pids,
+            rss_kb=rss_kb,
+            swap_kb=swap_kb,
+            reason=reason,
+        )
+
+    def test_kdialog_hide_and_details_dialogs(self) -> None:
+        finding = self._finding()
+
+        # Hide selection via NotifySend(dialog="kdialog") under remaining ask deadline.
+        seen_hide: dict[str, object] = {}
+        on_hide_calls: list[tuple[Finding, str]] = []
+
+        def fake_hide_popen(argv, *, stdout=None, text=None):
+            return _FakePopen(argv, stdout_text="hide\n")
+
+        def hide_select_runner(argv, timeout_s):
+            seen_hide["argv"] = list(argv)
+            seen_hide["timeout_s"] = timeout_s
+            return subprocess.CompletedProcess(argv, 0, "6 hours\n", "")
+
+        ticks = iter([100.0, 250.0, 400.0])
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_hide_popen),
+            patch("ramcleaner.notify.time.monotonic", side_effect=lambda: next(ticks)),
+        ):
+            answers = NotifySend(dialog_runner=hide_select_runner, dialog="kdialog").ask(
+                [finding],
+                600,
+                on_hide=lambda f, choice: on_hide_calls.append((f, choice)),
+            )
+
+        self.assertEqual(answers, {"k1": "6 hours"})
+        self.assertEqual(on_hide_calls, [(finding, "6 hours")])
+        self.assertEqual(seen_hide["timeout_s"], 300.0)
+        self.assertEqual(
+            seen_hide["argv"],
+            [
+                "kdialog",
+                "--title",
+                "ramCleaner",
+                "--combobox",
+                "<qt>Hide &lt;b&gt;yakuake&lt;/b&gt; (768 MiB) for:</qt>",
+                "--",
+                "1 hour",
+                "6 hours",
+                "24 hours",
+                "Until reboot",
+            ],
+        )
+
+        # Hide cancel, display error, signal death (-6 with empty stderr), and other exit codes.
+        hide_display_fallback = (
+            "fallback",
+            "Warning: kdialog cannot open display, hiding for the default duration",
+        )
+        for label, rc, stdout_text, stderr_text, expected in (
+            ("empty-ok", 0, "", "", ("cancel", None)),
+            ("unknown-choice", 0, "forever\n", "", ("cancel", None)),
+            ("cancel", 1, "", "", ("cancel", None)),
+            ("cancel-unrelated-stderr", 1, "", "kf.notifications: unrelated\n", ("cancel", None)),
+            (
+                "display-qt-xcb",
+                1,
+                "",
+                "qt.qpa.xcb: could not connect to display :99\n",
+                hide_display_fallback,
+            ),
+            (
+                "display-x-server",
+                1,
+                "",
+                "kdialog: cannot connect to X server :99\n",
+                hide_display_fallback,
+            ),
+            (
+                "display-wayland",
+                1,
+                "",
+                "Failed to create wl_display\n",
+                hide_display_fallback,
+            ),
+            (
+                "sigabrt-empty-stderr",
+                -6,
+                "",
+                "",
+                ("fallback", "Warning: kdialog exited with status -6, hiding for the default duration"),
+            ),
+            (
+                "sigabrt-with-display-hint",
+                -6,
+                "",
+                "qt.qpa.xcb: could not connect to display :99\n",
+                hide_display_fallback,
+            ),
+            (
+                "status-2",
+                2,
+                "",
+                "",
+                ("fallback", "Warning: kdialog exited with status 2, hiding for the default duration"),
+            ),
+            (
+                "status-5",
+                5,
+                "",
+                "",
+                ("fallback", "Warning: kdialog exited with status 5, hiding for the default duration"),
+            ),
+        ):
+            with self.subTest(hide_case=label):
+
+                def runner(
+                    argv,
+                    timeout_s,
+                    rc=rc,
+                    stdout_text=stdout_text,
+                    stderr_text=stderr_text,
+                ):
+                    return subprocess.CompletedProcess(argv, rc, stdout_text, stderr_text)
+
+                self.assertEqual(
+                    run_hide_dialog(finding, 5.0, runner, dialog="kdialog"),
+                    expected,
+                )
+
+        # Hide OSError / missing display fallback.
+        def missing_kdialog(argv, timeout_s):
+            raise FileNotFoundError("no kdialog")
+
+        self.assertEqual(
+            run_hide_dialog(finding, 5.0, missing_kdialog, dialog="kdialog"),
+            ("fallback", "Warning: kdialog unavailable, hiding for the default duration: no kdialog"),
+        )
+        environ_no_display = {
+            k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")
+        }
+        with (
+            patch.dict(os.environ, environ_no_display, clear=True),
+            patch("ramcleaner.notify.subprocess.Popen") as popen,
+        ):
+            self.assertEqual(
+                run_hide_dialog(finding, 5.0, dialog="kdialog"),
+                ("fallback", "Warning: kdialog unavailable, hiding for the default duration: no display"),
+            )
+            popen.assert_not_called()
+
+        # Hide timeout: < 1s does not spawn, runner timeout, and _spawn_dialog kill/reap.
+        def fail_if_started(argv, timeout_s):
+            raise AssertionError("kdialog started")
+
+        self.assertEqual(
+            run_hide_dialog(finding, 0.4, fail_if_started, dialog="kdialog"),
+            ("timeout", None),
+        )
+
+        def timeout_runner(argv, timeout_s):
+            raise subprocess.TimeoutExpired(argv, timeout_s)
+
+        self.assertEqual(
+            run_hide_dialog(finding, 5.0, timeout_runner, dialog="kdialog"),
+            ("timeout", None),
+        )
+        timed_out_procs: list[_FakePopen] = []
+
+        def fake_timeout_spawn(argv, *, stdout=None, stderr=None, text=None):
+            proc = _FakePopen(argv, expire_on_first_communicate=True)
+            timed_out_procs.append(proc)
+            return proc
+
+        with (
+            patch.dict(os.environ, {"WAYLAND_DISPLAY": "wayland-test"}),
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_timeout_spawn),
+        ):
+            self.assertEqual(
+                run_hide_dialog(finding, 5.0, dialog="kdialog"),
+                ("timeout", None),
+            )
+        self.assertEqual(len(timed_out_procs), 1)
+        self.assertEqual(timed_out_procs[0].argv[0], "kdialog")
+        self.assertEqual(timed_out_procs[0].communicate_timeouts[0], 5.0)
+        self.assertTrue(timed_out_procs[0].killed)
+        self.assertTrue(timed_out_procs[0].reaped)
+
+        # Details multi-select, multi-line reason joining, and other-user info text.
+        other = self._finding(
+            key="other",
+            pids=(20,),
+            owner_label="<b>&",
+            rss_kb=600 * 1024,
+            swap_kb=0,
+            rule="other-user",
+            reason="information only, not stopped",
+        )
+        alpha = self._finding(
+            key="k-alpha",
+            pids=(10, 11),
+            owner_label="<b>alpha</b>",
+            rss_kb=512 * 1024,
+            swap_kb=256 * 1024,
+            reason="Stop rule: runs 'codex stop'\n4 idle copies of bun",
+        )
+        bravo = self._finding(
+            key="k-bravo",
+            pids=(12,),
+            owner_label="bravo",
+            rss_kb=640 * 1024,
+            swap_kb=0,
+            rule="growth",
+            reason="python3 export.py — grew by 512 MiB",
+        )
+        charlie = self._finding(
+            key="k-charlie",
+            pids=(13,),
+            owner_label="charlie",
+            rss_kb=128 * 1024,
+            swap_kb=0,
+            rule="zombie",
+            reason="Parent 13 does not reap",
+        )
+        created_popups: list[_FakePopen] = []
+        seen_details: list[list[str]] = []
+
+        def fake_details_popen(argv, *, stdout=None, text=None):
+            idx = len(created_popups)
+            if idx == 0:
+                proc = _FakePopen(argv, stdout_text="\n")
+            elif idx == 1:
+                proc = _FakePopen(argv, stdout_text="details\n")
+            elif idx == 2:
+                proc = _FakePopen(argv, stdout_text="later\n")
+            else:
+                proc = _FakePopen(argv, stdout_text="later\n", finish_at=float("inf"))
+            created_popups.append(proc)
+            return proc
+
+        def details_select_runner(argv, timeout_s):
+            seen_details.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "1\n3\n99\nnope\n", "")
+
+        with (
+            patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_details_popen),
+            patch("ramcleaner.notify.time.monotonic", return_value=100.0),
+        ):
+            answers = NotifySend(dialog_runner=details_select_runner, dialog="kdialog").ask(
+                [other, alpha, bravo, charlie],
+                30,
+            )
+
+        self.assertEqual(
+            answers,
+            {"other": "", "k-alpha": "stop", "k-bravo": "later", "k-charlie": "stop"},
+        )
+        self.assertTrue(created_popups[3].killed)
+        self.assertTrue(created_popups[3].reaped)
+        self.assertEqual(len(seen_details), 1)
+        self.assertEqual(
+            seen_details[0],
+            [
+                "kdialog",
+                "--title",
+                "ramCleaner",
+                "--separate-output",
+                "--checklist",
+                (
+                    "<qt>Select processes to stop<br>"
+                    "&lt;b&gt;&amp; 600 MiB (another user, information only)</qt>"
+                ),
+                "--",
+                "1",
+                "<b>alpha</b> (768 MiB, PIDs: 10, 11) — Stop rule: runs 'codex stop' — 4 idle copies of bun",
+                "off",
+                "2",
+                "bravo (640 MiB, PIDs: 12) — python3 export.py — grew by 512 MiB",
+                "off",
+                "3",
+                "charlie (128 MiB, PIDs: 13) — Parent 13 does not reap",
+                "off",
+            ],
+        )
+
+        # Details empty selection, cancel, display error, SIGABRT (-6), timeout, and OSError.
+        for label, rc, stdout_text, stderr_text, expected in (
+            ("empty-ok", 0, "", "", (set(), None)),
+            ("cancel", 1, "1\n", "", (None, None)),
+            (
+                "display-error",
+                1,
+                "",
+                "qt.qpa.xcb: could not connect to display :99\n",
+                (None, "Warning: kdialog cannot open display, Details stopped nothing"),
+            ),
+            (
+                "sigabrt-empty-stderr",
+                -6,
+                "",
+                "",
+                (None, "Warning: kdialog exited with status -6, Details stopped nothing"),
+            ),
+            (
+                "status-5",
+                5,
+                "",
+                "",
+                (None, "Warning: kdialog exited with status 5, Details stopped nothing"),
+            ),
+        ):
+            with self.subTest(details_case=label):
+
+                def runner(
+                    argv,
+                    timeout_s,
+                    rc=rc,
+                    stdout_text=stdout_text,
+                    stderr_text=stderr_text,
+                ):
+                    return subprocess.CompletedProcess(argv, rc, stdout_text, stderr_text)
+
+                self.assertEqual(
+                    run_details_dialog([alpha, bravo], 5.0, runner, dialog="kdialog"),
+                    expected,
+                )
+
+        self.assertEqual(
+            run_details_dialog([alpha], 0.4, fail_if_started, dialog="kdialog"),
+            (None, None),
+        )
+        self.assertEqual(
+            run_details_dialog([alpha], 5.0, timeout_runner, dialog="kdialog"),
+            (None, None),
+        )
+        self.assertEqual(
+            run_details_dialog([alpha], 5.0, missing_kdialog, dialog="kdialog"),
+            (None, "Warning: kdialog unavailable, Details stopped nothing: no kdialog"),
+        )
+
+        # CLI watch passes config.dialog into NotifySend.
+        proc_root, cgroup_root = build_tree(self.root / "proc-tree", [])
+        config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text('dialog = "kdialog"\n', encoding="utf-8")
+        watch_argv = [
+            "watch",
+            "--interval",
+            "0",
+            "--history-file",
+            str(self.root / "state" / "ramcleaner" / "history.json"),
+            "--proc-root",
+            str(proc_root),
+            "--cgroup-root",
+            str(cgroup_root),
+        ]
+        with (
+            patch("ramcleaner.cli.run_watch", return_value=0) as mocked_watch,
+            redirect_stdout(io.StringIO()),
+        ):
+            rc = main(watch_argv)
+        self.assertEqual(rc, 0)
+        notifier = mocked_watch.call_args.kwargs["notifier"]
+        self.assertIsInstance(notifier, NotifySend)
+        self.assertEqual(notifier._dialog, "kdialog")
+
+
 if __name__ == "__main__":
     unittest.main()
