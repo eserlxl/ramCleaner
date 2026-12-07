@@ -1,8 +1,8 @@
 # Desktop trial
 
-This guide runs ramCleaner from a git checkout and exercises the notification **Stop**, **Later**, **Hide...**, and **Details...** actions on purpose-built idle processes. It does not use a real workload and does not enable `ramcleaner-watch.timer`.
+This guide runs ramCleaner from a git checkout and exercises the notification **Stop**, **Later**, **Hide...**, and **Details...** actions on purpose-built idle processes. It then runs the `check` probe, every `check --notify` test answer, a `watch --record-only` scan, and the Hide and Details steps again with `dialog = "kdialog"`. It does not use a real workload and does not enable `ramcleaner-watch.timer`.
 
-The trial shell sets `XDG_STATE_HOME` to `$T/state`. Every ramCleaner command below passes `--history-file "$XDG_STATE_HOME/ramcleaner/history.json"`, with `ignored.json` and the scan's `watch.lock` beside it. An approved **Stop** takes `$XDG_STATE_HOME/ramcleaner/watch.lock` even with a custom history file, so `watch` reuses the trial lock and leaves your usual state directory untouched.
+The trial shell sets `XDG_STATE_HOME` to `$T/state`. Every `report`, `clean`, `watch` and `ignored` command below passes `--history-file "$XDG_STATE_HOME/ramcleaner/history.json"`, with `ignored.json` and the scan's `watch.lock` beside it. An approved **Stop** takes `$XDG_STATE_HOME/ramcleaner/watch.lock` even with a custom history file, so `watch` reuses the trial lock and leaves your usual state directory untouched. `check` takes no `--history-file`: it reads the trial history through the shell's `XDG_STATE_HOME` and writes nothing.
 
 `ramcleaner watch` needs a running notification daemon and `notify-send` with `--action` support. **Hide...** uses the configured `dialog` tool (`zenity` by default, or `kdialog`) for the duration menu; without that tool the button hides the finding for `ignore_for_hours` and prints one `Warning:` line. **Details...** uses the same tool for one checklist of the stoppable findings in that run. Requirements are listed in [installation.md](installation.md).
 
@@ -120,6 +120,104 @@ When a step does not match this guide, record:
 - The `ignored` listing before `--clear`.
 - After **Stop**, record the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence, followed by `To send SIGKILL, run ramcleaner clean --force in a terminal.` when processes survived) and whether the four PIDs were still alive. If the notification has closed, read the foreground `watch` output in the trial terminal. For a service run, look in the journal.
 - For a missing idle-clones finding, record the arguments, state, RSS, and cgroup of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
+- The `notifications:` line printed by `check` in Step 5, verbatim, or the fact that it printed none.
+- Each `notify:` line printed by `check --notify` in Steps 6 and 8, verbatim, next to the answer you gave.
+- The dialog tool used (`zenity` or `kdialog`) and whether its Hide menu and Details checklist opened.
+- The notification server name and version, for example from `busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications org.freedesktop.Notifications GetServerInformation`.
+- The tested commit, from `git rev-parse --short HEAD` in the checkout.
+
+## 5. Check probe
+
+`check` reports what a timer run would find without starting a scan. Run it in the trial shell:
+
+```sh
+./bin/ramcleaner check
+```
+
+The `config:` line names `$T/config/ramcleaner/config.toml`, and the `history:` line counts the watch scans the trial recorded (`history: N watch scans in the last H h, last at <local ISO time>`), or names the trial `history.json` when it holds none from this boot. When `notify-send` and `busctl` are both on `PATH`, one `notifications:` line describes the notification server on the session bus:
+
+- `notifications: server running`: a server owns the bus name and advertises actions, so the trial popups can show their buttons.
+- `notifications: server activatable on the session bus`: no server runs yet, but the bus can start one; the first popup starts it.
+- `notifications: no server on the session bus (warning: watch popups fail until a notification daemon runs)`: Steps 2, 3 and 6 cannot run on this desktop until a notification daemon runs.
+- `notifications: server running (warning: no actions capability; popups show no Stop, Later, Hide... or Details... buttons, and closing one hides the finding for ignore_for_hours)`: the popups show no buttons, so the button steps of this guide do not apply to this server; record the line.
+
+The trial shell overrides `XDG_CONFIG_HOME` and `XDG_STATE_HOME`, while the systemd user manager keeps your usual values, so `session: XDG_CONFIG_HOME differs` and `session: XDG_STATE_HOME differs` warnings are expected here. Do not run `systemctl --user import-environment` during the trial: it would point the timer's `watch` at the throwaway directory. `check` never scans processes or creates state files.
+
+## 6. Test notification answers
+
+`check --notify` shows one `ramCleaner test notification` popup with the same **Stop**, **Later**, **Hide...** and **Details...** buttons a finding gets, and waits at most 60 seconds for an answer. No answer is acted on: nothing is stopped or hidden, and neither `ignored.json` nor `history.json` is written. Run the command once for each answer below:
+
+```sh
+./bin/ramcleaner check --notify
+```
+
+1. Click **Stop**. Expected: `notify: test answered Stop (nothing was stopped or hidden)`.
+2. Click **Later**. Expected: `notify: test answered Later (nothing was stopped or hidden)`.
+3. Click **Hide...** and choose a duration, for example **6 hours**. Expected: `notify: test answered Hide... (<duration>) (nothing was stopped or hidden)`, with the chosen duration, for example `notify: test answered Hide... (6 hours) (nothing was stopped or hidden)`.
+4. Click **Hide...** and cancel the dialog. Expected: `notify: test answered Hide... (cancelled) (nothing was stopped or hidden)`.
+5. Click **Details...**, tick the test row and confirm. Expected: `notify: test answered Details...: selected (nothing was stopped or hidden)`.
+6. Click **Details...** and confirm with no tick. Expected: `notify: test answered Details...: none selected (nothing was stopped or hidden)`.
+7. Click the popup body, not a button, then answer the checklist. Where the server supports a default action, the body click opens **Details...** and the line is one of the two `Details...` forms above. A body click that prints no `Details...` result on a server without a default action is a divergence to record.
+8. Close the popup without clicking a button. Expected: `notify: test closed without a button (nothing was stopped or hidden)`.
+
+Other forms you may see:
+
+- `notify: no answer within 60 s (warning)`: the popup got no answer in time.
+- `notify: test answered Hide... (<dialog> unavailable) (nothing was stopped or hidden)`: the duration menu could not open, for example `Hide... (zenity unavailable)`.
+- `notify: test answered Details... (<dialog> unavailable) (nothing was stopped or hidden)`: the checklist never opened, because the dialog tool failed to start or died from a signal.
+- `notify: test notification failed (error)`: `notify-send` could not start or failed, and `check` exits `1`.
+
+## 7. Record-only scan
+
+`watch --record-only` appends one scan to `history.json` and shows no notification. Note the `history:` line of `check`, run the record-only scan, then run `check` again:
+
+```sh
+./bin/ramcleaner check
+./bin/ramcleaner watch --record-only --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+./bin/ramcleaner check
+```
+
+No popup appears and `watch` prints no finding line, even while trial sleepers are running. The second `history:` line counts one more watch scan than the first (`history: N watch scans in the last H h, last at <local ISO time>`), with a newer `last at` time, and any `; growth checks need M more` suffix asks for one scan fewer.
+
+## 8. The kdialog path
+
+This step repeats the dialog steps with `dialog = "kdialog"`. Its config lives in its own throwaway directory, derived from the setup file, so sections 2 and 3 and your real configuration stay unchanged. The setup file holds only top-level keys, so an appended top-level `dialog` line stays valid.
+
+```sh
+mkdir -p "$T"/kdialog-config/ramcleaner
+cp "$T"/config/ramcleaner/config.toml "$T"/kdialog-config/ramcleaner/config.toml
+printf '%s\n' 'dialog = "kdialog"' >> "$T"/kdialog-config/ramcleaner/config.toml
+export XDG_CONFIG_HOME="$T"/kdialog-config
+```
+
+Repeat the probe and the test notification answers of Step 6 with `kdialog`:
+
+```sh
+./bin/ramcleaner check
+./bin/ramcleaner check --notify
+```
+
+`check` now prints a `config:   dialog = 'kdialog'` value line and a `kdialog: <path>` line. When `kdialog` is not installed, `check` prints a `kdialog: missing (warning: ...)` line instead; record this step as "environment unavailable" and skip to the restore command below.
+
+Then repeat the two-group flow of Steps 2 and 3. If Step 3 stopped both groups, start them again with `start_trial_sleepers python3 - ramcleaner-trial-a` and `start_trial_sleepers python3 - ramcleaner-trial-b`, and wait until `for_trial_jobs ps -o pid=,stat=,rss= -p` shows eight rows in state `S`.
+
+```sh
+./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+```
+
+Click **Hide...** on one trial notification and choose a duration from the `kdialog` menu, and click **Later** on the other. List and clear the suppression as in Step 2:
+
+```sh
+./bin/ramcleaner ignored --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+./bin/ramcleaner ignored --clear --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
+```
+
+On the last scan, click **Details...** on either trial notification; the `kdialog` checklist lists both findings. Tick both and confirm, then check that `for_trial_jobs ps -o pid=,stat=,rss= -p` shows no remaining sleepers. Finally, restore the setup config:
+
+```sh
+export XDG_CONFIG_HOME="$T"/config
+```
 
 ## Cleanup
 

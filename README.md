@@ -75,7 +75,7 @@ ramcleaner ignored --hide-key "growth:('/usr/bin/foo', ('--serve',))" --hours 6
 | Document | Description |
 | --- | --- |
 | [docs/installation.md](docs/installation.md) | Requirements, `make` variables and targets, systemd user timer setup, and uninstall. |
-| [docs/trial.md](docs/trial.md) | Desktop trial of report, clean, and notification Stop, Later, Hide, and Details from a checkout, without the default state directory. |
+| [docs/trial.md](docs/trial.md) | Desktop trial of report, clean, notification Stop, Later, Hide, and Details, the `check` probe, `check --notify` answers, `watch --record-only`, and the `kdialog` path from a checkout, without the default state directory. |
 | [docs/configuration.md](docs/configuration.md) | `config.toml` path, all configuration keys, types, defaults, and `stop_rules` examples. |
 | [docs/cli-reference.md](docs/cli-reference.md) | Subcommands, options, state files (`history.json`, `ignored.json`, `watch.lock`), and exit statuses. |
 

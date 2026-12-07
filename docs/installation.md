@@ -66,7 +66,7 @@ or:
 python3 -m ramcleaner report
 ```
 
-The desktop trial exercises `report`, `clean`, and the notification **Stop**, **Later**, **Hide...**, and **Details...** actions. It sets a temporary `XDG_STATE_HOME` in the trial shell and points `--history-file` into its `ramcleaner` directory so approved stops use the trial's `watch.lock`. See [trial.md](trial.md).
+The desktop trial exercises `report`, `clean`, the notification **Stop**, **Later**, **Hide...**, and **Details...** actions, the `check` probe, every `check --notify` answer, a `watch --record-only` scan, and the `dialog = "kdialog"` path. It sets a temporary `XDG_STATE_HOME` in the trial shell and points `--history-file` into its `ramcleaner` directory so approved stops use the trial's `watch.lock`. See [trial.md](trial.md).
 
 ## Enable and disable the systemd user timer
 
