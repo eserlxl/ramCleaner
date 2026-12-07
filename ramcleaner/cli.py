@@ -831,7 +831,37 @@ def _check_setup(
                     else:
                         print(timer_line)
             else:
-                print(f"{timer_line} (warning: watch does not run periodically)")
+                # Only probe LoadState when the timer is not active, so an active setup
+                # makes no extra systemctl call.
+                try:
+                    loaded = run(
+                        [
+                            "systemctl", "--user", "show", "ramcleaner-watch.timer",
+                            "-p", "LoadState", "--value",
+                        ],
+                        capture_output=True,
+                        text=True,
+                        errors="replace",
+                        timeout=5,
+                        check=False,
+                    )
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    load_state = None
+                else:
+                    load_state = loaded.stdout.strip() if loaded.returncode == 0 else None
+                if load_state == "not-found":
+                    print(
+                        "timer: ramcleaner-watch.timer not found (warning: install the units "
+                        "into a systemd user unit directory with USERUNITDIR=..., then run "
+                        "systemctl --user daemon-reload)"
+                    )
+                elif load_state:
+                    print(
+                        f"{timer_line} (warning: watch does not run periodically; "
+                        "run systemctl --user enable --now ramcleaner-watch.timer)"
+                    )
+                else:
+                    print(f"{timer_line} (warning: watch does not run periodically)")
         budget_s = (
             timer_config.ask_timeout_minutes * 60 + 600 if timer_config is not None else None
         )

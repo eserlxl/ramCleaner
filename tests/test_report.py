@@ -1586,6 +1586,7 @@ class CheckTest(unittest.TestCase):
         bus: dict[str, tuple[int, str]] | None = None,
         notify: bool = False,
         notifier_factory: Callable[..., object] | None = None,
+        timer_load_state: str | tuple[int, str] | Exception = "loaded",
     ) -> tuple[int, str]:
         bus_replies = {
             "NameHasOwner": (0, "b true\n"),
@@ -1643,6 +1644,16 @@ class CheckTest(unittest.TestCase):
                     raise environment
                 return subprocess.CompletedProcess(
                     argv, environment_rc, stdout=environment, stderr=""
+                )
+            if argv[2] == "show" and argv[3] == "ramcleaner-watch.timer":
+                self.assertEqual(kwargs["timeout"], 5)
+                if isinstance(timer_load_state, Exception):
+                    raise timer_load_state
+                if isinstance(timer_load_state, tuple):
+                    status, output = timer_load_state
+                    return subprocess.CompletedProcess(argv, status, stdout=output, stderr="")
+                return subprocess.CompletedProcess(
+                    argv, 0, stdout=f"{timer_load_state}\n", stderr=""
                 )
             if argv[2] == "show":
                 if isinstance(service, Exception):
@@ -1986,6 +1997,52 @@ class CheckTest(unittest.TestCase):
             "(warning: not started at next login; run systemctl --user enable ramcleaner-watch.timer)\n",
             out,
         )
+
+    TIMER_LOAD_STATE_PROBE = (
+        "systemctl", "--user", "show", "ramcleaner-watch.timer", "-p", "LoadState", "--value",
+    )
+
+    def test_inactive_timer_names_enable_command(self) -> None:
+        rc, out = self._check(timer="inactive")
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "timer: ramcleaner-watch.timer inactive (warning: watch does not run periodically; "
+            "run systemctl --user enable --now ramcleaner-watch.timer)\n",
+            out,
+        )
+        self.assertIn(list(self.TIMER_LOAD_STATE_PROBE), self.calls)
+        self.assertNotIn(["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"], self.calls)
+
+        for failure in (
+            OSError("unavailable"),
+            subprocess.TimeoutExpired("systemctl", 5),
+            (1, "loaded\n"),
+        ):
+            with self.subTest(failure=failure):
+                rc, out = self._check(timer="inactive", timer_load_state=failure)
+                self.assertEqual(rc, 0)
+                self.assertIn(
+                    "timer: ramcleaner-watch.timer inactive "
+                    "(warning: watch does not run periodically)\n",
+                    out,
+                )
+
+        self.calls.clear()
+        rc, out = self._check()
+        self.assertEqual(rc, 0)
+        self.assertNotIn(list(self.TIMER_LOAD_STATE_PROBE), self.calls)
+
+    def test_missing_timer_unit_names_search_path(self) -> None:
+        rc, out = self._check(timer="inactive", timer_load_state="not-found")
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "timer: ramcleaner-watch.timer not found (warning: install the units into a "
+            "systemd user unit directory with USERUNITDIR=..., then run "
+            "systemctl --user daemon-reload)\n",
+            out,
+        )
+        self.assertNotIn("enable --now", out)
+        self.assertIn(list(self.TIMER_LOAD_STATE_PROBE), self.calls)
 
     def test_service_reply_missing_one_field_is_unknown(self) -> None:
         for key in ("ActiveState", "Result", "ExecMainStatus", "ExecMainExitTimestamp"):
