@@ -65,6 +65,7 @@ from ramcleaner.watch import (
     WatchLockBusy,
     _active,
     _check_state_paths,
+    _journal_prefix,
     _raise_on_sigterm,
     acquire_watch_lock,
     format_finding,
@@ -1476,6 +1477,13 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         try:
             config = load_config()
         except (ConfigError, OSError) as exc:
+            # A broken config stops every watch finding; tell the desktop on service runs.
+            if args.command == "watch" and not args.record_only and _journal_prefix(3):
+                NotifySend().inform(
+                    "ramCleaner watch cannot run",
+                    f"config.toml error: {_escape_unprintable(str(exc))}. "
+                    "Fix the file, then run ramcleaner check.",
+                )
             parser.error(str(exc))
 
         if args.command == "watch":

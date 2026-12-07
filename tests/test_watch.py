@@ -1351,6 +1351,50 @@ class WatchTest(unittest.TestCase):
                     self.assertEqual(notifier.asked, [])
                     self.assertEqual(notifier.informed, [])
 
+    def test_invalid_config_alerts_under_service(self) -> None:
+        home = self.root / "home"
+        home.mkdir()
+        self.enterContext(patch.dict(os.environ, HOME=str(home)))
+        cfg_path = self.root / "config" / "ramcleaner" / "config.toml"
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        cfg_path.write_text('protect = ["x"]\n', encoding="utf-8")
+        watch_argv = ["watch", "--interval", "0", "--proc-root", str(self.proc_root),
+                      "--cgroup-root", str(self.cgroup_root),
+                      "--history-file", str(self.history_file)]
+        # A --record-only service run shows no popups, so it sends no alert either.
+        for under_service, extra in ((True, []), (False, []), ("record-only", ["--record-only"])):
+            notifier = _FakeNotifier("stop")
+            out_path = self.root / f"invalid-config-stdout-{under_service}.txt"
+            stderr = io.StringIO()
+            with (
+                self.subTest(under_service=under_service),
+                out_path.open("w", encoding="utf-8") as out,
+            ):
+                info = os.fstat(out.fileno())
+                with (
+                    patch.dict(os.environ),
+                    patch("ramcleaner.cli.NotifySend", return_value=notifier),
+                    redirect_stdout(out),
+                    redirect_stderr(stderr),
+                    self.assertRaises(SystemExit) as raised,
+                ):
+                    os.environ.pop("JOURNAL_STREAM", None)
+                    if under_service:
+                        os.environ["JOURNAL_STREAM"] = f"{info.st_dev}:{info.st_ino}"
+                    main([*watch_argv, *extra])
+                self.assertEqual(raised.exception.code, 2)
+                self.assertIn("Unknown configuration key: protect", stderr.getvalue())
+                self.assertEqual(notifier.asked, [])
+                self.assertFalse(self.history_file.exists())
+                if under_service is True:
+                    self.assertEqual(len(notifier.informed), 1, notifier.informed)
+                    summary, body = notifier.informed[0]
+                    self.assertEqual(summary, "ramCleaner watch cannot run")
+                    self.assertIn("Unknown configuration key: protect", body)
+                    self.assertIn("ramcleaner check", body)
+                else:
+                    self.assertEqual(notifier.informed, [])
+
     def test_boot_id_recorded_when_readable(self) -> None:
         notifier = _FakeNotifier("ignore")
         with (

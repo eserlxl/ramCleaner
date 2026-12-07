@@ -17,7 +17,7 @@ if [ ! -e "$config_dir/config.toml" ] && [ ! -L "$config_dir/config.toml" ]; the
 fi
 ```
 
-The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key has a default. Unknown keys, invalid TOML syntax, incorrect types, and out-of-range values make `report`, `clean`, and `watch` exit with status `2` before scanning. `ramcleaner check` prints the error as `config: error: <message>` and exits `1`. An unknown key close to a valid one adds a hint, as in `Unknown configuration key: protect (did you mean 'protected'?)`; the key is still rejected.
+The file is optional and parsed as UTF-8 TOML with Python's `tomllib`. Every key has a default. Unknown keys, invalid TOML syntax, incorrect types, and out-of-range values make `report`, `clean`, and `watch` exit with status `2` before scanning. Under `ramcleaner-watch.service`, `watch` first shows a desktop notification naming the error and `ramcleaner check`, on every timer run until the file is fixed (see [`ramcleaner watch`](cli-reference.md#ramcleaner-watch)). `ramcleaner check` prints the error as `config: error: <message>` and exits `1`. An unknown key close to a valid one adds a hint, as in `Unknown configuration key: protect (did you mean 'protected'?)`; the key is still rejected.
 
 The `--interval` option for `report`, `clean`, and `watch` accepts fractional seconds from 0 through 3,153,600,000. On 32-bit Python the maximum is 1,073,741,823 seconds to leave room for uptime in the sleep deadline.
 
