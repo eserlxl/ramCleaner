@@ -892,15 +892,26 @@ def _check_test_notification(notifier_factory: Callable[..., Any], dialog: str) 
         reason="Click any button; nothing is stopped or hidden",
     )
     details_opened = False
+    details_unavailable = False
 
     def dialog_runner(
         argv: Sequence[str], timeout_s: float
     ) -> subprocess.CompletedProcess[str]:
-        nonlocal details_opened
+        nonlocal details_opened, details_unavailable
         # Stop and Details with a tick both answer "stop"; the checklist argv tells them apart.
-        if "--checklist" in argv:
-            details_opened = True
-        return _spawn_dialog(argv, timeout_s)
+        if "--checklist" not in argv:
+            return _spawn_dialog(argv, timeout_s)
+        details_opened = True
+        try:
+            completed = _spawn_dialog(argv, timeout_s)
+        except OSError:
+            # run_details_dialog still turns the error into its own warning.
+            details_unavailable = True
+            raise
+        # A dialog killed by a signal (kdialog without a display aborts) never showed.
+        if completed.returncode < 0:
+            details_unavailable = True
+        return completed
 
     # on_hide stays None and no answer reaches actions or state: the test only reports.
     answers = notifier_factory(dialog_runner=dialog_runner, dialog=dialog).ask(
@@ -913,7 +924,10 @@ def _check_test_notification(notifier_factory: Callable[..., Any], dialog: str) 
     if answer == "timeout":
         print(f"notify: no answer within {CHECK_NOTIFY_TIMEOUT_S} s (warning)")
         return True
-    if answer == "stop":
+    # One finding: a checklist that never opened always answers "later".
+    if answer == "later" and details_unavailable:
+        label = f"Details... ({dialog} unavailable)"
+    elif answer == "stop":
         label = "Details...: selected" if details_opened else "Stop"
     elif answer == "later":
         label = "Details...: none selected" if details_opened else "Later"

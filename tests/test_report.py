@@ -31,6 +31,7 @@ from ramcleaner.cli import (
 )
 from ramcleaner.config import Config, load_config
 from ramcleaner.detect import format_size, is_protected
+from ramcleaner.notify import run_details_dialog
 from ramcleaner.procscan import read_boot_id, scan_processes
 from tests.fakeproc import build_tree, exe_id, fixture_user
 
@@ -1745,8 +1746,12 @@ class CheckTest(unittest.TestCase):
             runner = kwargs["dialog_runner"]
 
             def ask(findings: list[object], timeout_s: int, *, on_hide: object = None):
-                with patch("ramcleaner.cli._spawn_dialog") as spawn:
-                    runner(["zenity", "--list", "--checklist"], 5.0)
+                argv = ["zenity", "--list", "--checklist"]
+                with patch(
+                    "ramcleaner.cli._spawn_dialog",
+                    return_value=subprocess.CompletedProcess(argv, 0, stdout="1", stderr=""),
+                ) as spawn:
+                    runner(argv, 5.0)
                 spawn.assert_called_once()
                 return {"check:test-notification": "stop"}
 
@@ -1759,6 +1764,78 @@ class CheckTest(unittest.TestCase):
         )
         rc, out = self._check(notify=True, notifier_factory=self._fake_notifier("stop"))
         self.assertIn("notify: test answered Stop (nothing was stopped or hidden)\n", out)
+
+    def test_notify_reports_unavailable_details_dialog(self) -> None:
+        def details_factory(
+            dialog: str, spawn_kwargs: dict[str, object], warns: bool = True
+        ) -> Callable[..., object]:
+            def factory(**kwargs: object) -> object:
+                self.assertEqual(kwargs["dialog"], dialog)
+                runner = kwargs["dialog_runner"]
+
+                def ask(findings: list[object], timeout_s: int, *, on_hide: object = None):
+                    with patch("ramcleaner.cli._spawn_dialog", **spawn_kwargs) as spawn:
+                        selected, warning = run_details_dialog(
+                            findings, 5.0, runner, dialog=dialog
+                        )
+                    spawn.assert_called_once()
+                    if warns:
+                        self.assertIsNone(selected)
+                        self.assertIn("Details stopped nothing", warning or "")
+                    else:
+                        self.assertEqual(selected, set())
+                        self.assertIsNone(warning)
+                    return {"check:test-notification": "later"}
+
+                return SimpleNamespace(ask=ask)
+
+            return factory
+
+        with self.subTest("zenity cannot start"):
+            rc, out = self._check(
+                notify=True,
+                notifier_factory=details_factory(
+                    "zenity", {"side_effect": FileNotFoundError("zenity")}
+                ),
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn(
+                "notify: test answered Details... (zenity unavailable) "
+                "(nothing was stopped or hidden)\n",
+                out,
+            )
+            self.assertNotIn("Details...: none selected", out)
+
+        with self.subTest("checklist opened with nothing selected"):
+            empty = subprocess.CompletedProcess(["zenity"], 0, stdout="", stderr="")
+            rc, out = self._check(
+                notify=True,
+                notifier_factory=details_factory(
+                    "zenity", {"return_value": empty}, warns=False
+                ),
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn(
+                "notify: test answered Details...: none selected "
+                "(nothing was stopped or hidden)\n",
+                out,
+            )
+
+        with self.subTest("kdialog dies from a signal"):
+            self.config_file.parent.mkdir(parents=True, exist_ok=True)
+            self.config_file.write_text('dialog = "kdialog"\n', encoding="utf-8")
+            aborted = subprocess.CompletedProcess(["kdialog"], -6, stdout="", stderr="")
+            rc, out = self._check(
+                notify=True,
+                notifier_factory=details_factory("kdialog", {"return_value": aborted}),
+            )
+            self.assertEqual(rc, 0)
+            self.assertIn(
+                "notify: test answered Details... (kdialog unavailable) "
+                "(nothing was stopped or hidden)\n",
+                out,
+            )
+            self.assertNotIn("Details...: none selected", out)
 
     def test_check_without_notify_sends_nothing(self) -> None:
         def factory(**kwargs: object) -> object:
