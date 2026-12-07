@@ -1584,6 +1584,8 @@ class CheckTest(unittest.TestCase):
         session_which: Callable[..., str | None] | None = None,
         notify_results: dict[str, tuple[int, str]] | None = None,
         bus: dict[str, tuple[int, str]] | None = None,
+        notify: bool = False,
+        notifier_factory: Callable[..., object] | None = None,
     ) -> tuple[int, str]:
         bus_replies = {
             "NameHasOwner": (0, "b true\n"),
@@ -1665,10 +1667,105 @@ class CheckTest(unittest.TestCase):
 
         stdout = io.StringIO()
         with redirect_stdout(stdout), patch("ramcleaner.cli.scan_processes") as scan:
-            rc = _check_setup(run=run, which=which, proc_root=self.proc_root, monotonic=monotonic)
+            def no_real_notifier(**kwargs: object) -> object:
+                raise AssertionError("check tried to show a real notification")
+
+            # Never fall back to the real NotifySend: a test must not open a desktop popup.
+            extra: dict[str, object] = {
+                "notify": notify,
+                "notifier_factory": notifier_factory or no_real_notifier,
+            }
+            rc = _check_setup(
+                run=run, which=which, proc_root=self.proc_root, monotonic=monotonic, **extra
+            )
         scan.assert_not_called()
         self.assertFalse((self.root / "state").exists())
         return rc, stdout.getvalue()
+
+    def _fake_notifier(self, answer: str) -> Callable[..., object]:
+        self.notifier_calls: list[tuple[dict[str, object], list[object], int, object]] = []
+
+        def factory(**kwargs: object) -> object:
+            def ask(findings: list[object], timeout_s: int, *, on_hide: object = None):
+                self.notifier_calls.append((kwargs, list(findings), timeout_s, on_hide))
+                return {"check:test-notification": answer}
+
+            return SimpleNamespace(ask=ask)
+
+        return factory
+
+    def test_notify_reports_answer_without_stopping(self) -> None:
+        with patch(
+            "ramcleaner.cli.stop_finding", side_effect=AssertionError("stopped")
+        ) as stop:
+            rc, out = self._check(notify=True, notifier_factory=self._fake_notifier("6 hours"))
+        self.assertEqual(rc, 0)
+        stop.assert_not_called()
+        self.assertIn(
+            "zenity: /usr/bin/zenity\n"
+            "notify: test answered Hide... (6 hours) (nothing was stopped or hidden)\n"
+            "timer: ",
+            out,
+        )
+        self.assertEqual(len(self.notifier_calls), 1)
+        kwargs, findings, timeout_s, on_hide = self.notifier_calls[0]
+        self.assertEqual(kwargs["dialog"], "zenity")
+        self.assertEqual(timeout_s, cli_module.CHECK_NOTIFY_TIMEOUT_S)
+        self.assertIsNone(on_hide)
+        self.assertEqual([f.key for f in findings], ["check:test-notification"])
+        self.assertEqual(findings[0].pids, ())
+        state = self.root / "state"
+        self.assertEqual(list(state.rglob("*")) if state.exists() else [], [])
+
+    def test_notify_failure_is_an_error(self) -> None:
+        rc, out = self._check(notify=True, notifier_factory=self._fake_notifier("unavailable"))
+        self.assertEqual(rc, 1)
+        self.assertIn("notify: test notification failed (error)\n", out)
+
+    def test_notify_timeout_is_a_warning(self) -> None:
+        rc, out = self._check(notify=True, notifier_factory=self._fake_notifier("timeout"))
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            f"notify: no answer within {cli_module.CHECK_NOTIFY_TIMEOUT_S} s (warning)\n", out
+        )
+
+    def test_notify_tells_details_from_stop(self) -> None:
+        def factory(**kwargs: object) -> object:
+            runner = kwargs["dialog_runner"]
+
+            def ask(findings: list[object], timeout_s: int, *, on_hide: object = None):
+                with patch("ramcleaner.cli._spawn_dialog") as spawn:
+                    runner(["zenity", "--list", "--checklist"], 5.0)
+                spawn.assert_called_once()
+                return {"check:test-notification": "stop"}
+
+            return SimpleNamespace(ask=ask)
+
+        rc, out = self._check(notify=True, notifier_factory=factory)
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "notify: test answered Details...: selected (nothing was stopped or hidden)\n", out
+        )
+        rc, out = self._check(notify=True, notifier_factory=self._fake_notifier("stop"))
+        self.assertIn("notify: test answered Stop (nothing was stopped or hidden)\n", out)
+
+    def test_check_without_notify_sends_nothing(self) -> None:
+        def factory(**kwargs: object) -> object:
+            raise AssertionError("notifier created without --notify")
+
+        rc, out = self._check(notifier_factory=factory)
+        self.assertEqual(rc, 0)
+        self.assertNotIn("notify:", out)
+
+    def test_notify_skipped_when_notify_send_missing(self) -> None:
+        def factory(**kwargs: object) -> object:
+            raise AssertionError("notifier created without notify-send")
+
+        rc, out = self._check(
+            missing=("notify-send",), notify=True, notifier_factory=factory
+        )
+        self.assertEqual(rc, 1)
+        self.assertNotIn("notify:", out)
 
     def test_setup_uses_only_fixture_proc(self) -> None:
         def read_fixture_boot_id(proc_root: str | Path) -> str | None:
@@ -2384,7 +2481,10 @@ class CheckTest(unittest.TestCase):
     def test_main_dispatches_check(self) -> None:
         with patch("ramcleaner.cli._check_setup", return_value=1) as check:
             self.assertEqual(main(["check"]), 1)
-        check.assert_called_once_with()
+        check.assert_called_once_with(notify=False)
+        with patch("ramcleaner.cli._check_setup", return_value=0) as check:
+            self.assertEqual(main(["check", "--notify"]), 0)
+        check.assert_called_once_with(notify=True)
 
     def test_systemctl_value_error_and_replace_errors_handled(self) -> None:
         seen_kwargs: list[dict[str, object]] = []

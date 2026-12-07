@@ -85,6 +85,14 @@ ramcleaner check
 
 It prints the config path and whether it parses (naming the installed example config to copy when missing), whether `notify-send` and the configured `dialog` tool (`zenity` by default, or `kdialog`) are on `PATH`, whether `ramcleaner-watch.timer` is active, and how the last `ramcleaner-watch.service` run ended, and exits `1` when a required check fails. It also warns when the systemd user session has no `DISPLAY` or `WAYLAND_DISPLAY`, so timer runs cannot open the dialog tool; fix it with `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY`. When the session's `XDG_CONFIG_HOME` or `XDG_STATE_HOME` differs from the shell's, it prints a `session:` warning, because the timer then uses another config or state directory and `report`/`ignored` show no watch history; this warning never changes the exit status. It also warns when a `stop_rules` or `owner_stop_rules` executable, `notify-send` or the timer config's `dialog` tool is not found on the systemd user session PATH, and when the timer is active but not enabled, so it is not started at next login; neither warning changes the exit status. See [cli-reference.md](cli-reference.md#ramcleaner-check).
 
+To see a popup work before the timer relies on it, run:
+
+```sh
+ramcleaner check --notify
+```
+
+It shows one test notification with the `Stop`, `Later`, `Hide...` and `Details...` buttons, waits up to 60 seconds, and prints which button you used; nothing is stopped or hidden. It exits `1` when `notify-send` fails. The test runs in this shell's desktop session, not the timer's.
+
 `ramcleaner-watch.timer` runs `ramcleaner-watch.service` 10 minutes after boot (`OnBootSec=10min`) and then every 15 minutes (`OnUnitActiveSec=15min`); while a run still waits for a notification answer, the timer starts no second run. `ramcleaner-watch.service` uses `Type=oneshot` and `TimeoutStartSec=infinity` while `ramcleaner watch` bounds its notification wait to `ask_timeout_minutes` (default `10` minutes). Keep `ask_timeout_minutes` below the [15-minute timer interval](#change-the-interval) so unanswered notifications finish before the next scheduled scan and history recording continues on every tick.
 
 For the timer schedule and last service run:

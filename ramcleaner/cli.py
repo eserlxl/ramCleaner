@@ -45,7 +45,7 @@ from ramcleaner.detect import (
     same_boot_history,
 )
 from ramcleaner.history import default_history_path, load_history, read_history_snapshot
-from ramcleaner.notify import NotifySend
+from ramcleaner.notify import _HIDE_CHOICES, NotifySend, _spawn_dialog
 from ramcleaner.owner import (
     OwnerUsage,
     _escape_unprintable,
@@ -317,9 +317,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="With --hide-key, hide until the next reboot.",
     )
 
-    subparsers.add_parser(
+    check_p = subparsers.add_parser(
         "check",
         help="Check the config, notification tools, and watch timer without scanning.",
+    )
+    check_p.add_argument(
+        "--notify",
+        action="store_true",
+        help=(
+            "Also show one test notification and report the button used "
+            "(nothing is stopped or hidden)."
+        ),
     )
 
     completion_p = subparsers.add_parser(
@@ -665,6 +673,8 @@ def _check_setup(
     proc_root: str | Path = "/proc",
     example_paths: Sequence[Path | str] | None = None,
     monotonic: Callable[[], float] = time.monotonic,
+    notify: bool = False,
+    notifier_factory: Callable[..., Any] = NotifySend,
 ) -> int:
     failed = False
     config_path = _default_config_path()
@@ -745,6 +755,9 @@ def _check_setup(
             "Details... is unavailable)"
         )
 
+    if notify and notify_send and not _check_test_notification(notifier_factory, dialog_name):
+        failed = True
+
     if not which("systemctl"):
         print("timer: systemctl missing (warning: watch does not run periodically)")
     else:
@@ -824,6 +837,63 @@ def _check_setup(
         )
         _print_service_state(service, service_error, budget_s=budget_s, monotonic=monotonic)
     return 1 if failed else 0
+
+
+CHECK_NOTIFY_TIMEOUT_S = 60
+_CHECK_NOTIFY_KEY = "check:test-notification"
+_CHECK_NOTIFY_UNTOUCHED = "(nothing was stopped or hidden)"
+
+
+def _check_test_notification(notifier_factory: Callable[..., Any], dialog: str) -> bool:
+    """Show one test popup in this shell's session; return False when notify-send fails."""
+    finding = Finding(
+        key=_CHECK_NOTIFY_KEY,
+        rule="check",
+        owner_label="ramCleaner test notification",
+        pids=(),
+        rss_kb=0,
+        swap_kb=0,
+        reason="Click any button; nothing is stopped or hidden",
+    )
+    details_opened = False
+
+    def dialog_runner(
+        argv: Sequence[str], timeout_s: float
+    ) -> subprocess.CompletedProcess[str]:
+        nonlocal details_opened
+        # Stop and Details with a tick both answer "stop"; the checklist argv tells them apart.
+        if "--checklist" in argv:
+            details_opened = True
+        return _spawn_dialog(argv, timeout_s)
+
+    # on_hide stays None and no answer reaches actions or state: the test only reports.
+    answers = notifier_factory(dialog_runner=dialog_runner, dialog=dialog).ask(
+        [finding], CHECK_NOTIFY_TIMEOUT_S, on_hide=None
+    )
+    answer = answers.get(_CHECK_NOTIFY_KEY, "timeout")
+    if answer == "unavailable":
+        print("notify: test notification failed (error)")
+        return False
+    if answer == "timeout":
+        print(f"notify: no answer within {CHECK_NOTIFY_TIMEOUT_S} s (warning)")
+        return True
+    if answer == "stop":
+        label = "Details...: selected" if details_opened else "Stop"
+    elif answer == "later":
+        label = "Details...: none selected" if details_opened else "Later"
+    elif answer in _HIDE_CHOICES:
+        label = f"Hide... ({answer})"
+    elif answer == "cancel":
+        label = "Hide... (cancelled)"
+    elif answer == "fallback":
+        label = f"Hide... ({dialog} unavailable)"
+    elif answer == "":
+        print(f"notify: test closed without a button {_CHECK_NOTIFY_UNTOUCHED}")
+        return True
+    else:
+        label = _escape_unprintable(answer)
+    print(f"notify: test answered {label} {_CHECK_NOTIFY_UNTOUCHED}")
+    return True
 
 
 _SYSTEMD_ESCAPE = re.compile(rb"\\(x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)", re.DOTALL)
@@ -1263,9 +1333,10 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         return 0
 
     if args.command == "check":
+        notify = getattr(args, "notify", False)
         if getattr(args, "proc_root", "/proc") == "/proc":
-            return _check_setup()
-        return _check_setup(proc_root=args.proc_root)
+            return _check_setup(notify=notify)
+        return _check_setup(proc_root=args.proc_root, notify=notify)
 
     if args.command == "ignored":
         if args.hide_key is None and (args.hours is not None or args.until_reboot):

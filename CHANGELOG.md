@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ramcleaner check --notify` shows one test notification with the `Stop`, `Later`, `Hide...` and `Details...` buttons in the shell's desktop session, waits up to 60 seconds and prints `notify: test answered <answer> (nothing was stopped or hidden)`, so a new setup can confirm that popups appear and that button clicks, the Hide dialog and the Details checklist reach ramCleaner before the timer relies on them. No answer is acted on: nothing is stopped and `ignored.json` and `history.json` are untouched. No answer in time prints a warning; a failing `notify-send` prints `notify: test notification failed (error)` and exits `1`. Plain `ramcleaner check` is unchanged.
+
 - `ramcleaner clean` accepts `--skip-hidden` to skip findings `watch` is currently hiding in `ignored.json` beside the history file (read-only, without modifying state), printing each skipped finding once followed by `  hidden by watch until <until>; skipped` and omitting it from the prompt loop; when no findings are left, it prints `Findings: none` and the existing note.
 
 - After an approved stop, the `ramcleaner watch` journal line, its follow-up notification body and `ramcleaner clean`'s summary end with `Released about <RAM> RAM, <swap> swap.`, summing the scan-time RSS and swap of the pids that were actually stopped (still-running and skipped pids are not counted), so checking the freed memory no longer needs `free -m` before and after; nothing is added when no pid was stopped, such as a zombie finding reaped through `SIGCHLD`. Method, survivor and skip text, exit codes and the approval flow are unchanged.
