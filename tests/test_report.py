@@ -2523,6 +2523,46 @@ class CheckTest(unittest.TestCase):
                 else:
                     self.assertIn(probe, self.calls)
 
+    def test_missing_dialog_names_installed_alternative(self) -> None:
+        plain = (
+            "missing (warning: Hide... falls back to the dismissal duration, "
+            "Details... is unavailable"
+        )
+        self.config_file.parent.mkdir(parents=True)
+        config_str = str(self.config_file)
+
+        with self.subTest("zenity missing, kdialog present"):
+            rc, out = self._check(missing=("zenity",))
+            self.assertEqual(rc, 0)
+            self.assertIn(
+                f'zenity: {plain}; kdialog found: set dialog = "kdialog" in {config_str})\n',
+                out,
+            )
+
+        with self.subTest("kdialog configured and missing, zenity present"):
+            self.config_file.write_text('dialog = "kdialog"\n', encoding="utf-8")
+            rc, out = self._check(missing=("kdialog",))
+            self.assertEqual(rc, 0)
+            self.assertIn(
+                f'kdialog: {plain}; zenity found: set dialog = "zenity" in {config_str})\n',
+                out,
+            )
+
+        with self.subTest("invalid config keeps the plain line"):
+            self.config_file.write_text("dialog = \n", encoding="utf-8")
+            rc, out = self._check(missing=("zenity",))
+            self.assertEqual(rc, 1)
+            self.assertIn("config: error: ", out)
+            self.assertIn(f"zenity: {plain})\n", out)
+            self.assertNotIn("found:", out)
+
+        with self.subTest("both missing"):
+            self.config_file.unlink()
+            rc, out = self._check(missing=("zenity", "kdialog"))
+            self.assertEqual(rc, 0)
+            self.assertIn(f"zenity: {plain})\n", out)
+            self.assertNotIn("found:", out)
+
     def test_found_config_and_invalid_config(self) -> None:
         self.config_file.parent.mkdir(parents=True)
         self.config_file.write_text("min_clones = 3\n", encoding="utf-8")
@@ -2720,7 +2760,7 @@ class CheckTest(unittest.TestCase):
         with self.subTest("kdialog missing on shell PATH only warns and skips display warning"):
             self.which_calls.clear()
             rc, out = self._check(
-                missing=("kdialog",),
+                missing=("kdialog", "zenity"),
                 environment=(
                     f"PATH=/opt/session\n"
                     f"XDG_CONFIG_HOME={self.root / 'config'}\n"

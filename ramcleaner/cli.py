@@ -750,9 +750,15 @@ def _check_setup(
     if dialog:
         print(f"{dialog_name}: {_escape_unprintable(dialog)}")
     else:
+        hint = ""
+        if config is not None:
+            other = "kdialog" if dialog_name == "zenity" else "zenity"
+            if which(other):
+                config_str = _escape_unprintable(str(config_path))
+                hint = f'; {other} found: set dialog = "{other}" in {config_str}'
         print(
             f"{dialog_name}: missing (warning: Hide... falls back to the dismissal duration, "
-            "Details... is unavailable)"
+            f"Details... is unavailable{hint})"
         )
 
     if notify and notify_send and not _check_test_notification(notifier_factory, dialog_name):
