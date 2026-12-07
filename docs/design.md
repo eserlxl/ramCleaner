@@ -287,16 +287,19 @@ Stopping is per finding and only after approval.
 - `ramcleaner check` — first-run setup, one line each: the config path, or the config error when
   it does not load (printing a `config:   start from <example> (copy it to <config>)` hint when
   not found and an example exists, and `config:   <name> = <value>` lines for non-default settings);
-  `notify-send` and `zenity` on `PATH`; whether `ramcleaner-watch.timer` is active; and, when
+  `notify-send` and the configured `dialog` tool (`zenity` or `kdialog`) on `PATH`; whether `ramcleaner-watch.timer` is active; and, when
   `systemctl` is on `PATH`, the last `ramcleaner-watch.service` run. For an activating service,
   `running for <age>` gives total runtime. When that runtime exceeds the `ask_timeout_minutes`
-  notification budget by more than 10 minutes, `check` warns that an approved stop may still be running. When `zenity`
+  notification budget by more than 10 minutes, `check` warns that an approved stop may still be running. When the configured `dialog` tool
   is found and the systemd user session has neither `DISPLAY` nor `WAYLAND_DISPLAY` set to a
   non-empty value, it prints a `display:` warning. When the systemd user session's `XDG_CONFIG_HOME`
   or `XDG_STATE_HOME` gives the timer a different config or state directory than the shell, it
   prints a `session:` warning naming both paths (why `report` and `ignored` can show no watch
-  history); this warning never changes the exit status. It also prints a `session:` warning when
-  a `stop_rules` or `owner_stop_rules` executable, `notify-send` or `zenity` is not found on the systemd user session
+  history); this warning never changes the exit status. When `notify-send` and `busctl` are on `PATH`, a
+  `notifications:` line says whether a notification server owns or can be activated for the session
+  bus name and whether it advertises the `actions` capability, without starting a daemon; this line
+  never changes the exit status. It also prints a `session:` warning when
+  a `stop_rules` or `owner_stop_rules` executable, `notify-send` or the configured `dialog` tool is not found on the systemd user session
   `PATH`, and a `timer:` warning when the timer is active but `is-enabled` is not `enabled`, so it
   is not started at next login; neither warning changes the exit status. Exits 1 when `config.toml` is invalid or
   unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when
@@ -340,11 +343,11 @@ Stopping is per finding and only after approval.
   `min_memory_used_percent = 0`, or when `/proc/meminfo` is missing, unreadable, or malformed,
   `watch` asks as usual.
   "Later" records nothing, so
-  the next run asks again. "Hide..." opens a `zenity --forms` combo of 1 hour, 6 hours, 24 hours,
-  and until reboot,
-  with `--timeout` bounded by the ask time still remaining; the choice becomes a numeric expiry or
+  the next run asks again. "Hide..." opens a `zenity --forms` combo (or, with `dialog = "kdialog"`,
+  a `kdialog --combobox`) of 1 hour, 6 hours, 24 hours, and until reboot,
+  with the wait bounded by the ask time still remaining; the choice becomes a numeric expiry or
   a boot-id entry. Cancelling or closing that dialog records nothing. "Details..." opens one
-  `zenity --list --checklist` of every stoppable finding in the run. Other-user warnings appear in
+  `zenity --list --checklist` (or `kdialog --separate-output --checklist`) of every stoppable finding in the run. Other-user warnings appear in
   the dialog text only and are never rows. Ticked rows are stopped the same way as "Stop".
   Cancelling, closing, or timing out the checklist stops nothing. A popup whose finding was stopped
   from the checklist can stay on screen until closed; its buttons do nothing. Timed-out
@@ -352,7 +355,7 @@ Stopping is per finding and only after approval.
   they neither stop
   nor suppress the finding (it is asked again on the next run). Dismissing the notification
   suppresses that finding's key in `ignored.json` for `ignore_for_hours` (default 24 h). Without
-  `zenity`, "Hide..." does the same and prints one `Warning:` line. When `other_users_notify` is
+  the configured dialog tool, "Hide..." does the same and prints one `Warning:` line. When `other_users_notify` is
   true (the default), each other user's owner at or above `other_users_min_mb` also becomes an
   information notification regardless of `--rule`, keyed `other-user:<owner_cgroup>`, with only
   "Hide..." and no "Stop", "Later", or "Details...". `other_users_notify = false` sends none.
@@ -394,7 +397,7 @@ Stopping is per finding and only after approval.
   history:` / `cannot save hides:`), and
   `<6>` (info) for clean stops and "will ask again" lines. A terminal run, or one whose
   `JOURNAL_STREAM` does not match stdout, prints the same lines without a prefix. Watch installs
-  a SIGTERM handler that raises `SystemExit(143)`, so `notify-send` and `zenity` children are
+  a SIGTERM handler that raises `SystemExit(143)`, so `notify-send` and dialog (`zenity` or `kdialog`) children are
   reaped and the interrupted ask or stop is logged before watch exits 143; the unit lists 143 in
   `SuccessExitStatus=`, so a deliberate stop still counts as a clean run.
 

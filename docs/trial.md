@@ -4,7 +4,7 @@ This guide runs ramCleaner from a git checkout and exercises the notification **
 
 The trial shell sets `XDG_STATE_HOME` to `$T/state`. Every ramCleaner command below passes `--history-file "$XDG_STATE_HOME/ramcleaner/history.json"`, with `ignored.json` and the scan's `watch.lock` beside it. An approved **Stop** takes `$XDG_STATE_HOME/ramcleaner/watch.lock` even with a custom history file, so `watch` reuses the trial lock and leaves your usual state directory untouched.
 
-`ramcleaner watch` needs a running notification daemon and `notify-send` with `--action` support. **Hide...** uses `zenity` for the duration menu; without `zenity` that button hides the finding for `ignore_for_hours` and prints one `Warning:` line. **Details...** uses `zenity` for one checklist of the stoppable findings in that run. Requirements are listed in [installation.md](installation.md).
+`ramcleaner watch` needs a running notification daemon and `notify-send` with `--action` support. **Hide...** uses the configured `dialog` tool (`zenity` by default, or `kdialog`) for the duration menu; without that tool the button hides the finding for `ignore_for_hours` and prints one `Warning:` line. **Details...** uses the same tool for one checklist of the stoppable findings in that run. Requirements are listed in [installation.md](installation.md).
 
 ## Throwaway directory
 
@@ -116,7 +116,7 @@ The eight buffers total 64 MiB, plus memory for the Python interpreters. Wait un
 When a step does not match this guide, record:
 
 - The finding line printed by `watch`, or the fact that it printed nothing before exiting.
-- Whether a notification appeared, which action was clicked, the Hide duration if any, any `Warning:` line (`notify-send` unavailable or failed, `zenity` unavailable or failed), and any `another watch is running` line.
+- Whether a notification appeared, which action was clicked, the Hide duration if any, any `Warning:` line (`notify-send` unavailable or failed, the configured `dialog` tool (`zenity` by default, or `kdialog`) unavailable or failed), and any `another watch is running` line.
 - The `ignored` listing before `--clear`.
 - After **Stop**, record the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence) and whether the four PIDs were still alive. If the notification has closed, read the foreground `watch` output in the trial terminal. For a service run, look in the journal.
 - For a missing idle-clones finding, record the arguments, state, RSS, and cgroup of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
