@@ -6319,7 +6319,17 @@ class UnitPeersTest(unittest.TestCase):
         self.assertEqual([item["unit_peers"] for item in payload["findings"]], [[31]])
 
         body = self._popup_body(unit_cg)
-        self.assertTrue(body.endswith("+1 other process in indexer.service (PIDs: 30)"), body)
+        self.assertTrue(body.endswith("(PIDs: 30)\n+1 other process in indexer.service"), body)
+
+    def test_popup_pids_precede_unit_note(self) -> None:
+        unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
+        body = self._popup_body(unit_cg)
+        note = "+1 other process in indexer.service"
+        self.assertIn("(PIDs: 30)", body)
+        self.assertIn(note, body)
+        self.assertLess(body.index("(PIDs: 30)"), body.index(note), body)
+        self.assertTrue(body.endswith(note), body)
+        self.assertEqual(body.count(note), 1, body)
 
     def test_scope_cgroups_print_no_siblings(self) -> None:
         for cgroup in (

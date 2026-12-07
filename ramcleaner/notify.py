@@ -192,15 +192,19 @@ def findings_for_approval(findings: Sequence[Finding], config: Config) -> list[F
         preview = stop_rule_preview(finding, config)
         if preview:
             finding = replace(finding, reason=f"{preview}\n{finding.reason}")
-        notes = [
-            f"+{len(peers)} other {'process' if len(peers) == 1 else 'processes'} "
-            f"in {_escape_unprintable(unit)}"
-            for unit, peers in unit_peer_groups(finding).items()
-        ]
-        if notes:
-            finding = replace(finding, reason=f"{finding.reason}\n{'; '.join(notes)}")
+        note = _unit_peer_note(finding)
+        if note:
+            finding = replace(finding, reason=f"{finding.reason}\n{note}")
         displayed.append(finding)
     return displayed
+
+
+def _unit_peer_note(finding: Finding) -> str:
+    return "; ".join(
+        f"+{len(peers)} other {'process' if len(peers) == 1 else 'processes'} "
+        f"in {_escape_unprintable(unit)}"
+        for unit, peers in unit_peer_groups(finding).items()
+    )
 
 
 def run_details_dialog(
@@ -334,8 +338,17 @@ def _format_notification(finding: Finding) -> tuple[str, str]:
         f"in {count} {noun}"
     )
     pids = ", ".join(str(pid) for pid in finding.pids)
+    # Keep the target PIDs next to the reason, before the unit-peer note, so they never
+    # read as the other processes' PIDs.
+    reason = finding.reason
+    note = _unit_peer_note(finding)
+    if note and reason.endswith(f"\n{note}"):
+        reason = reason[: -len(note) - 1]
+    text = f"{reason} (PIDs: {pids})"
+    if note:
+        text = f"{text}\n{note}"
     # Summary is plain text; Plasma renders the body as markup.
-    body = html.escape(f"{finding.reason} (PIDs: {pids})", quote=False)
+    body = html.escape(text, quote=False)
     return summary, body
 
 
