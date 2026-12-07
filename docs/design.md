@@ -312,7 +312,9 @@ Stopping is per finding and only after approval.
   a `stop_rules` or `owner_stop_rules` executable, `notify-send` or the configured `dialog` tool is not found on the systemd user session
   `PATH`, and a `timer:` warning when the timer is active but `is-enabled` is not `enabled`, so it
   is not started at next login; neither warning changes the exit status. Exits 1 when `config.toml` is invalid or
-  unreadable, `notify-send` is missing or lacks `--action` support, or the `--notify` test
+  unreadable, `notify-send` is missing or lacks `--action` support, the systemd user session `PATH`
+  resolves a different `notify-send` that lacks `--action` support (printed as a
+  `session: notify-send:` line), or the `--notify` test
   notification fails, else 0, including when
   only warnings were printed.
   Never scans processes or creates state files; sends a notification only with `--notify`. When the configuration

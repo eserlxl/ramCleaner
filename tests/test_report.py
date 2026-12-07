@@ -2625,6 +2625,32 @@ class CheckTest(unittest.TestCase):
                     [argv[0] for argv in self.calls if argv[1:] == ["--help"]], [shell, manager],
                 )
 
+    def test_docs_describe_session_notify_send_probe(self) -> None:
+        docs_dir = Path(__file__).resolve().parents[1] / "docs"
+        reference = (docs_dir / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("### `ramcleaner check`")
+        section = " ".join(
+            reference[start:reference.index("### `ramcleaner completion`", start)].split()
+        )
+        self.assertIn("- `session: notify-send: <path>` when", section)
+        for line in (
+            (
+                "`session: notify-send: <path> (warning: cannot probe --action support)` for an "
+                "OSError, ValueError, 5-second timeout, or a nonzero exit"
+            ),
+            (
+                "`session: notify-send: <path> (error: no --action support; watch cannot show "
+                "Stop, Later, Hide... or Details...)`"
+            ),
+            "`notify-send: <path> (warning: cannot probe --action support)` without",
+        ):
+            self.assertIn(line, section)
+        self.assertIn("5-second timeout, or a nonzero exit while running `--help`", section)
+        self.assertIn(
+            "the systemd user session's different `notify-send` lacks `--action` support",
+            section,
+        )
+
     def test_notify_send_probe_failure_only_warns(self) -> None:
         for probe_error in (
             OSError("unavailable"),
