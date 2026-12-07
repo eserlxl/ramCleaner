@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, TextIO
 
 from ramcleaner.actions import (
     StopResult,
+    _flock_exclusive,
     open_watch_lock,
     run_approved_stop,
     stop_finding,
@@ -369,8 +370,14 @@ class WatchLockBusy(Exception):
 
 
 @contextmanager
-def acquire_watch_lock(state_dir: Path) -> Iterator[TextIO]:
-    """Hold the exclusive writer lock or raise WatchLockBusy on contention."""
+def acquire_watch_lock(
+    state_dir: Path, *, on_wait: Callable[[], None] | None = None,
+) -> Iterator[TextIO]:
+    """Hold the exclusive writer lock.
+
+    Without on_wait, raise WatchLockBusy on contention; with it, call on_wait once
+    and block until the lock is free.
+    """
     try:
         lock_file = open_watch_lock(state_dir / "watch.lock")
     except OSError as exc:
@@ -378,7 +385,10 @@ def acquire_watch_lock(state_dir: Path) -> Iterator[TextIO]:
 
     with lock_file:
         try:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if on_wait is not None:
+                _flock_exclusive(lock_file.fileno(), on_wait)
+            else:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise WatchLockBusy("another watch is running") from exc
         except OSError as exc:

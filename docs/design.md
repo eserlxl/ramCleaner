@@ -266,8 +266,8 @@ Stopping is per finding and only after approval.
   (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
   samples, and the `stop:`, `key:` and `protect:` lines, and asks again; `h` hides the finding's job from
   `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
-  `another watch is running; not hidden` if the lock is held, or `cannot save hide: <exc>; not hidden` on
-  OSError, without stopping the finding) and stopping each approved finding before moving to the next.
+  first printing the `waiting for another ramcleaner run to finish ...` notice once and waiting if the lock is
+  held, or `cannot save hide: <exc>; not hidden` on OSError, without stopping the finding) and stopping each approved finding before moving to the next.
   `--owner PATTERN` (repeatable, rejecting blank patterns with exit 2 before scanning) filters findings by
   case-insensitive substring match against owner label or resolved owner cgroup path (OR across repeated
   flags) before `--skip-hidden` reads `ignored.json` and before prompting, printing `Findings: none` and

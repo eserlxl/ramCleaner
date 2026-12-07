@@ -1249,7 +1249,10 @@ def _hide_from_clean(
         print("not hidden (ignore_for_hours = 0)")
         return None
     until = time.time() + config.ignore_for_hours * 3600
-    err = _record_hide(history_file, finding.ignore_key, until, read_boot_id(proc_root))
+    err = _record_hide(
+        history_file, finding.ignore_key, until, read_boot_id(proc_root),
+        on_wait=_print_stop_wait,
+    )
     return err if err is not None else until
 
 
@@ -1268,15 +1271,18 @@ def _record_hide(
     key: str,
     value: float | dict[str, str],
     boot_id: str | None,
+    *,
+    on_wait: Callable[[], None] | None = None,
 ) -> str | None:
     # Records one suppression under watch.lock; None means saved; a non-empty string is
     # the failure reason (either another watch holds the lock or an OSError occurred).
+    # With on_wait, a busy lock is waited for instead of refused.
     # Hiding only silences notifications, never stops a process.
     history_path = Path(history_file)
     state_dir = history_path.parent
     ignored_path = state_dir / "ignored.json"
     try:
-        with acquire_watch_lock(state_dir):
+        with acquire_watch_lock(state_dir, on_wait=on_wait):
             # This write overwrites the file, so keep an unparsable one aside first.
             ignored = _load_ignored_for_edit(ignored_path, keep_corrupt=True)
             ignored[key] = value

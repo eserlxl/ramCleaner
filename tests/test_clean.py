@@ -1285,7 +1285,11 @@ class CleanHideTest(unittest.TestCase):
         self.assertEqual(stored, {first.ignore_key: expected_until})
         self.assertNotIn(first.key, stored)
 
-    def test_hide_when_lock_held_writes_nothing_and_prompts_next_finding(self) -> None:
+    def test_hide_waits_for_watch_lock_with_notice(self) -> None:
+        notice = (
+            "waiting for another ramcleaner run to finish (a watch waits until its "
+            "notifications are answered or closed; Ctrl-C quits)"
+        )
         first = Finding(
             key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
             rule="idle-clones",
@@ -1296,45 +1300,58 @@ class CleanHideTest(unittest.TestCase):
             reason="idle",
             job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
         )
-        second = Finding(
-            key="idle-clones:/app.slice/second.scope:('/usr/bin/bun', ('b.mjs',))",
-            rule="idle-clones",
-            owner_label="second owner",
-            pids=(11,),
-            rss_kb=1024,
-            swap_kb=0,
-            reason="idle",
-            job="idle-clones:('/usr/bin/bun', ('b.mjs',))",
-        )
+        now = 1_700_000_000.0
+        expected_until = now + 24 * 3600
         self.state_dir.mkdir(parents=True, exist_ok=True)
         lock_path = self.state_dir / "watch.lock"
-        stdout = io.StringIO()
-        with lock_path.open("w", encoding="utf-8") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with (
-                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
-                patch("ramcleaner.cli.detect", return_value=[first, second]),
-                patch("builtins.input", side_effect=["h", "n"]) as mock_input,
-                patch("ramcleaner.cli.stop_finding") as mock_stop,
-                redirect_stdout(stdout),
-                redirect_stderr(io.StringIO()),
-            ):
-                rc = main(
-                    [
-                        "clean",
-                        "--interval",
-                        "0",
-                        "--proc-root",
-                        str(self.proc_root),
-                        "--cgroup-root",
-                        str(self.cgroup_root),
-                    ]
+        real_flock = fcntl.flock
+        for busy in (True, False):
+            with self.subTest(busy=busy):
+                self.ignored_file.unlink(missing_ok=True)
+                stdout = io.StringIO()
+                with lock_path.open("a", encoding="utf-8") as hold:
+                    if busy:
+                        real_flock(hold.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                    def release_then_wait(fd, operation, hold=hold):
+                        if not operation & fcntl.LOCK_NB and not hold.closed:
+                            # Stand in for the watch finishing while clean waits.
+                            real_flock(hold.fileno(), fcntl.LOCK_UN)
+                        return real_flock(fd, operation)
+
+                    with (
+                        patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                        patch("ramcleaner.cli.detect", return_value=[first]),
+                        patch("ramcleaner.cli.time.time", return_value=now),
+                        patch("builtins.input", return_value="h"),
+                        patch("ramcleaner.cli.stop_finding") as mock_stop,
+                        patch("ramcleaner.actions.fcntl.flock", release_then_wait),
+                        redirect_stdout(stdout),
+                        redirect_stderr(io.StringIO()),
+                    ):
+                        rc = main(
+                            [
+                                "clean",
+                                "--interval",
+                                "0",
+                                "--proc-root",
+                                str(self.proc_root),
+                                "--cgroup-root",
+                                str(self.cgroup_root),
+                            ]
+                        )
+                self.assertEqual(rc, 0)
+                mock_stop.assert_not_called()
+                lines = stdout.getvalue().splitlines()
+                hidden = next(
+                    i for i, line in enumerate(lines) if line.startswith("hidden from watch until ")
                 )
-        self.assertEqual(rc, 1)
-        self.assertEqual(mock_input.call_args_list, [call("Stop it? [y/N/d/h/?] ")] * 2)
-        mock_stop.assert_not_called()
-        self.assertFalse(self.ignored_file.exists())
-        self.assertIn("another watch is running; not hidden\n", stdout.getvalue())
+                if busy:
+                    self.assertEqual(lines.count(notice), 1)
+                    self.assertLess(lines.index(notice), hidden)
+                else:
+                    self.assertNotIn(notice, lines)
+                self.assertEqual(load_ignored(self.ignored_file), {first.ignore_key: expected_until})
 
     def test_hide_on_unwritable_state_dir_keeps_prompting(self) -> None:
         first = Finding(
