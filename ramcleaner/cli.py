@@ -830,7 +830,10 @@ def _check_setup(
             other = "kdialog" if dialog_name == "zenity" else "zenity"
             if which(other):
                 config_str = _escape_unprintable(str(config_path))
-                hint = f'; {other} found: set dialog = "{other}" in {config_str}'
+                hint = (
+                    f'; {other} found: set dialog = "{other}" at the top of {config_str}, '
+                    "above any [table] header"
+                )
         print(
             f"{dialog_name}: missing (warning: Hide... falls back to the dismissal duration, "
             f"Details... is unavailable{hint})"

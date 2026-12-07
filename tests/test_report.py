@@ -2639,7 +2639,8 @@ class CheckTest(unittest.TestCase):
             rc, out = self._check(missing=("zenity",))
             self.assertEqual(rc, 0)
             self.assertIn(
-                f'zenity: {plain}; kdialog found: set dialog = "kdialog" in {config_str})\n',
+                f'zenity: {plain}; kdialog found: set dialog = "kdialog" at the top of '
+                f"{config_str}, above any [table] header)\n",
                 out,
             )
 
@@ -2648,7 +2649,8 @@ class CheckTest(unittest.TestCase):
             rc, out = self._check(missing=("kdialog",))
             self.assertEqual(rc, 0)
             self.assertIn(
-                f'kdialog: {plain}; zenity found: set dialog = "zenity" in {config_str})\n',
+                f'kdialog: {plain}; zenity found: set dialog = "zenity" at the top of '
+                f"{config_str}, above any [table] header)\n",
                 out,
             )
 

@@ -182,7 +182,11 @@ def _captured_key(key: str, val: Any) -> None:
     """Reject a top-level key that TOML placed inside the [key] or [[key]] table above it."""
     if isinstance(val, dict):
         for inner, entry in val.items():
-            if inner in _ALL_KEYS and not isinstance(entry, str):
+            # A string value is a pattern or owner, except a pasted `dialog = "kdialog"` line:
+            # a dialog tool name is never a real stop command.
+            if inner in _ALL_KEYS and (
+                not isinstance(entry, str) or (inner == "dialog" and entry in _DIALOG_TOOLS)
+            ):
                 header = f"[{key}]"
                 break
         else:

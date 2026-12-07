@@ -305,6 +305,11 @@ class ConfigTest(unittest.TestCase):
             (('[[idle_group_limits]]\ncommand = ["bun"]\nmin_group_mb = 1\n'
               'protected = ["foo"]\n'),
              "protected", r"\[\[idle_group_limits\]\]"),
+            # check's dialog hint pasted at the end of a file that ends in a rule table.
+            ('[stop_rules]\n"a" = "stop-a"\ndialog = "kdialog"\n',
+             "dialog", r"\[stop_rules\]"),
+            ('[owner_stop_rules]\n"app.service" = "stop-a"\ndialog = "zenity"\n',
+             "dialog", r"\[owner_stop_rules\]"),
         )
         for text, inner, table in cases:
             with self.subTest(inner=inner, table=table), tempfile.TemporaryDirectory() as tmp:
