@@ -174,6 +174,14 @@ Stopping is per finding and only after approval.
   those survivors (`stop_finding(..., use_stop_rules=False)` on the finding with `pids` replaced),
   with the same pidfd re-verification and `SIGKILL` only under `--force`; anything but `y`/`yes`
   sends nothing. `watch` never falls back from a rule.
+- An **owner stop rule** (`owner_stop_rules`) maps an owner name to a graceful command such as
+  `systemctl --user stop indexer.service` or `flatpak kill org.example.App`. Owner rules are
+  tried after every regex stop rule and match only when every verified target's owner equals the
+  name exactly, as the owner label or the last component of the owner cgroup from
+  `resolve_owner`. A terminal tab is its own owner, so a rule naming the terminal app never stops
+  work inside its tabs. `match_stop_rule` applies both kinds, so the preview, `report --details`,
+  `report --json`, `clean`, `watch` and the run-time preview and unverified-member checks treat
+  them alike.
 - For a `zombie` finding without a stop rule, ramCleaner sends `SIGCHLD` to the parent through
   its pidfd. It checks each child every 0.2 s for up to 2 s. Reaping is confirmed when the
   child's `/proc/PID` directory disappears or its `stat` shows the same PID with a different
@@ -288,7 +296,7 @@ Stopping is per finding and only after approval.
   or `XDG_STATE_HOME` gives the timer a different config or state directory than the shell, it
   prints a `session:` warning naming both paths (why `report` and `ignored` can show no watch
   history); this warning never changes the exit status. It also prints a `session:` warning when
-  a `stop_rules` executable, `notify-send` or `zenity` is not found on the systemd user session
+  a `stop_rules` or `owner_stop_rules` executable, `notify-send` or `zenity` is not found on the systemd user session
   `PATH`, and a `timer:` warning when the timer is active but `is-enabled` is not `enabled`, so it
   is not started at next login; neither warning changes the exit status. Exits 1 when `config.toml` is invalid or
   unreadable, or `notify-send` is missing or lacks `--action` support, else 0, including when

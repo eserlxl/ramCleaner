@@ -45,6 +45,7 @@ The `--interval` option for `report`, `clean`, and `watch` accepts fractional se
 | `protected` | array of strings | `[]` | Additional process `comm` names (from `/proc/PID/stat`) that are never findings and never stopped (they still appear in `report`'s memory rows). Extends the built-in protected set: PID `1`, the current `ramcleaner` process and its parent, processes in a cgroup subtree where any directory up to `cgroup_root` has the `user.oomd_omit` or `user.oomd_avoid` extended attribute set to `1` (`ManagedOOMPreference=omit` or `avoid` for `systemd-oomd`), and `comm` in `systemd`, `kwin_wayland`, `kwin_x11`, `Xwayland`, `Xorg`, `plasmashell`, `ksmserver`, `gnome-shell`, `gnome-session-b`, `cinnamon`, `cinnamon-sessio`, `xfwm4`, `xfce4-session`, `marco`, `mate-session`, `lxqt-session`, `sway`, `Hyprland`, `cosmic-comp`, `cosmic-session`, `gala`, `dbus-daemon`, `dbus-broker`, and `dbus-broker-lau`. A name longer than 15 bytes is a configuration error because `/proc` truncates `comm` to 15 bytes. |
 | `protected_commands` | array of non-empty string arrays | `[]` | Exact argv prefixes that are never reported as findings or stopped. Each prefix matches complete arguments from `argv[0]`; additional trailing arguments are allowed. An empty outer array disables this extra protection. |
 | `stop_rules` | array of `[pattern, command]` pairs, array of `{pattern, command}` tables, or table | `[]` | Ordered list of `(pattern, command)` pairs checked before sending `SIGTERM`. If `re.search(pattern, " ".join(cmdline))` matches any verified target process in the finding, `command` is split with `shlex.split` and run without a shell (60 s timeout) instead of signaling the PIDs directly. Pairs are tried in order and the first matching pair's command runs; later pairs are not tried, so list specific patterns before broad ones. Every pattern must be a valid regular expression compilable by `re.compile`, and every command must be non-empty and parseable by `shlex.split`; invalid regex patterns, empty or whitespace commands, and unsplittable command strings (such as unbalanced quotes) are rejected with a configuration error. A command that exits with a non-zero status is reported as `rule failed: <command> (exit status N)`. |
+| `owner_stop_rules` | array of `[owner, command]` pairs, array of `{owner, command}` tables, or table | `[]` | Ordered list of `(owner, command)` pairs tried after every `stop_rules` pattern failed to match. A pair matches when the finding has at least one verified target and every target's owner equals `owner` exactly, compared with the owner label (`indexer` for `background.slice/indexer.service`, `org.example.App` for `app-flatpak-org.example.App-123.scope`) or the last component of the owner cgroup (`indexer.service`, `app-flatpak-org.example.App-123.scope`). A process in a terminal tab belongs to the tab (`org.kde.konsole tab 42`, cgroup `tab(42).scope`), so a rule for `org.kde.konsole` never matches it. The first matching pair's command runs exactly as a `stop_rules` command: previewed before approval, split with `shlex.split`, run without a shell (60 s timeout) and skipped when a member could not be verified. Owners must not be empty or whitespace only; commands are validated as for `stop_rules`. See [`owner_stop_rules`](#owner_stop_rules). |
 
 ## `protected_commands` matching
 
@@ -79,6 +80,19 @@ You do not have to build the prefix by hand: `ramcleaner report --details` and a
    [stop_rules]
    "\\.codex/plugins/cache/context-mode/.*/start\\.mjs" = "codex app-server daemon stop"
    ```
+
+## `owner_stop_rules`
+
+`owner_stop_rules` binds a graceful stop command to the systemd user unit or app that owns a finding, for services that run a generic interpreter or Flatpak apps whose command lines (`/app/bin/...`) no regex can tell apart. It accepts the same three TOML shapes as `stop_rules`, with `owner` in place of `pattern`:
+
+```toml
+owner_stop_rules = [
+  ["indexer.service", "systemctl --user stop indexer.service"],
+  ["org.example.App", "flatpak kill org.example.App"],
+]
+```
+
+Stopping a systemd unit through `systemctl --user stop` keeps systemd from restarting a service that a `SIGTERM` would have killed. `stop_rules` are tried first, so a matching pattern wins over an owner rule. Every target process must belong to the named owner: a finding that spans two owners matches no owner rule. The owner `report` prints for a finding is the label to use.
 
 ## Example: stopping the Codex `app-server` daemon cleanly
 

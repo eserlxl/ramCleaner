@@ -534,6 +534,55 @@ class ConfigTest(unittest.TestCase):
                     with self.assertRaisesRegex(ConfigError, "stop_rules"):
                         load_config(cfg_path)
 
+    def test_valid_owner_stop_rules_shapes(self) -> None:
+        expected = (
+            ("indexer.service", "systemctl --user stop indexer.service"),
+            ("org.example.App", "flatpak kill org.example.App"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for text in (
+                (
+                    'owner_stop_rules = [\n'
+                    '  ["indexer.service", "systemctl --user stop indexer.service"],\n'
+                    '  ["org.example.App", "flatpak kill org.example.App"],\n'
+                    ']\n'
+                ),
+                (
+                    '[[owner_stop_rules]]\n'
+                    'owner = "indexer.service"\n'
+                    'command = "systemctl --user stop indexer.service"\n'
+                    '[[owner_stop_rules]]\n'
+                    'owner = "org.example.App"\n'
+                    'command = "flatpak kill org.example.App"\n'
+                ),
+                (
+                    '[owner_stop_rules]\n'
+                    '"indexer.service" = "systemctl --user stop indexer.service"\n'
+                    '"org.example.App" = "flatpak kill org.example.App"\n'
+                ),
+            ):
+                with self.subTest(text=text):
+                    cfg_path.write_text(text, encoding="utf-8")
+                    cfg = load_config(cfg_path)
+                    self.assertEqual(cfg.owner_stop_rules, expected)
+                    self.assertEqual(cfg.stop_rules, ())
+
+    def test_invalid_owner_stop_rules_raise_config_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for value in (
+                '1', '"x"', '{ a = 1 }', '[["only-owner"]]', '[{ owner = "a" }]',
+                '[{ pattern = "a", command = "stop" }]',
+                '[["", "stop"]]', '[["   ", "stop"]]', '[["\\t", "stop"]]',
+                '[["app", ""]]', '[["app", "   "]]', '[["app", "stop \'unbalanced"]]',
+                '[["app", "\'\' arg"]]', '[["app", "ec\\u0000ho"]]',
+            ):
+                with self.subTest(value=value):
+                    cfg_path.write_text(f"owner_stop_rules = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(ConfigError, "'owner_stop_rules'"):
+                        load_config(cfg_path)
+
     def test_protected_name_longer_than_comm_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

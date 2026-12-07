@@ -943,7 +943,7 @@ def _check_session_executables(
         return found
 
     if config is not None:
-        for _, command in config.stop_rules:
+        for _, command in (*config.stop_rules, *config.owner_stop_rules):
             try:
                 tokens = shlex.split(command)
             except (ValueError, TypeError):

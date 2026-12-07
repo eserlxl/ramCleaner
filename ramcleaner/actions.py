@@ -261,9 +261,21 @@ def _wait_for_exit(
         sleep(0.2)
 
 
+def _owner_names(proc: Proc) -> tuple[str, str]:
+    owner, owner_cg = resolve_owner(proc.cgroup)
+    return owner.label, owner_cg.rsplit("/", 1)[-1]
+
+
 def match_stop_rule(targets: Sequence[Proc], config: Config) -> str | None:
     for pattern, command in config.stop_rules:
         if any(re.search(pattern, " ".join(proc.cmdline)) for proc in targets):
+            return command
+    if not targets or not config.owner_stop_rules:
+        return None
+    # An owner rule stops a whole unit or app, so every target must belong to it.
+    names = [_owner_names(proc) for proc in targets]
+    for owner, command in config.owner_stop_rules:
+        if all(owner in proc_names for proc_names in names):
             return command
     return None
 

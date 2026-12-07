@@ -2341,6 +2341,31 @@ class CheckTest(unittest.TestCase):
         )
         self.assertLess(out.index("session: codex"), out.index("timer: "))
 
+    def test_session_path_checks_owner_stop_rule_executables(self) -> None:
+        self.config_file.parent.mkdir(parents=True)
+        self.config_file.write_text(
+            'stop_rules = [["app", "/usr/bin/codex app-server daemon stop"]]\n'
+            'owner_stop_rules = [\n'
+            '  ["indexer.service", "systemctl --user stop indexer.service"],\n'
+            '  ["org.example.App", "flatpak kill org.example.App"],\n'
+            ']\n',
+            encoding="utf-8",
+        )
+        rc, out = self._check(
+            session_missing=("flatpak",),
+            environment=f"DISPLAY=:0\nPATH=/opt/session\nXDG_CONFIG_HOME={self.root / 'config'}\n",
+        )
+        self.assertEqual(rc, 0)
+        self.assertIn(("/usr/bin/codex", "/opt/session"), self.which_calls)
+        self.assertIn(("systemctl", "/opt/session"), self.which_calls)
+        self.assertIn(("flatpak", "/opt/session"), self.which_calls)
+        self.assertIn(
+            "session: flatpak not found on the systemd user session PATH "
+            "(warning: set PATH in ~/.config/environment.d/ or use an absolute path)\n",
+            out,
+        )
+        self.assertNotIn("session: systemctl not found", out)
+
     def test_session_path_absolute_command_found_prints_nothing(self) -> None:
         self.config_file.parent.mkdir(parents=True)
         self.config_file.write_text(

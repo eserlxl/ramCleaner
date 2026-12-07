@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -45,8 +46,8 @@ _INT_KEYS = frozenset(_INT_MINIMUMS)
 _BOOL_KEYS = frozenset({"other_users_notify", "defer_when_idle"})
 _DIALOG_TOOLS = frozenset({"zenity", "kdialog"})
 _ALL_KEYS = _INT_KEYS | _BOOL_KEYS | {
-    "dialog", "protected", "protected_commands", "stop_rules", "quiet_hours",
-    "idle_group_limits", "growth_limits",
+    "dialog", "protected", "protected_commands", "stop_rules", "owner_stop_rules",
+    "quiet_hours", "idle_group_limits", "growth_limits",
 }
 _HHMM = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
@@ -69,6 +70,7 @@ class Config:
     defer_when_idle: bool = False
     protected: tuple[str, ...] = ()
     stop_rules: tuple[tuple[str, str], ...] = ()
+    owner_stop_rules: tuple[tuple[str, str], ...] = ()
     protected_commands: tuple[tuple[str, ...], ...] = ()
     quiet_hours: tuple[str, ...] = ()
     idle_group_limits: tuple[tuple[tuple[str, ...], int], ...] = ()
@@ -81,6 +83,19 @@ def _default_config_path() -> Path:
     return base / "ramcleaner" / "config.toml"
 
 
+def _validate_stop_command(key: str, command: str) -> None:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        raise ConfigError(
+            f"Invalid command in '{key}': {command!r} ({exc})"
+        ) from exc
+    if not tokens or not tokens[0]:
+        raise ConfigError(f"Empty command in '{key}': {command!r}")
+    if any("\x00" in token for token in tokens):
+        raise ConfigError(f"NUL byte in '{key}' command: {command!r}")
+
+
 def _validate_stop_rule(pattern: str, command: str) -> tuple[str, str]:
     try:
         re.compile(pattern)
@@ -88,24 +103,24 @@ def _validate_stop_rule(pattern: str, command: str) -> tuple[str, str]:
         raise ConfigError(
             f"Invalid regex pattern {pattern!r} in 'stop_rules': {exc}"
         ) from exc
-    try:
-        tokens = shlex.split(command)
-    except ValueError as exc:
-        raise ConfigError(
-            f"Invalid command in 'stop_rules': {command!r} ({exc})"
-        ) from exc
-    if not tokens or not tokens[0]:
-        raise ConfigError(f"Empty command in 'stop_rules': {command!r}")
-    if any("\x00" in token for token in tokens):
-        raise ConfigError(f"NUL byte in 'stop_rules' command: {command!r}")
+    _validate_stop_command("stop_rules", command)
     return (pattern, command)
 
 
-def _parse_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
+def _validate_owner_stop_rule(owner: str, command: str) -> tuple[str, str]:
+    if not owner.strip():
+        raise ConfigError(f"Empty owner in 'owner_stop_rules': {owner!r}")
+    _validate_stop_command("owner_stop_rules", command)
+    return (owner, command)
+
+
+def _parse_rule_pairs(
+    raw: Any, key: str, field: str, validate: Callable[[str, str], tuple[str, str]],
+) -> tuple[tuple[str, str], ...]:
     if isinstance(raw, dict):
         if all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
-            return tuple(_validate_stop_rule(k, v) for k, v in raw.items())
-        raise ConfigError("Invalid type for key 'stop_rules'")
+            return tuple(validate(k, v) for k, v in raw.items())
+        raise ConfigError(f"Invalid type for key '{key}'")
     if isinstance(raw, list):
         pairs: list[tuple[str, str]] = []
         for item in raw:
@@ -115,18 +130,26 @@ def _parse_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
                 and isinstance(item[0], str)
                 and isinstance(item[1], str)
             ):
-                pairs.append(_validate_stop_rule(item[0], item[1]))
+                pairs.append(validate(item[0], item[1]))
             elif (
                 isinstance(item, dict)
-                and set(item.keys()) == {"pattern", "command"}
-                and isinstance(item["pattern"], str)
+                and set(item.keys()) == {field, "command"}
+                and isinstance(item[field], str)
                 and isinstance(item["command"], str)
             ):
-                pairs.append(_validate_stop_rule(item["pattern"], item["command"]))
+                pairs.append(validate(item[field], item["command"]))
             else:
-                raise ConfigError("Invalid type for key 'stop_rules'")
+                raise ConfigError(f"Invalid type for key '{key}'")
         return tuple(pairs)
-    raise ConfigError("Invalid type for key 'stop_rules'")
+    raise ConfigError(f"Invalid type for key '{key}'")
+
+
+def _parse_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
+    return _parse_rule_pairs(raw, "stop_rules", "pattern", _validate_stop_rule)
+
+
+def _parse_owner_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
+    return _parse_rule_pairs(raw, "owner_stop_rules", "owner", _validate_owner_stop_rule)
 
 
 def _parse_command_limits(
@@ -229,5 +252,7 @@ def load_config(path: str | Path | None = None) -> Config:
             kwargs[key] = _parse_command_limits(key, val, field)
         elif key == "stop_rules":
             kwargs["stop_rules"] = _parse_stop_rules(val)
+        elif key == "owner_stop_rules":
+            kwargs["owner_stop_rules"] = _parse_owner_stop_rules(val)
 
     return Config(**kwargs)

@@ -2791,5 +2791,131 @@ class ActionsTest(unittest.TestCase):
                     self.assertEqual(sorted(self.closed_tokens), sorted(self.opened_tokens))
 
 
+class OwnerStopRulesTest(unittest.TestCase):
+    # Reuse ActionsTest's pidfd, signal and run fakes without rerunning its tests.
+    setUp = ActionsTest.setUp
+    fake_monotonic = ActionsTest.fake_monotonic
+    fake_sleep = ActionsTest.fake_sleep
+    fake_pidfd_open = ActionsTest.fake_pidfd_open
+    fake_pidfd_ready = ActionsTest.fake_pidfd_ready
+    fake_send_signal = ActionsTest.fake_send_signal
+    fake_close = ActionsTest.fake_close
+    fake_run = ActionsTest.fake_run
+    stop = ActionsTest.stop
+    _reset_stop_tracking = ActionsTest._reset_stop_tracking
+
+    USER = "/user.slice/user-1000.slice/user@1000.service"
+    UNIT_CG = f"{USER}/background.slice/indexer.service"
+    FLATPAK_CG = f"{USER}/app.slice/app-flatpak-org.example.App-123.scope"
+    TERMINAL_CG = f"{USER}/app.slice/app-org.kde.konsole-1.scope"
+    TAB_CG = f"{TERMINAL_CG}/tab(42).scope"
+
+    def _owner_finding(self, *specs: dict) -> Finding:
+        self._reset_stop_tracking()
+        self.runs.clear()
+        self.specs = [
+            {"ppid": 20, "rss_kb": 1024, "start_ticks": 100, **spec} for spec in specs
+        ]
+        for spec in self.specs:
+            write_proc(self.proc_root, spec)
+        procs = scan_processes(self.proc_root)
+        pids = tuple(spec["pid"] for spec in self.specs)
+        self.finding = Finding(
+            key=f"idle-clones:{pids}",
+            rule="idle-clones",
+            owner_label="fixture",
+            pids=pids,
+            rss_kb=1024 * len(pids),
+            swap_kb=0,
+            reason="fixture",
+            procs=tuple(procs[pid] for pid in pids),
+        )
+        return self.finding
+
+    def test_owner_stop_rules_match_unit_and_app_without_matching_tabs(self) -> None:
+        indexer = ({"pid": 30, "comm": "node", "cmdline": ("/usr/bin/node", "/opt/indexer/main.js"),
+                    "cgroup": self.UNIT_CG},
+                   {"pid": 31, "comm": "node", "cmdline": ("/usr/bin/node", "/opt/indexer/worker.js"),
+                    "cgroup": self.UNIT_CG})
+        app = {"pid": 40, "comm": "example", "cmdline": ("/app/bin/example",),
+               "cgroup": self.FLATPAK_CG}
+        tab = {"pid": 50, "comm": "agent", "cmdline": ("/usr/bin/agent", "--serve"),
+               "cgroup": self.TAB_CG}
+        terminal = {"pid": 51, "comm": "konsole", "cmdline": ("/usr/bin/konsole",),
+                    "cgroup": self.TERMINAL_CG}
+        unit_stop = "systemctl --user stop indexer.service"
+        app_stop = "flatpak kill org.example.App"
+
+        # A systemd user unit matches by label and by unit name; the command runs split, no shell.
+        for owner in ("indexer", "indexer.service"):
+            with self.subTest(owner=owner):
+                finding = self._owner_finding(*indexer)
+                config = Config(term_timeout=1, owner_stop_rules=(("other", "never-run"),
+                                                                  (owner, unit_stop)))
+                self.assertEqual(match_stop_rule(finding.procs, config), unit_stop)
+                self.assertEqual(
+                    stop_rule_preview(finding, config),
+                    f"Stop rule: {unit_stop}\n"
+                    "This may stop the whole daemon, affecting processes beyond the selected PIDs.",
+                )
+                result = self.stop(finding, config)
+                self.assertEqual(result.method, f"rule: {unit_stop}")
+                self.assertEqual(result.stopped, (30, 31))
+                self.assertEqual(
+                    self.runs, [(["systemctl", "--user", "stop", "indexer.service"], False, 60)]
+                )
+                self.assertEqual(self.signals, [])
+
+        # A Flatpak app matches by app id and by its scope name.
+        for owner in ("org.example.App", "app-flatpak-org.example.App-123.scope"):
+            with self.subTest(owner=owner):
+                finding = self._owner_finding(app)
+                config = Config(term_timeout=1, owner_stop_rules=((owner, app_stop),))
+                self.assertIn(f"Stop rule: {app_stop}\n", stop_rule_preview(finding, config) or "")
+                result = self.stop(finding, config)
+                self.assertEqual(result.method, f"rule: {app_stop}")
+                self.assertEqual(self.runs, [(["flatpak", "kill", "org.example.App"], False, 60)])
+
+        # A terminal tab is its own owner: the terminal app's rule never stops work in its tabs.
+        terminal_rule = Config(term_timeout=1, owner_stop_rules=(("org.kde.konsole", "never-run"),))
+        finding = self._owner_finding(tab)
+        self.assertIsNone(match_stop_rule(finding.procs, terminal_rule))
+        self.assertIsNone(stop_rule_preview(finding, terminal_rule))
+        result = self.stop(finding, terminal_rule)
+        self.assertEqual((result.method, result.stopped), ("SIGTERM", (50,)))
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [(50, signal.SIGTERM)])
+        finding = self._owner_finding(terminal)
+        self.assertEqual(match_stop_rule(finding.procs, terminal_rule), "never-run")
+        self.assertIsNone(match_stop_rule(finding.procs[:0], terminal_rule))
+
+        # Every target must belong to the owner, so a finding spanning two owners never matches.
+        mixed = self._owner_finding(indexer[0], app)
+        both = Config(owner_stop_rules=(("indexer", unit_stop), ("org.example.App", app_stop)))
+        self.assertIsNone(match_stop_rule(mixed.procs, both))
+
+        # stop_rules are tried first and win over a matching owner rule.
+        finding = self._owner_finding(*indexer)
+        precedence = Config(
+            term_timeout=1,
+            stop_rules=(("indexer/main", "regex-stop"),),
+            owner_stop_rules=(("indexer", unit_stop),),
+        )
+        self.assertEqual(match_stop_rule(finding.procs, precedence), "regex-stop")
+        self.assertEqual(self.stop(finding, precedence).method, "rule: regex-stop")
+
+        # An owner rule receives no PID list, so an unverified member blocks it.
+        finding = self._owner_finding(*indexer)
+        write_proc(self.proc_root, {**self.specs[1], "start_ticks": 999})
+        config = Config(term_timeout=1, owner_stop_rules=(("indexer", unit_stop),))
+        blocked = self.stop(finding, config)
+        self.assertEqual(blocked.method, "skipped")
+        self.assertEqual(
+            blocked.skipped, ((31, "pid reused"), (30, "rule skipped for unverified member")),
+        )
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+
+
 if __name__ == "__main__":
     unittest.main()
