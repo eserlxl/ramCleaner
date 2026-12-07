@@ -1583,6 +1583,31 @@ def _service_show(
 SERVICE_FINISHED = _service_show()
 
 
+class DocsTest(unittest.TestCase):
+    def test_docs_quote_stop_rule_preview(self) -> None:
+        proc = Proc(
+            pid=10, ppid=1, state="S", comm="bun", cmdline=("/usr/bin/bun", "start.mjs"),
+            uid=os.getuid(), rss_kb=300 * 1024, swap_kb=0, cpu_ticks=0, start_ticks=100,
+            cgroup="/user.slice",
+        )
+        finding = detect_module.Finding(
+            key="idle-clones:bun", rule="idle-clones", owner_label="bun", pids=(10,),
+            rss_kb=300 * 1024, swap_kb=0, reason="idle copies of bun", procs=(proc,),
+        )
+        preview = actions_module.stop_rule_preview(
+            finding, Config(stop_rules=((r"start\.mjs", "systemctl --user stop bun.service"),))
+        )
+        assert preview is not None
+        first, warning = preview.split("\n")
+        self.assertEqual(first, "Stop rule: systemctl --user stop bun.service")
+
+        docs_dir = Path(__file__).resolve().parents[1] / "docs"
+        reference = (docs_dir / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("### `ramcleaner clean`")
+        section = reference[start:reference.index("### `ramcleaner watch`", start)]
+        self.assertIn(f"\nStop rule: <command>\n{warning}\n", section)
+
+
 class CheckTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()

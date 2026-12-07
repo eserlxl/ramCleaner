@@ -268,6 +268,8 @@ Stopping is per finding and only after approval.
 - `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--owner PATTERN] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn,
   after printing the finding line and, for a target in a `.service` cgroup with other live same-user
   processes, the same `also in <unit>:` line `report --details` prints, so they are named before the first prompt
+  and, when a `stop_rules` pattern or `owner_stop_rules` owner matches, `Stop rule: <command>` and
+  `This may stop the whole daemon, affecting processes beyond the selected PIDs.`
   (`?` explains the choices and asks again; `d` lists the finding's processes, the `also in <unit>:` line again, a growth finding's
   samples, and the `stop:`, `key:`, `protect:` and (growth or idle-clones) `limit:` lines, and asks again; `h` hides the finding's job from
   `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
