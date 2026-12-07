@@ -727,6 +727,10 @@ def _check_setup(
     notify_send = which("notify-send")
     if notify_send:
         check_notify_actions(notify_send, "notify-send")
+        if which("busctl"):
+            notifications_line = _notification_server_line(run)
+            if notifications_line is not None:
+                print(notifications_line)
     else:
         print("notify-send: missing (required: watch cannot show notifications)")
         failed = True
@@ -844,6 +848,62 @@ def _unquote_systemd_value(value: str) -> str:
 
     body = value[2:-1].encode("utf-8", "surrogateescape")
     return _SYSTEMD_ESCAPE.sub(replace, body).decode("utf-8", "replace")
+
+
+NOTIFICATIONS_NAME = "org.freedesktop.Notifications"
+
+
+def _busctl_reply(run, args: list[str]) -> list[str] | None:
+    try:
+        completed = run(
+            ["busctl", "--user", *args],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.split()
+
+
+def _busctl_string_array(reply: list[str] | None) -> list[str] | None:
+    if not reply or reply[0] != "as":
+        return None
+    return reply[2:]
+
+
+def _notification_server_line(run) -> str | None:
+    dbus = ["org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus"]
+    owner = _busctl_reply(run, ["call", *dbus, "NameHasOwner", "s", NOTIFICATIONS_NAME])
+    if owner == ["b", "false"]:
+        names = _busctl_string_array(_busctl_reply(run, ["call", *dbus, "ListActivatableNames"]))
+        if names is None:
+            return None
+        if f'"{NOTIFICATIONS_NAME}"' in names:
+            return "notifications: server activatable on the session bus"
+        return (
+            "notifications: no server on the session bus "
+            "(warning: watch popups fail until a notification daemon runs)"
+        )
+    if owner != ["b", "true"]:
+        return None
+    capabilities = _busctl_string_array(_busctl_reply(run, [
+        "--auto-start=no", "call", NOTIFICATIONS_NAME, "/org/freedesktop/Notifications",
+        NOTIFICATIONS_NAME, "GetCapabilities",
+    ]))
+    if capabilities is None:
+        return None
+    if '"actions"' in capabilities:
+        return "notifications: server running"
+    return (
+        "notifications: server running (warning: no actions capability; popups show no "
+        "Stop, Later, Hide... or Details... buttons, and closing one hides the finding "
+        "for ignore_for_hours)"
+    )
 
 
 def _systemd_environment(run) -> dict[str, str] | None:

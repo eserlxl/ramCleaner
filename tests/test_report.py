@@ -1583,7 +1583,14 @@ class CheckTest(unittest.TestCase):
         monotonic: Callable[[], float] = time.monotonic,
         session_which: Callable[..., str | None] | None = None,
         notify_results: dict[str, tuple[int, str]] | None = None,
+        bus: dict[str, tuple[int, str]] | None = None,
     ) -> tuple[int, str]:
+        bus_replies = {
+            "NameHasOwner": (0, "b true\n"),
+            "ListActivatableNames": (0, 'as 1 "org.freedesktop.DBus"\n'),
+            "GetCapabilities": (0, 'as 3 "actions" "body" "persistence"\n'),
+            **(bus or {}),
+        }
         if enabled is not None:
             timer_enabled = enabled
         if environment is None:
@@ -1624,6 +1631,11 @@ class CheckTest(unittest.TestCase):
                 return subprocess.CompletedProcess(
                     argv, status, stdout=output, stderr=""
                 )
+            if argv[0] == "busctl":
+                self.assertEqual(kwargs["timeout"], 5)
+                method = next(arg for arg in argv if arg in bus_replies)
+                status, output = bus_replies[method]
+                return subprocess.CompletedProcess(argv, status, stdout=output, stderr="")
             if argv[2] == "show-environment":
                 if isinstance(environment, Exception):
                     raise environment
@@ -1681,6 +1693,7 @@ class CheckTest(unittest.TestCase):
             f"history: {self.root / 'state' / 'ramcleaner' / 'history.json'} "
             "(no usable watch scans from this boot in the last 24 h)\n"
             "notify-send: /usr/bin/notify-send\n"
+            "notifications: server running\n"
             "zenity: /usr/bin/zenity\n"
             "timer: ramcleaner-watch.timer active\n"
             "service: ramcleaner-watch.service last run finished\n",
@@ -1689,6 +1702,15 @@ class CheckTest(unittest.TestCase):
             self.calls,
             [
                 ["/usr/bin/notify-send", "--help"],
+                [
+                    "busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                    "org.freedesktop.DBus", "NameHasOwner", "s", "org.freedesktop.Notifications",
+                ],
+                [
+                    "busctl", "--user", "--auto-start=no", "call",
+                    "org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications", "GetCapabilities",
+                ],
                 ["systemctl", "--user", "show-environment"],
                 [
                     "systemctl", "--user", "show", "ramcleaner-watch.service",
@@ -1700,6 +1722,67 @@ class CheckTest(unittest.TestCase):
                 ["systemctl", "--user", "is-enabled", "ramcleaner-watch.timer"],
             ],
         )
+
+    def test_warns_when_no_notification_server(self) -> None:
+        rc, out = self._check(bus={"NameHasOwner": (0, "b false\n")})
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "notify-send: /usr/bin/notify-send\n"
+            "notifications: no server on the session bus "
+            "(warning: watch popups fail until a notification daemon runs)\n",
+            out,
+        )
+        self.assertIn(
+            [
+                "busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "ListActivatableNames",
+            ],
+            self.calls,
+        )
+        self.assertFalse(any("GetCapabilities" in argv for argv in self.calls))
+
+    def test_activatable_notification_server_is_reported(self) -> None:
+        rc, out = self._check(bus={
+            "NameHasOwner": (0, "b false\n"),
+            "ListActivatableNames": (
+                0, 'as 2 "org.freedesktop.DBus" "org.freedesktop.Notifications"\n',
+            ),
+        })
+        self.assertEqual(rc, 0)
+        self.assertIn("notifications: server activatable on the session bus\n", out)
+        self.assertFalse(any("GetCapabilities" in argv for argv in self.calls))
+
+    def test_notification_server_without_actions_warns(self) -> None:
+        rc, out = self._check(bus={"GetCapabilities": (0, 'as 2 "body" "persistence"\n')})
+        self.assertEqual(rc, 0)
+        self.assertIn(
+            "notifications: server running (warning: no actions capability; popups show no "
+            "Stop, Later, Hide... or Details... buttons, and closing one hides the finding "
+            "for ignore_for_hours)\n",
+            out,
+        )
+
+    def test_busctl_missing_prints_no_notifications_line(self) -> None:
+        for missing, expected_rc in ((("busctl",), 0), (("notify-send",), 1)):
+            with self.subTest(missing=missing):
+                self.calls.clear()
+                rc, out = self._check(missing=missing)
+                self.assertEqual(rc, expected_rc)
+                self.assertNotIn("notifications:", out)
+                self.assertFalse(any(argv[0] == "busctl" for argv in self.calls))
+
+    def test_failed_bus_probe_prints_no_notifications_line(self) -> None:
+        for bus in (
+            {"NameHasOwner": (1, "")},
+            {"NameHasOwner": (0, "garbage\n")},
+            {"NameHasOwner": (0, "b false\n"), "ListActivatableNames": (1, "")},
+            {"GetCapabilities": (1, "")},
+            {"GetCapabilities": (0, "s actions\n")},
+        ):
+            with self.subTest(bus=bus):
+                rc, out = self._check(bus=bus)
+                self.assertEqual(rc, 0)
+                self.assertNotIn("notifications:", out)
 
     def test_unreadable_config_is_an_error(self) -> None:
         stderr = io.StringIO()
@@ -2316,7 +2399,7 @@ class CheckTest(unittest.TestCase):
                 run=fake_run, which=lambda name: f"/usr/bin/{name}", proc_root=self.proc_root
             )
         self.assertEqual(rc, 0)
-        self.assertEqual(len(seen_kwargs), 4)
+        self.assertEqual(len(seen_kwargs), 5)
         self.assertTrue(all(kw.get("errors") == "replace" for kw in seen_kwargs))
         out = stdout.getvalue()
         self.assertIn("notify-send:", out)
