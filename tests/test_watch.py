@@ -4154,7 +4154,7 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(len(created), 3)
         argv = created[0].argv
         self.assertEqual(
-            argv[:8],
+            argv[:9],
             [
                 "notify-send",
                 "--app-name=ramCleaner",
@@ -4164,12 +4164,13 @@ class NotifySendTest(unittest.TestCase):
                 "--action=later=Later",
                 "--action=hide=Hide...",
                 "--action=details=Details...",
+                "--action=default=Details...",
             ],
         )
-        self.assertEqual(argv[8], "--")
-        self.assertEqual(argv[9], "org.kde.yakuake: 768 MiB in 2 processes")
-        self.assertIn("2 idle copies of bun start.mjs, running for at least 6 h", argv[10])
-        self.assertIn("10, 11", argv[10])
+        self.assertEqual(argv[9], "--")
+        self.assertEqual(argv[10], "org.kde.yakuake: 768 MiB in 2 processes")
+        self.assertIn("2 idle copies of bun start.mjs, running for at least 6 h", argv[11])
+        self.assertIn("10, 11", argv[11])
 
     def test_ask_uses_shared_deadline_and_kills_timed_out_process(self) -> None:
         f1 = self._finding("k1", (10, 11))
@@ -4308,7 +4309,11 @@ class NotifySendTest(unittest.TestCase):
         self.assertFalse(created[0].killed)
 
     def test_popup_exiting_with_hide_or_details_after_the_deadline_is_not_reopened(self) -> None:
-        for stdout_text, expected in (("hide\n", "timeout"), ("details\n", "later")):
+        for stdout_text, expected in (
+            ("hide\n", "timeout"),
+            ("details\n", "later"),
+            ("default\n", "later"),
+        ):
             with self.subTest(stdout_text=stdout_text):
                 first = self._finding("k1", (10, 11))
                 second = self._finding("k2", (12, 13))
@@ -4815,6 +4820,30 @@ class NotifySendTest(unittest.TestCase):
         self.assertFalse(created[1].killed)
         self.assertTrue(created[2].killed)
         self.assertTrue(created[2].reaped)
+
+    def test_ask_body_click_opens_details_checklist(self) -> None:
+        opener = self._finding("k-opener", (10,))
+        second = self._finding("k-second", (11,))
+        created: list[_FakePopen] = []
+        seen: list[list[str]] = []
+
+        def fake_popen(argv, *, stdout=None, text=None):
+            # A body click prints the spec's "default" action key.
+            proc = _FakePopen(argv, stdout_text="later\n" if created else "default\n")
+            created.append(proc)
+            return proc
+
+        def runner(argv, timeout_s):
+            seen.append(list(argv))
+            return subprocess.CompletedProcess(argv, 0, "2\n", "")
+
+        with patch("ramcleaner.notify.subprocess.Popen", side_effect=fake_popen):
+            answers = NotifySend(dialog_runner=runner).ask([opener, second], 30)
+
+        self.assertEqual(answers, {"k-opener": "later", "k-second": "stop"})
+        self.assertIn("--action=default=Details...", created[0].argv)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][:3], ["zenity", "--list", "--checklist"])
 
     def test_details_stopping_the_last_pending_popup_ends_the_wait(self) -> None:
         created: list[_FakePopen] = []

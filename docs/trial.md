@@ -109,7 +109,7 @@ The eight buffers total 64 MiB, plus memory for the Python interpreters. Wait un
 ./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
-**Details...** on either notification opens one checklist titled ramCleaner listing both findings. Ticking both and confirming stops both, the same way **Stop** does for a single notification. Cancelling the checklist, closing it, or letting it time out stops nothing from it. An other-user warning, when one is pending, appears in the dialog text only and is not a row. A notification whose finding was stopped from the checklist can stay on screen until closed; its buttons do nothing. **Later** on any other finding notification from this run records nothing; an other-user warning has no **Later**.
+**Details...** on either notification, or a click on its body where the notification server supports a default action, opens one checklist titled ramCleaner listing both findings. Ticking both and confirming stops both, the same way **Stop** does for a single notification. Cancelling the checklist, closing it, or letting it time out stops nothing from it. An other-user warning, when one is pending, appears in the dialog text only and is not a row. A notification whose finding was stopped from the checklist can stay on screen until closed; its buttons do nothing. **Later** on any other finding notification from this run records nothing; an other-user warning has no **Later**.
 
 ## 4. What to record when the result differs
 

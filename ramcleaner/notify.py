@@ -386,6 +386,9 @@ class NotifySend:
                         "--action=later=Later",
                         "--action=hide=Hide...",
                         "--action=details=Details...",
+                        # A body click is the spec's "default" action; without one the server
+                        # closes the popup silently, which would record a dismissal.
+                        "--action=default=Details...",
                     ]
                 argv = [
                     *_BASE_ARGV,
@@ -439,7 +442,7 @@ class NotifySend:
                                 on_hide(finding, token)
                             if hide_warning is not None and dialog_warning is None:
                                 dialog_warning = hide_warning
-                        elif answer == "details":
+                        elif answer in ("details", "default"):
                             selected, details_warning = run_details_dialog(
                                 findings,
                                 max(0.0, deadline - time.monotonic()),
@@ -489,7 +492,7 @@ class NotifySend:
                     # No ask time remains for another Hide or Details dialog.
                     if answer == "hide":
                         answers[key] = "timeout"
-                    elif answer == "details":
+                    elif answer in ("details", "default"):
                         answers[key] = "later"
                     else:
                         answers[key] = answer
