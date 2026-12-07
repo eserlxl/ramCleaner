@@ -1,0 +1,168 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Check that relative links and heading anchors in the Markdown docs resolve.
+
+Only repository files are read; links with a URL scheme are skipped, so no
+network access ever happens.
+"""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+from urllib.parse import unquote
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# An opening or closing code fence: three or more backticks or tildes.
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+# An ATX heading: one to six '#' characters, then a space or the end of line.
+_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$")
+# An inline link [text](target "optional title"); the text may hold one level
+# of nested brackets.
+_LINK_RE = re.compile(
+    r"\[((?:[^\[\]]|\[[^\[\]]*\])*)\]"
+    r"\(\s*(<[^>]*>|[^\s)]+)(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+)
+_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_HEADING_LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+
+
+def doc_files() -> list[Path]:
+    """Return the Markdown files whose links are checked."""
+    files = [REPO_ROOT / "README.md", REPO_ROOT / "CHANGELOG.md"]
+    files.extend(sorted((REPO_ROOT / "docs").glob("*.md")))
+    return files
+
+
+def strip_fences(text: str) -> list[tuple[int, str]]:
+    """Return (line number, line) pairs outside fenced code blocks."""
+    kept: list[tuple[int, str]] = []
+    fence: str | None = None
+    for number, line in enumerate(text.splitlines(), start=1):
+        match = _FENCE_RE.match(line)
+        if fence is None:
+            if match:
+                fence = match.group(1)
+                continue
+            kept.append((number, line))
+        elif (
+            match
+            and match.group(1)[0] == fence[0]
+            and len(match.group(1)) >= len(fence)
+            and not line.strip()[len(match.group(1)) :].strip()
+        ):
+            fence = None
+    return kept
+
+
+def slugify(heading: str) -> str:
+    """Slug a heading's text with GitHub's anchor rule (without the suffix)."""
+    text = _HEADING_LINK_RE.sub(r"\1", heading).strip().lower()
+    text = re.sub(r"[^\w\- ]", "", text)
+    return text.replace(" ", "-")
+
+
+def heading_slugs(text: str) -> set[str]:
+    """Return every anchor slug of the headings outside code fences."""
+    slugs: set[str] = set()
+    counts: dict[str, int] = {}
+    for _number, line in strip_fences(text):
+        match = _HEADING_RE.match(line)
+        if not match:
+            continue
+        title = re.sub(r"(?:^|[ \t]+)#+$", "", match.group(2) or "")
+        base = slugify(title)
+        seen = counts.get(base, 0)
+        counts[base] = seen + 1
+        slugs.add(base if seen == 0 else f"{base}-{seen}")
+    return slugs
+
+
+def extract_links(text: str) -> list[tuple[int, str, str]]:
+    """Return (line number, link text, target) for inline links outside fences."""
+    links: list[tuple[int, str, str]] = []
+    for number, line in strip_fences(text):
+        for match in _LINK_RE.finditer(line):
+            target = match.group(2)
+            if target.startswith("<") and target.endswith(">"):
+                target = target[1:-1]
+            links.append((number, match.group(1), target))
+    return links
+
+
+class SlugTest(unittest.TestCase):
+    def test_backticked_heading_keeps_underscores(self) -> None:
+        self.assertEqual(slugify("`owner_stop_rules`"), "owner_stop_rules")
+
+    def test_punctuation_is_dropped_and_spaces_become_hyphens(self) -> None:
+        self.assertEqual(slugify("`ramcleaner check`"), "ramcleaner-check")
+        self.assertEqual(slugify("[0.3.2] - 2026-10-27"), "032---2026-10-27")
+        self.assertEqual(
+            slugify("2. Idle clones, Hide, then Stop"), "2-idle-clones-hide-then-stop"
+        )
+
+    def test_duplicate_headings_get_numbered_suffixes(self) -> None:
+        text = "# Usage\n\n## Usage\n\n### Usage\n"
+        self.assertEqual(heading_slugs(text), {"usage", "usage-1", "usage-2"})
+
+    def test_closing_hashes_are_not_part_of_the_heading(self) -> None:
+        self.assertEqual(heading_slugs("## Install ##\n"), {"install"})
+
+    def test_fenced_hash_line_is_not_a_heading(self) -> None:
+        text = (
+            "# Real\n\n```toml\n# ~/.config/ramcleaner/config.toml\n```\n\n"
+            "~~~sh\n# ~/.bashrc\n~~~\n"
+        )
+        self.assertEqual(heading_slugs(text), {"real"})
+
+    def test_fenced_link_is_not_extracted(self) -> None:
+        text = "[a](a.md)\n```\n[b](b.md)\n```\n"
+        self.assertEqual(extract_links(text), [(1, "a", "a.md")])
+
+
+class DocLinkTest(unittest.TestCase):
+    def test_relative_links_and_anchors_resolve(self) -> None:
+        slug_cache: dict[Path, set[str]] = {}
+
+        def slugs_of(path: Path) -> set[str]:
+            if path not in slug_cache:
+                slug_cache[path] = heading_slugs(path.read_text(encoding="utf-8"))
+            return slug_cache[path]
+
+        checked = 0
+        for doc in doc_files():
+            self.assertTrue(doc.is_file(), f"missing doc file {doc}")
+            rel_doc = doc.relative_to(REPO_ROOT)
+            for number, label, target in extract_links(doc.read_text(encoding="utf-8")):
+                if _SCHEME_RE.match(target):
+                    continue
+                checked += 1
+                where = f"{rel_doc}:{number} link [{label}]({target})"
+                with self.subTest(link=where):
+                    path_part, _, fragment = target.partition("#")
+                    if path_part:
+                        resolved = (doc.parent / unquote(path_part)).resolve()
+                        self.assertTrue(
+                            resolved.is_relative_to(REPO_ROOT),
+                            f"{where}: target {path_part} is outside the repository",
+                        )
+                        self.assertTrue(
+                            resolved.exists(),
+                            f"{where}: missing path {path_part}",
+                        )
+                    else:
+                        resolved = doc
+                    if not fragment or resolved.suffix != ".md":
+                        continue
+                    anchor = unquote(fragment)
+                    self.assertIn(
+                        anchor,
+                        slugs_of(resolved),
+                        f"{where}: missing anchor #{anchor} in "
+                        f"{resolved.relative_to(REPO_ROOT)}",
+                    )
+        self.assertGreater(checked, 0, "no relative links found in the docs")
+
+
+if __name__ == "__main__":
+    unittest.main()
