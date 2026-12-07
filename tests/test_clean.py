@@ -448,6 +448,31 @@ class CleanTest(unittest.TestCase):
         mock_stop.assert_called_once()
         self.assertIn("14", stdout.getvalue())
 
+    def test_surviving_sigterm_names_force(self) -> None:
+        hint = "To send SIGKILL, run ramcleaner clean --force in a terminal."
+        finding = Finding("codex", "idle-clones", "codex owner", (10, 14), 2 * 1024, 0, "idle")
+        for force in (False, True):
+            with self.subTest(force=force):
+                result = StopResult(finding.key, "SIGTERM", (10,), (14,), ())
+                stdout = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("builtins.input", side_effect=["y"]),
+                    patch("ramcleaner.cli.stop_finding", return_value=result) as mock_stop,
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(self._clean_argv() + (["--force"] if force else []))
+                self.assertEqual(rc, 1)
+                mock_stop.assert_called_once()
+                lines = stdout.getvalue().splitlines()
+                if force:
+                    self.assertNotIn(hint, stdout.getvalue())
+                else:
+                    summary = lines.index(hint) - 1
+                    self.assertIn("Still running: 14.", lines[summary])
+
     def _clean_argv(self) -> list[str]:
         return [
             "clean",
@@ -597,13 +622,15 @@ class CleanTest(unittest.TestCase):
                     patch("ramcleaner.cli.detect", return_value=[finding]),
                     patch("builtins.input", side_effect=side_effect) as mock_input,
                     patch("ramcleaner.cli.stop_finding", return_value=rule_result) as mock_stop,
-                    redirect_stdout(io.StringIO()),
+                    redirect_stdout(io.StringIO()) as stdout,
                     redirect_stderr(io.StringIO()),
                 ):
                     rc = main(self._clean_argv())
                 self.assertEqual(rc, 1)
                 self.assertEqual(mock_input.call_count, 2)
                 mock_stop.assert_called_once()
+                # clean already offered the SIGTERM follow-up, so it names no terminal step.
+                self.assertNotIn("in a terminal", stdout.getvalue())
 
     def test_no_follow_up_prompt_without_rule_survivors(self) -> None:
         finding = Finding("codex", "idle-clones", "codex owner", (10, 11), 2 * 1024, 0, "idle")

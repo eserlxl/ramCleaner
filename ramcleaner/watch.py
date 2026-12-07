@@ -82,6 +82,24 @@ def format_stop_result(result: StopResult, finding: Finding | None = None) -> st
     return " ".join(parts)
 
 
+def stop_next_step(result: StopResult, *, force: bool, offers_follow_up: bool) -> str | None:
+    """Name the terminal command that can finish a stop that left processes running."""
+    if not result.still_alive:
+        return None
+    if result.method.startswith("rule"):
+        # clean already asks whether to send SIGTERM after a rule; watch cannot.
+        if offers_follow_up:
+            return None
+        return (
+            "Run ramcleaner clean in a terminal; after the rule it offers SIGTERM "
+            "for the processes still running."
+        )
+    # Only --force sends SIGKILL, so without it the escalation is still open.
+    if not force:
+        return "To send SIGKILL, run ramcleaner clean --force in a terminal."
+    return None
+
+
 # Syslog priorities systemd-journald reads from a "<N>" line prefix (SyslogLevelPrefix=yes).
 _LOG_ERR = 3
 _LOG_NOTICE = 5
@@ -639,7 +657,11 @@ def run_watch(
             # Journal captures stdout; the notification is transient.
             failed = bool(result.still_alive or result.errors)
             level = _LOG_ERR if failed or result.method.startswith("rule failed") else _LOG_INFO
-            print(f"{_journal_prefix(level)}{finding.owner_label}: {format_stop_result(result, finding)}")
+            body = format_stop_result(result, finding)
+            next_step = stop_next_step(result, force=False, offers_follow_up=False)
+            if next_step is not None:
+                body = f"{body} {next_step}"
+            print(f"{_journal_prefix(level)}{finding.owner_label}: {body}")
             if result.method.startswith("SIGCHLD ("):
                 reaped = len(finding.zombies)
                 noun = "zombie" if reaped == 1 else "zombies"
@@ -648,7 +670,7 @@ def run_watch(
                 count = len(result.stopped)
                 noun = "process" if count == 1 else "processes"
                 summary = f"{finding.owner_label}: stopped {count} {noun}"
-            notifier.inform(summary, format_stop_result(result, finding))
+            notifier.inform(summary, body)
             if failed:
                 exit_code = 1
 

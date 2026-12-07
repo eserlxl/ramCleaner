@@ -118,7 +118,7 @@ When a step does not match this guide, record:
 - The finding line printed by `watch`, or the fact that it printed nothing before exiting.
 - Whether a notification appeared, which action was clicked, the Hide duration if any, any `Warning:` line (`notify-send` unavailable or failed, the configured `dialog` tool (`zenity` by default, or `kdialog`) unavailable or failed), and any `another watch is running` line.
 - The `ignored` listing before `--clear`.
-- After **Stop**, record the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence) and whether the four PIDs were still alive. If the notification has closed, read the foreground `watch` output in the trial terminal. For a service run, look in the journal.
+- After **Stop**, record the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence, followed by `To send SIGKILL, run ramcleaner clean --force in a terminal.` when processes survived) and whether the four PIDs were still alive. If the notification has closed, read the foreground `watch` output in the trial terminal. For a service run, look in the journal.
 - For a missing idle-clones finding, record the arguments, state, RSS, and cgroup of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
 
 ## Cleanup

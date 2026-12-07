@@ -75,6 +75,7 @@ from ramcleaner.watch import (
     read_ignored,
     run_watch,
     save_ignored,
+    stop_next_step,
 )
 
 MAX_HIDE_HOURS = MAX_DURATION_HOURS
@@ -1733,6 +1734,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                                 nudge_zombie_parent=False,
                             )
                             print(format_stop_result(result, finding))
+                    next_step = stop_next_step(result, force=args.force, offers_follow_up=True)
+                    if next_step is not None:
+                        print(next_step)
                     if result.still_alive or result.errors:
                         exit_code = 1
                 break

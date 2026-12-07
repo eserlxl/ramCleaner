@@ -90,10 +90,12 @@ class _FakeStopper:
         still_alive: tuple[int, ...] = (),
         skipped: tuple[tuple[int, str], ...] = (),
         stopped: tuple[int, ...] = (10, 11, 12, 13),
+        method: str = "SIGTERM",
     ) -> None:
         self.still_alive = still_alive
         self.skipped = skipped
         self.stopped = stopped
+        self.method = method
         self.calls: list[tuple[Finding, Config, object, object]] = []
 
     def __call__(
@@ -107,7 +109,7 @@ class _FakeStopper:
         self.calls.append((finding, config, proc_root, cgroup_root))
         return StopResult(
             finding_key=finding.key,
-            method="SIGTERM",
+            method=self.method,
             stopped=self.stopped,
             still_alive=self.still_alive,
             skipped=self.skipped,
@@ -2156,7 +2158,10 @@ class WatchTest(unittest.TestCase):
                     "1.0 GiB resident memory (RSS) and 256 MiB swap."
                 )
                 if still_alive:
-                    body_text = f"{stopped} Still running: 14. Skipped: 16 (protected). {memory}"
+                    body_text = (
+                        f"{stopped} Still running: 14. Skipped: 16 (protected). {memory} "
+                        "To send SIGKILL, run ramcleaner clean --force in a terminal."
+                    )
                 else:
                     body_text = f"{stopped} {memory}"
                 self.assertEqual(body, body_text)
@@ -2165,6 +2170,46 @@ class WatchTest(unittest.TestCase):
                     stdout.getvalue(),
                 )
                 self.assertFalse(self.ignored_file.exists())
+
+    def test_surviving_stop_names_next_step(self) -> None:
+        sigkill = "To send SIGKILL, run ramcleaner clean --force in a terminal."
+        rule = (
+            "Run ramcleaner clean in a terminal; after the rule it offers SIGTERM "
+            "for the processes still running."
+        )
+        cases = (
+            ("SIGTERM", (14,), sigkill),
+            ("rule failed: fixture-stop (exit status 1)", (14,), rule),
+            ("SIGTERM", (), None),
+            ("rule: fixture-stop", (), None),
+        )
+        for method, still_alive, expected in cases:
+            with self.subTest(method=method, still_alive=still_alive):
+                self.ignored_file.unlink(missing_ok=True)
+                self.history_file.unlink(missing_ok=True)
+                notifier = _FakeNotifier("stop")
+                stopper = _FakeStopper(still_alive=still_alive, method=method)
+                stdout = io.StringIO()
+                with redirect_stdout(stdout):
+                    rc = run_watch(
+                        self._args(),
+                        Config(),
+                        notifier=notifier,
+                        stopper=stopper,
+                        now=lambda: 5000.0,
+                    )
+                self.assertEqual(rc, 1 if still_alive else 0)
+                self.assertEqual(len(notifier.informed), 1)
+                _, body = notifier.informed[0]
+                journal = [line for line in stdout.getvalue().splitlines() if "stopped:" in line]
+                self.assertEqual(len(journal), 1)
+                if expected is None:
+                    self.assertNotIn(sigkill, body)
+                    self.assertNotIn(rule, body)
+                    self.assertNotIn("ramcleaner clean", journal[0])
+                else:
+                    self.assertTrue(body.endswith(f". {expected}"), body)
+                    self.assertTrue(journal[0].endswith(body), journal[0])
 
     def test_stop_action_passes_args_cgroup_root_to_stopper(self) -> None:
         notifier = _FakeNotifier("stop")
@@ -2267,7 +2312,8 @@ class WatchTest(unittest.TestCase):
         self.assertIn(
             f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
             "Still running: 14. At scan time, readings for stopped processes summed to "
-            "1.0 GiB resident memory (RSS) and 256 MiB swap.",
+            "1.0 GiB resident memory (RSS) and 256 MiB swap. "
+            "To send SIGKILL, run ramcleaner clean --force in a terminal.",
             lines,
         )
 
