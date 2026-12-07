@@ -3855,7 +3855,7 @@ class GrowthLimitSnippetTest(unittest.TestCase):
         )
         idle = self._report(proc_root, cgroup_root, "--details")
         self.assertIn("idle copies of bun", idle)
-        self.assertEqual(self._limit_lines(idle), [])
+        self.assertEqual(self._limit_lines(idle), [f"  limit: {IdleGroupLimitSnippetTest.LINE}"])
 
     def test_pasted_growth_limit_silences_then_flags_faster_growth(self) -> None:
         sizes = (100, 200, 300, 612, 612)
@@ -3912,6 +3912,74 @@ class GrowthLimitSnippetTest(unittest.TestCase):
             self._limit_lines(self._growth_report("same", sizes, "--details")),
             [f"  limit: {merged}"],
         )
+
+
+class IdleGroupLimitSnippetTest(unittest.TestCase):
+    setUp = ProtectSnippetTest.setUp
+    _idle_tree = ProtectSnippetTest._idle_tree
+    _report = ProtectSnippetTest._report
+    _write_config = ProtectSnippetTest._write_config
+
+    CMDLINE = ("/usr/bin/bun", "/opt/context-mode/start.mjs", "")
+    # Five 300 MiB copies make a 1500 MiB group; the line allows twice that.
+    LINE = (
+        'idle_group_limits = [{command = ["/usr/bin/bun", "/opt/context-mode/start.mjs"], '
+        "min_group_mb = 3000}]"
+    )
+
+    @staticmethod
+    def _limit_lines(output: str) -> list[str]:
+        return [line for line in output.splitlines() if line.startswith("  limit: ")]
+
+    def test_pasted_idle_group_limit_silences_the_group(self) -> None:
+        proc_root, cgroup_root = self._idle_tree("idle", "bun", self.CMDLINE)
+        output = self._report(proc_root, cgroup_root, "--details")
+        self.assertIn("idle copies of bun", output)
+        lines = output.splitlines()
+        protect_at = lines.index(
+            '  protect: protected_commands = [["/usr/bin/bun", "/opt/context-mode/start.mjs"]]',
+        )
+        self.assertEqual(lines[protect_at + 1], f"  limit: {self.LINE}")
+        self.assertEqual(self._limit_lines(output), [f"  limit: {self.LINE}"])
+        payload = json.loads(self._report(proc_root, cgroup_root, "--json"))
+        self.assertEqual([item["limit"] for item in payload["findings"]], [self.LINE])
+
+        self._write_config(self.LINE + "\n")
+        config = load_config(self.config_file)
+        self.assertEqual(
+            config.idle_group_limits,
+            ((("/usr/bin/bun", "/opt/context-mode/start.mjs"), 3000),),
+        )
+        self.assertNotIn("idle copies of bun", self._report(proc_root, cgroup_root, "--details"))
+
+        # A group of twice the size reaches the pasted limit and is reported again.
+        double_root, double_cgroup = build_tree(
+            self.root / "double",
+            [
+                {"pid": pid, "ppid": 1, "comm": "bun", "cmdline": self.CMDLINE,
+                 "rss_kb": 300 * 1024, "start_ticks": 100}
+                for pid in range(10, 20)
+            ],
+        )
+        self.assertIn("idle copies of bun", self._report(double_root, double_cgroup, "--details"))
+
+        # Configured entries follow the new one, which wins the first-match lookup.
+        self._write_config('idle_group_limits = [{command = ["/usr/bin/bun"], min_group_mb = 100}]\n')
+        merged = (
+            'idle_group_limits = [{command = ["/usr/bin/bun", "/opt/context-mode/start.mjs"], '
+            'min_group_mb = 3000}, {command = ["/usr/bin/bun"], min_group_mb = 100}]'
+            "  # replaces the idle_group_limits line in config.toml"
+        )
+        self.assertEqual(
+            self._limit_lines(self._report(proc_root, cgroup_root, "--details")),
+            [f"  limit: {merged}"],
+        )
+        self._write_config(merged + "\n")
+        self.assertEqual(
+            load_config(self.config_file).idle_group_limits,
+            ((("/usr/bin/bun", "/opt/context-mode/start.mjs"), 3000), (("/usr/bin/bun",), 100)),
+        )
+        self.assertNotIn("idle copies of bun", self._report(proc_root, cgroup_root, "--details"))
 
 
 class CheckExampleConfigTest(unittest.TestCase):
@@ -4807,7 +4875,10 @@ class ReportJsonTest(unittest.TestCase):
                 "hidden_until": None,
                 "stop": {"method": "rule", "command": "codex app-server daemon stop"},
                 "protect": 'protected_commands = [["/usr/bin/bun", "/opt/context-mode/start.mjs"]]',
-                "limit": None,
+                "limit": (
+                    'idle_group_limits = [{command = ["/usr/bin/bun", "/opt/context-mode/start.mjs"], '
+                    "min_group_mb = 2800}]"
+                ),
                 "procs": [
                     {
                         "pid": 201 + idx,

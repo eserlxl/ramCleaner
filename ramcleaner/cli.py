@@ -465,24 +465,36 @@ def _growth_limit_entry(prefix: Sequence[str], limit: int) -> str:
     return f"{{command = {_toml_prefix(prefix)}, min_growth_mb = {limit}}}"
 
 
-def _growth_limit_snippet(finding: Finding, config: Config) -> str | None:
-    if finding.rule != "growth" or len(finding.samples) < 2:
+def _idle_limit_entry(prefix: Sequence[str], limit: int) -> str:
+    return f"{{command = {_toml_prefix(prefix)}, min_group_mb = {limit}}}"
+
+
+def _command_limit_snippet(finding: Finding, config: Config) -> str | None:
+    if finding.rule == "growth":
+        if len(finding.samples) < 2:
+            return None
+        # The quantity is_growing compares: the smaller of the last two sizes minus the first.
+        size_kb = min(finding.samples[-2][1], finding.samples[-1][1]) - finding.samples[0][1]
+        key, entry, configured = "growth_limits", _growth_limit_entry, config.growth_limits
+    elif finding.rule == "idle-clones":
+        # The group size the idle-clones rule compares against min_group_mb.
+        size_kb = finding.rss_kb + finding.swap_kb
+        key, entry, configured = "idle_group_limits", _idle_limit_entry, config.idle_group_limits
+    else:
         return None
     words = _finding_argv(finding)
     if words is None:
         return None
-    # The quantity is_growing compares: the smaller of the last two sizes minus the first.
-    growth_kb = min(finding.samples[-2][1], finding.samples[-1][1]) - finding.samples[0][1]
-    limit = max(-(-2 * growth_kb // 1024), 1)
+    limit = max(-(-2 * size_kb // 1024), 1)
     prefix = tuple(words)
     # The new entry goes first so it wins the first-match lookup over broader entries.
-    entries = [_growth_limit_entry(prefix, limit)]
+    entries = [entry(prefix, limit)]
     entries.extend(
-        _growth_limit_entry(existing, existing_limit)
-        for existing, existing_limit in config.growth_limits
+        entry(existing, existing_limit)
+        for existing, existing_limit in configured
         if existing != prefix
     )
-    return _protect_line("growth_limits", entries, bool(config.growth_limits))
+    return _protect_line(key, entries, bool(configured))
 
 
 def _finding_protect(finding: Finding, config: Config) -> str | None:
@@ -583,7 +595,7 @@ def _report_json_payload(
             "hidden_until": _active_hidden_until(ignored, finding.ignore_key, now, boot_id),
             "stop": _finding_stop_preview(finding, config),
             "protect": _finding_protect(finding, config),
-            "limit": _growth_limit_snippet(finding, config),
+            "limit": _command_limit_snippet(finding, config),
             "procs": [_proc_json(proc) for proc in finding.procs],
             "samples": [{"time": stamp, "kb": kb} for stamp, kb in finding.samples],
         }
@@ -685,7 +697,7 @@ def _print_finding_procs(
     snippet = _finding_protect(finding, config)
     if snippet is not None:
         print(f"  protect: {snippet}")
-    limit = _growth_limit_snippet(finding, config)
+    limit = _command_limit_snippet(finding, config)
     if limit is not None:
         print(f"  limit: {limit}")
 
