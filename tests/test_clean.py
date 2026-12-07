@@ -473,6 +473,124 @@ class CleanTest(unittest.TestCase):
                     summary = lines.index(hint) - 1
                     self.assertIn("Still running: 14.", lines[summary])
 
+    def test_stop_waiting_for_busy_lock_prints_notice(self) -> None:
+        notice = (
+            "waiting for another ramcleaner run to finish (a watch waits until its "
+            "notifications are answered or closed; Ctrl-C quits)"
+        )
+        finding = Finding("codex", "idle-clones", "codex owner", (10,), 1024, 0, "idle")
+        lock = self.root / "state" / "ramcleaner" / "watch.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        self.enterContext(patch.dict(os.environ, {"XDG_RUNTIME_DIR": ""}))
+        real_flock = fcntl.flock
+        for busy in (True, False):
+            with self.subTest(busy=busy):
+                stdout = io.StringIO()
+                with lock.open("a") as hold:
+                    if busy:
+                        real_flock(hold.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                    def release_then_wait(fd, operation, hold=hold):
+                        if not operation & fcntl.LOCK_NB and not hold.closed:
+                            # Stand in for the other run finishing while clean waits.
+                            real_flock(hold.fileno(), fcntl.LOCK_UN)
+                        return real_flock(fd, operation)
+
+                    def record_stop(stopped_finding, *args, **kwargs):
+                        return StopResult(stopped_finding.key, "SIGTERM", (10,), (), ())
+
+                    with (
+                        patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                        patch("ramcleaner.cli.detect", return_value=[finding]),
+                        patch("builtins.input", return_value="y"),
+                        patch("ramcleaner.cli.stop_finding", side_effect=record_stop) as stop,
+                        patch("ramcleaner.actions.fcntl.flock", release_then_wait),
+                        redirect_stdout(stdout),
+                        redirect_stderr(io.StringIO()),
+                    ):
+                        rc = main(self._clean_argv())
+                self.assertEqual(rc, 0)
+                stop.assert_called_once()
+                lines = stdout.getvalue().splitlines()
+                summary = next(i for i, line in enumerate(lines) if "Method: SIGTERM" in line)
+                if busy:
+                    self.assertEqual(lines.count(notice), 1)
+                    self.assertLess(lines.index(notice), summary)
+                else:
+                    self.assertNotIn(notice, lines)
+
+    def test_stop_waiting_for_both_locks_prints_notice_once(self) -> None:
+        notice = (
+            "waiting for another ramcleaner run to finish (a watch waits until its "
+            "notifications are answered or closed; Ctrl-C quits)"
+        )
+        finding = Finding("codex", "idle-clones", "codex owner", (10,), 1024, 0, "idle")
+        lock = self.root / "state" / "ramcleaner" / "watch.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        runtime = self.root / "run"
+        runtime.mkdir(mode=0o700)
+        (runtime / "ramcleaner").mkdir(mode=0o700)
+        self.enterContext(patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(runtime)}))
+        real_flock = fcntl.flock
+        state_fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+        self.addCleanup(os.close, state_fd)
+        session_fd = os.open(runtime / "ramcleaner", os.O_RDONLY | os.O_DIRECTORY)
+        self.addCleanup(os.close, session_fd)
+        for busy in ((state_fd, session_fd), (session_fd,)):
+            with self.subTest(busy="both" if len(busy) == 2 else "session only"):
+                held = set(busy)
+                for fd in held:
+                    real_flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+                def release_then_wait(fd, operation, held=held):
+                    # Each blocking wait stands in for one other run finishing.
+                    if not operation & fcntl.LOCK_NB and held:
+                        real_flock(held.pop(), fcntl.LOCK_UN)
+                    return real_flock(fd, operation)
+
+                stdout = io.StringIO()
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("builtins.input", return_value="y"),
+                    patch(
+                        "ramcleaner.cli.stop_finding",
+                        return_value=StopResult(finding.key, "SIGTERM", (10,), (), ()),
+                    ),
+                    patch("ramcleaner.actions.fcntl.flock", release_then_wait),
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(self._clean_argv())
+                self.assertEqual(rc, 0)
+                self.assertEqual(held, set())
+                self.assertEqual(stdout.getvalue().splitlines().count(notice), 1)
+
+    def test_rule_follow_up_stop_also_announces_lock_waits(self) -> None:
+        finding = Finding("codex", "idle-clones", "codex owner", (10, 11), 2 * 1024, 0, "idle")
+        results = [
+            StopResult(finding.key, "rule: codex stop", (), (10, 11), ()),
+            StopResult(finding.key, "SIGTERM", (10, 11), (), ()),
+        ]
+        waits: list[object] = []
+
+        def approved(stop, stopped_finding, config, **options):
+            waits.append(options.get("on_wait"))
+            return results[len(waits) - 1]
+
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.detect", return_value=[finding]),
+            patch("builtins.input", side_effect=["y", "y"]),
+            patch("ramcleaner.cli.run_approved_stop", side_effect=approved),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main(self._clean_argv())
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(waits), 2)
+        self.assertTrue(all(callable(wait) for wait in waits), waits)
+
     def _clean_argv(self) -> list[str]:
         return [
             "clean",

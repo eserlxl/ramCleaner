@@ -382,6 +382,14 @@ def _format_terminal_finding(finding: Finding) -> str:
     return format_finding(finding)
 
 
+def _print_stop_wait() -> None:
+    print(
+        "waiting for another ramcleaner run to finish (a watch waits until its "
+        "notifications are answered or closed; Ctrl-C quits)",
+        flush=True,
+    )
+
+
 def _print_growth_samples(finding: Finding) -> None:
     # The last pair is the live sample, not a recorded scan.
     for stamp, kb in finding.samples[:-1]:
@@ -1702,6 +1710,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         proc_root=args.proc_root,
                         cgroup_root=args.cgroup_root,
                         force=args.force,
+                        on_wait=_print_stop_wait,
                     )
                     print(format_stop_result(result, finding))
                     if result.method.startswith("rule") and result.still_alive:
@@ -1732,6 +1741,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                                 force=args.force,
                                 use_stop_rules=False,
                                 nudge_zombie_parent=False,
+                                on_wait=_print_stop_wait,
                             )
                             print(format_stop_result(result, finding))
                     next_step = stop_next_step(result, force=args.force, offers_follow_up=True)

@@ -71,7 +71,19 @@ def open_watch_lock(path: Path) -> TextIO:
             raise append_error
 
 
-def _lock_default_state(stack: ExitStack, held_lock: TextIO | None) -> None:
+def _flock_exclusive(fd: int, on_wait: Callable[[], None] | None) -> None:
+    if on_wait is not None:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except BlockingIOError:
+            on_wait()
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+
+def _lock_default_state(
+    stack: ExitStack, held_lock: TextIO | None, on_wait: Callable[[], None] | None = None,
+) -> None:
     path = default_history_path().with_name("watch.lock")
     held = os.fstat(held_lock.fileno()) if held_lock is not None else None
     try:
@@ -81,7 +93,6 @@ def _lock_default_state(stack: ExitStack, held_lock: TextIO | None) -> None:
         pass
 
     lock_file = stack.enter_context(open_watch_lock(path))
-    flags = fcntl.LOCK_EX
     if held is not None:
         target = os.fstat(lock_file.fileno())
         # The path may have changed between stat and open.
@@ -89,11 +100,12 @@ def _lock_default_state(stack: ExitStack, held_lock: TextIO | None) -> None:
             return
         # Waiting for an earlier lock could deadlock a watch that needs ours.
         if (target.st_dev, target.st_ino) < (held.st_dev, held.st_ino):
-            flags |= fcntl.LOCK_NB
-    fcntl.flock(lock_file.fileno(), flags)
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+    _flock_exclusive(lock_file.fileno(), on_wait)
 
 
-def _lock_session_stops(stack: ExitStack) -> None:
+def _lock_session_stops(stack: ExitStack, on_wait: Callable[[], None] | None = None) -> None:
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", ""))
     if not runtime.is_absolute():
         return
@@ -114,7 +126,7 @@ def _lock_session_stops(stack: ExitStack) -> None:
         pass
     lock_fd = os.open("ramcleaner", flags | os.O_NOFOLLOW, dir_fd=runtime_fd)
     stack.callback(os.close, lock_fd)
-    fcntl.flock(lock_fd, fcntl.LOCK_EX)
+    _flock_exclusive(lock_fd, on_wait)
 
 
 def run_approved_stop(
@@ -123,13 +135,29 @@ def run_approved_stop(
     config: Config,
     *,
     held_lock: TextIO | None = None,
+    on_wait: Callable[[], None] | None = None,
     **options: Any,
 ) -> StopResult:
-    """Hold the state and available session locks through revalidation and execution."""
+    """Hold the state and available session locks through revalidation and execution.
+
+    on_wait runs at most once, just before the first lock wait that would block.
+    """
+    announce: Callable[[], None] | None = None
+    if on_wait is not None:
+        announced = False
+
+        def announce_once() -> None:
+            nonlocal announced
+            if not announced:
+                announced = True
+                on_wait()
+
+        announce = announce_once
+
     with ExitStack() as stack:
         try:
-            _lock_default_state(stack, held_lock)
-            _lock_session_stops(stack)
+            _lock_default_state(stack, held_lock, announce)
+            _lock_session_stops(stack, announce)
         except OSError as exc:
             return StopResult(
                 finding.key, "skipped", (), (), (),
