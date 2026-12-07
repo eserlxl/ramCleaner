@@ -730,6 +730,47 @@ class CleanTest(unittest.TestCase):
                     self.assertIn(rule_result.method, stdout.getvalue())
                     self.assertIn("SIGTERM", stdout.getvalue())
 
+    def test_follow_up_survivors_name_force_after_second_summary(self) -> None:
+        procs = scan_processes(self.proc_root)
+        finding = Finding(
+            "codex", "zombie", "codex owner", (10, 11, 12), 3 * 1024, 0, "unreaped children",
+            procs=(procs[10], procs[11], procs[12]),
+            zombies=((30, 200), (31, 201), (32, 202)),
+        )
+        hint = "To send SIGKILL, run ramcleaner clean --force in a terminal."
+        for force in (False, True):
+            with self.subTest(force=force):
+                stdout = io.StringIO()
+                argv = self._clean_argv() + (["--force"] if force else [])
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("builtins.input", side_effect=["y", "y"]),
+                    patch(
+                        "ramcleaner.cli.stop_finding",
+                        side_effect=[
+                            StopResult(finding.key, "rule: codex stop", (), (11, 12), ()),
+                            StopResult(finding.key, "SIGTERM", (11,), (12,), ()),
+                        ],
+                    ) as mock_stop,
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main(argv)
+                self.assertEqual(rc, 1)
+                self.assertEqual(mock_stop.call_count, 2)
+                lines = stdout.getvalue().splitlines()
+                if force:
+                    self.assertNotIn(hint, lines)
+                    continue
+                self.assertEqual(lines.count(hint), 1)
+                summary = next(
+                    index
+                    for index, line in enumerate(lines)
+                    if "Method: SIGTERM" in line and "Still running: 12." in line
+                )
+                self.assertEqual(lines[summary + 1], hint)
+
     def test_rule_survivors_declined_follow_up_does_not_signal_and_exits_1(self) -> None:
         finding = Finding("codex", "idle-clones", "codex owner", (10, 11), 2 * 1024, 0, "idle")
         rule_result = StopResult(finding.key, "rule: codex stop", (), (10, 11), ())
