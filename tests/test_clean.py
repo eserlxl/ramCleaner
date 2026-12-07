@@ -861,6 +861,9 @@ class CleanTest(unittest.TestCase):
         ]
         history = self.root / "history.json"
         history.write_text(json.dumps(entries), encoding="utf-8")
+        config_file = self.root / "config" / "ramcleaner" / "config.toml"
+        config_file.parent.mkdir(parents=True, exist_ok=True)
+        config_file.write_text('protected = ["keep"]\n', encoding="utf-8")
 
         def grow(_interval: float) -> None:
             write_proc(proc_root, {
@@ -895,7 +898,11 @@ class CleanTest(unittest.TestCase):
         self.assertTrue(lines[1].startswith("  10  712 MiB  "))
         self.assertEqual(lines[2], "  stop: SIGTERM")
         self.assertEqual(lines[3], "  key: growth:('grower', ())")
-        self.assertEqual(lines[4], '  protect: protected = ["grower"]')
+        self.assertEqual(
+            lines[4],
+            '  protect: protected = ["keep", "grower"]'
+            "  # replaces the protected line in config.toml",
+        )
         self.assertEqual(lines[5:], sample_lines)
 
     def test_details_escapes_command_line_and_process_name_fallback(self) -> None:

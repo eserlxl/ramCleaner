@@ -427,7 +427,20 @@ def _toml_string(word: str) -> str:
     return '"' + "".join(parts) + '"'
 
 
-def _protect_snippet(finding: Finding) -> str | None:
+def _protect_line(key: str, entries: Sequence[str], existing: bool) -> str:
+    # TOML rejects a key defined twice, so with entries already configured the
+    # line carries them too and is meant to replace the existing key.
+    line = f"{key} = [{', '.join(entries)}]"
+    if existing:
+        line += f"  # replaces the {key} line in config.toml"
+    return line
+
+
+def _toml_prefix(words: Sequence[str]) -> str:
+    return f"[{', '.join(_toml_string(word) for word in words)}]"
+
+
+def _protect_snippet(finding: Finding, config: Config) -> str | None:
     if not finding.procs:
         return None
     words = list(finding.procs[0].cmdline)
@@ -435,13 +448,17 @@ def _protect_snippet(finding: Finding) -> str | None:
         words.pop()
     if not words or not words[0].strip():
         return None
-    return f"protected_commands = [[{', '.join(_toml_string(word) for word in words)}]]"
+    entries = [_toml_prefix(prefix) for prefix in config.protected_commands]
+    entries.append(_toml_prefix(words))
+    return _protect_line("protected_commands", entries, bool(config.protected_commands))
 
 
-def _finding_protect(finding: Finding) -> str | None:
-    snippet = _protect_snippet(finding)
+def _finding_protect(finding: Finding, config: Config) -> str | None:
+    snippet = _protect_snippet(finding, config)
     if snippet is None and finding.procs:
-        return f"protected = [{_toml_string(finding.procs[0].comm)}]"
+        entries = [_toml_string(name) for name in config.protected]
+        entries.append(_toml_string(finding.procs[0].comm))
+        return _protect_line("protected", entries, bool(config.protected))
     return snippet
 
 
@@ -533,7 +550,7 @@ def _report_json_payload(
             "reason": finding.reason,
             "hidden_until": _active_hidden_until(ignored, finding.ignore_key, now, boot_id),
             "stop": _finding_stop_preview(finding, config),
-            "protect": _finding_protect(finding),
+            "protect": _finding_protect(finding, config),
             "procs": [_proc_json(proc) for proc in finding.procs],
             "samples": [{"time": stamp, "kb": kb} for stamp, kb in finding.samples],
         }
@@ -632,7 +649,7 @@ def _print_finding_procs(
     else:
         print("  stop: SIGTERM")
     print(f"  key: {_escape_unprintable(finding.ignore_key)}")
-    snippet = _finding_protect(finding)
+    snippet = _finding_protect(finding, config)
     if snippet is not None:
         print(f"  protect: {snippet}")
 

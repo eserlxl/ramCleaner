@@ -3747,6 +3747,53 @@ class ProtectSnippetTest(unittest.TestCase):
                 snippet = lines[0].removeprefix("  protect: ")
                 self.assertEqual(tomllib.loads(snippet), {"protected": ["worker"]})
 
+    def _write_config(self, text: str) -> None:
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text(text, encoding="utf-8")
+
+    def test_protect_line_merges_existing_protected_commands(self) -> None:
+        proc_root, cgroup_root = self._idle_tree(
+            "merge", "bun", ("/usr/bin/bun", "/opt/context-mode/start.mjs", ""),
+        )
+        self._write_config('protected_commands = [["/usr/bin/other", "--x"]]\n')
+        merged = (
+            'protected_commands = [["/usr/bin/other", "--x"], '
+            '["/usr/bin/bun", "/opt/context-mode/start.mjs"]]'
+            "  # replaces the protected_commands line in config.toml"
+        )
+        lines = self._protect_lines(self._report(proc_root, cgroup_root, "--details"))
+        self.assertEqual(lines, [f"  protect: {merged}"])
+        payload = json.loads(self._report(proc_root, cgroup_root, "--json"))
+        self.assertEqual([item["protect"] for item in payload["findings"]], [merged])
+
+        self._write_config(merged + "\n")
+        config = load_config(self.config_file)
+        self.assertEqual(
+            config.protected_commands,
+            (("/usr/bin/other", "--x"), ("/usr/bin/bun", "/opt/context-mode/start.mjs")),
+        )
+        procs = list(scan_processes(proc_root).values())
+        self.assertTrue(procs)
+        self.assertTrue(all(is_protected(proc, config) for proc in procs))
+        self.assertIn("Findings: none", self._report(proc_root, cgroup_root, "--details"))
+
+    def test_protect_comm_fallback_merges_existing_protected(self) -> None:
+        proc_root, cgroup_root = self._idle_tree("merge-comm", "worker", ())
+        self._write_config('protected = ["keep"]\n')
+        merged = (
+            'protected = ["keep", "worker"]'
+            "  # replaces the protected line in config.toml"
+        )
+        lines = self._protect_lines(self._report(proc_root, cgroup_root, "--details"))
+        self.assertEqual(lines, [f"  protect: {merged}"])
+        payload = json.loads(self._report(proc_root, cgroup_root, "--json"))
+        self.assertEqual([item["protect"] for item in payload["findings"]], [merged])
+
+        self._write_config(merged + "\n")
+        config = load_config(self.config_file)
+        self.assertEqual(config.protected, ("keep", "worker"))
+        self.assertIn("Findings: none", self._report(proc_root, cgroup_root, "--details"))
+
 
 class CheckExampleConfigTest(unittest.TestCase):
     def setUp(self) -> None:
