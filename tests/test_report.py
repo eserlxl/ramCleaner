@@ -3795,6 +3795,125 @@ class ProtectSnippetTest(unittest.TestCase):
         self.assertIn("Findings: none", self._report(proc_root, cgroup_root, "--details"))
 
 
+class GrowthLimitSnippetTest(unittest.TestCase):
+    setUp = ProtectSnippetTest.setUp
+    _idle_tree = ProtectSnippetTest._idle_tree
+    _report = ProtectSnippetTest._report
+    _write_config = ProtectSnippetTest._write_config
+
+    NOW = 1_700_000_000
+    LINE = 'growth_limits = [{command = ["/usr/bin/grower", "--serve"], min_growth_mb = 1024}]'
+
+    def _growth_report(
+        self, name: str, sizes_mb: tuple[int, ...], *extra: str,
+    ) -> str:
+        # Recorded samples sizes_mb[:-1] are followed by a live size of sizes_mb[-1] MiB.
+        live_mb = sizes_mb[-1]
+        root, cgroup_root = build_tree(
+            self.root / name,
+            [{"pid": 20, "comm": "grower", "cmdline": ("/usr/bin/grower", "--serve"),
+              "rss_kb": (live_mb - 64) * 1024, "swap_kb": 64 * 1024, "start_ticks": 100},
+             {"pid": 30, "ppid": 31, "state": "Z", "start_ticks": 100},
+             {"pid": 31, "comm": "daemon", "rss_kb": 1000, "start_ticks": 100}],
+        )
+        recorded = sizes_mb[:-1]
+        history = self.root / f"{name}-history.json"
+        history.write_text(json.dumps([
+            {"time": self.NOW - 100 * (len(recorded) - index), "procs": {"20:100": size * 1024},
+             "exe_ids": {"20:100": exe_id(root, 20)},
+             "zombies": ["30:100"], "zombie_parents": {"30:100": "31:100"},
+             "boot_id": "boot-fixture"}
+            for index, size in enumerate(recorded)
+        ]), encoding="utf-8")
+        with (
+            patch("ramcleaner.detect.time.time", return_value=self.NOW),
+            patch("ramcleaner.cli.time.time", return_value=self.NOW),
+        ):
+            return self._report(root, cgroup_root, "--history-file", str(history), *extra)
+
+    @staticmethod
+    def _limit_lines(output: str) -> list[str]:
+        return [line for line in output.splitlines() if line.startswith("  limit: ")]
+
+    def test_details_prints_growth_limit_line(self) -> None:
+        output = self._growth_report("growth", (100, 200, 300, 612, 612), "--details")
+        lines = output.splitlines()
+        protect_at = lines.index('  protect: protected_commands = [["/usr/bin/grower", "--serve"]]')
+        self.assertEqual(lines[protect_at + 1], f"  limit: {self.LINE}")
+        self.assertIn("Parent 31 (daemon) does not reap zombie 30", output)
+        self.assertEqual(self._limit_lines(output), [f"  limit: {self.LINE}"])
+        payload = json.loads(
+            self._growth_report("growth-json", (100, 200, 300, 612, 612), "--json"),
+        )
+        self.assertEqual(
+            {item["rule"]: item["limit"] for item in payload["findings"]},
+            {"growth": self.LINE, "zombie": None},
+        )
+
+        proc_root, cgroup_root = self._idle_tree(
+            "idle", "bun", ("/usr/bin/bun", "/opt/context-mode/start.mjs", ""),
+        )
+        idle = self._report(proc_root, cgroup_root, "--details")
+        self.assertIn("idle copies of bun", idle)
+        self.assertEqual(self._limit_lines(idle), [])
+
+    def test_pasted_growth_limit_silences_then_flags_faster_growth(self) -> None:
+        sizes = (100, 200, 300, 612, 612)
+        self.assertEqual(
+            self._limit_lines(self._growth_report("before", sizes, "--details")),
+            [f"  limit: {self.LINE}"],
+        )
+        self._write_config(self.LINE + "\n")
+        config = load_config(self.config_file)
+        self.assertEqual(config.growth_limits, ((("/usr/bin/grower", "--serve"), 1024),))
+
+        after = self._growth_report("after", sizes, "--details")
+        self.assertNotIn("grew by", after)
+        self.assertIn("does not reap zombie 30", after)
+
+        faster = self._growth_report("faster", (100, 400, 800, 1200, 1212), "--details")
+        self.assertIn("RSS + swap grew by 1.1 GiB", faster)
+        self.assertEqual(
+            self._limit_lines(faster),
+            [
+                (
+                    '  limit: growth_limits = [{command = ["/usr/bin/grower", "--serve"], '
+                    "min_growth_mb = 2200}]  # replaces the growth_limits line in config.toml"
+                ),
+            ],
+        )
+
+    def test_growth_limit_merges_existing_entries_first(self) -> None:
+        sizes = (100, 200, 300, 612, 612)
+        self._write_config('growth_limits = [{command = ["/usr/bin/grower"], min_growth_mb = 100}]\n')
+        merged = (
+            'growth_limits = [{command = ["/usr/bin/grower", "--serve"], min_growth_mb = 1024}, '
+            '{command = ["/usr/bin/grower"], min_growth_mb = 100}]'
+            "  # replaces the growth_limits line in config.toml"
+        )
+        self.assertEqual(
+            self._limit_lines(self._growth_report("broad", sizes, "--details")),
+            [f"  limit: {merged}"],
+        )
+        self._write_config(merged + "\n")
+        config = load_config(self.config_file)
+        self.assertEqual(
+            config.growth_limits,
+            ((("/usr/bin/grower", "--serve"), 1024), (("/usr/bin/grower",), 100)),
+        )
+        self.assertNotIn("grew by", self._growth_report("merged", sizes, "--details"))
+
+        # An existing entry with the same prefix is replaced, not repeated.
+        self._write_config(
+            'growth_limits = [{command = ["/usr/bin/grower", "--serve"], min_growth_mb = 10}, '
+            '{command = ["/usr/bin/grower"], min_growth_mb = 100}]\n'
+        )
+        self.assertEqual(
+            self._limit_lines(self._growth_report("same", sizes, "--details")),
+            [f"  limit: {merged}"],
+        )
+
+
 class CheckExampleConfigTest(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -4688,6 +4807,7 @@ class ReportJsonTest(unittest.TestCase):
                 "hidden_until": None,
                 "stop": {"method": "rule", "command": "codex app-server daemon stop"},
                 "protect": 'protected_commands = [["/usr/bin/bun", "/opt/context-mode/start.mjs"]]',
+                "limit": None,
                 "procs": [
                     {
                         "pid": 201 + idx,
@@ -4712,6 +4832,10 @@ class ReportJsonTest(unittest.TestCase):
                 "hidden_until": None,
                 "stop": {"method": "sigterm"},
                 "protect": 'protected_commands = [["/usr/bin/grower", "--serve"]]',
+                "limit": (
+                    'growth_limits = [{command = ["/usr/bin/grower", "--serve"], '
+                    "min_growth_mb = 1024}]"
+                ),
                 "procs": [
                     {
                         "pid": 300,
@@ -4741,6 +4865,7 @@ class ReportJsonTest(unittest.TestCase):
                 "hidden_until": None,
                 "stop": {"method": "sigchld_sigterm"},
                 "protect": 'protected = ["daemon"]',
+                "limit": None,
                 "procs": [
                     {
                         "pid": 400,
