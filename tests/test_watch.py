@@ -21,7 +21,7 @@ from datetime import datetime
 from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock, patch
@@ -191,6 +191,49 @@ def _assert_positive_timeouts(test: unittest.TestCase, timeouts: list[float | No
     for timeout in timeouts:
         test.assertIsInstance(timeout, (int, float))
         test.assertGreater(timeout, 0)
+
+
+_STOP_WAIT_NOTICE = (
+    "waiting for another ramcleaner run to finish (a watch waits until its "
+    "notifications are answered or closed; Ctrl-C quits)"
+)
+
+
+def _main_behind_held_lock(state_dir: Path, argv: list[str]) -> tuple[int, str, str]:
+    # Another thread holds watch.lock until the CLI announces its wait (or 10 s pass),
+    # then releases it, so a waiting writer can never hang the suite.
+    held = Event()
+    waiting = Event()
+    real_notice = cli_module._print_stop_wait
+
+    def hold_lock() -> None:
+        with (state_dir / "watch.lock").open("a", encoding="utf-8") as lock:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            held.set()
+            waiting.wait(timeout=10)
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+    def announce() -> None:
+        real_notice()
+        waiting.set()
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    holder = Thread(target=hold_lock)
+    holder.start()
+    try:
+        if not held.wait(timeout=10):
+            raise AssertionError("lock holder thread did not take watch.lock")
+        with (
+            patch("ramcleaner.cli._print_stop_wait", announce),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            rc = main(argv)
+    finally:
+        waiting.set()
+        holder.join()
+    return rc, stdout.getvalue(), stderr.getvalue()
 
 
 class WatchDefaultsTest(unittest.TestCase):
@@ -3377,21 +3420,19 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(rc_watch, 0)
         self.assertEqual(len(notifier.asked), 1)
 
-    def test_ignored_clear_when_lock_held_fails_with_exit_1(self) -> None:
+    def test_ignored_clear_waits_for_held_lock_and_clears(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         initial_data = {"idle-clones:tab(850422).scope": 5000.0}
         self.ignored_file.write_text(json.dumps(initial_data), encoding="utf-8")
-        lock_path = self.state_dir / "watch.lock"
 
-        with lock_path.open("w", encoding="utf-8") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            stderr = io.StringIO()
-            with redirect_stderr(stderr):
-                rc = main(["ignored", "--history-file", str(self.history_file), "--clear"])
+        rc, out, err = _main_behind_held_lock(
+            self.state_dir, ["ignored", "--history-file", str(self.history_file), "--clear"]
+        )
 
-        self.assertEqual(rc, 1)
-        self.assertEqual(stderr.getvalue().strip(), "another watch is running")
-        self.assertEqual(load_ignored(self.ignored_file), initial_data)
+        self.assertEqual((rc, err), (0, ""))
+        self.assertEqual(out.splitlines().count(_STOP_WAIT_NOTICE), 1)
+        self.assertEqual(out.splitlines()[0], _STOP_WAIT_NOTICE)
+        self.assertEqual(load_ignored(self.ignored_file), {})
         self.assertFalse(self.history_file.exists())
 
     def test_ignored_clear_key_keeps_other_hides(self) -> None:
@@ -3450,23 +3491,24 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(stderr.getvalue().strip(), "no such suppression: idle-clones:missing")
         self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
 
-        lock_path = self.state_dir / "watch.lock"
-        with lock_path.open("w", encoding="utf-8") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            stderr = io.StringIO()
-            with redirect_stderr(stderr):
-                rc_locked = main(
-                    [
-                        "ignored",
-                        "--history-file",
-                        str(self.history_file),
-                        "--clear-key",
-                        "idle-clones:keep",
-                    ]
-                )
-        self.assertEqual(rc_locked, 1)
-        self.assertEqual(stderr.getvalue().strip(), "another watch is running")
-        self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+        rc_locked, out, err = _main_behind_held_lock(
+            self.state_dir,
+            [
+                "--proc-root",
+                str(self.proc_root),
+                "ignored",
+                "--history-file",
+                str(self.history_file),
+                "--clear-key",
+                "idle-clones:keep",
+            ],
+        )
+        self.assertEqual((rc_locked, err), (0, ""))
+        self.assertEqual(out.splitlines().count(_STOP_WAIT_NOTICE), 1)
+        self.assertEqual(out.splitlines()[0], _STOP_WAIT_NOTICE)
+        self.assertEqual(
+            load_ignored(self.ignored_file), {"idle-clones:reboot": {"boot_id": "boot-fixture"}}
+        )
         self.assertFalse(self.history_file.exists())
 
     def test_ignored_clear_key_accepts_escaped_key(self) -> None:

@@ -1313,12 +1313,11 @@ def _hide_from_clean(
     if config.ignore_for_hours == 0:
         print("not hidden (ignore_for_hours = 0)")
         return None
-    until = time.time() + config.ignore_for_hours * 3600
-    err = _record_hide(
-        history_file, finding.ignore_key, until, read_boot_id(proc_root),
-        on_wait=_print_stop_wait,
+    # A duration in seconds always saves a timestamp, never a boot-id entry.
+    return _record_hide(
+        history_file, finding.ignore_key, config.ignore_for_hours * 3600,
+        read_boot_id(proc_root), on_wait=_print_stop_wait,
     )
-    return err if err is not None else until
 
 
 def _load_ignored_for_edit(path: Path, *, keep_corrupt: bool) -> dict[str, float | dict[str, str]]:
@@ -1334,13 +1333,15 @@ def _load_ignored_for_edit(path: Path, *, keep_corrupt: bool) -> dict[str, float
 def _record_hide(
     history_file: str | Path,
     key: str,
-    value: float | dict[str, str],
+    hide: float | dict[str, str],
     boot_id: str | None,
     *,
     on_wait: Callable[[], None] | None = None,
-) -> str | None:
-    # Records one suppression under watch.lock; None means saved; a non-empty string is
-    # the failure reason (either another watch holds the lock or an OSError occurred).
+) -> float | dict[str, str] | str:
+    # Records one suppression under watch.lock and returns the saved value, or a string
+    # with the failure reason (either another watch holds the lock or an OSError occurred).
+    # hide is a duration in seconds, or a boot-id entry stored as given; a duration's
+    # expiry is counted from the write, so a lock wait does not shorten it.
     # With on_wait, a busy lock is waited for instead of refused.
     # Hiding only silences notifications, never stops a process.
     history_path = Path(history_file)
@@ -1350,14 +1351,16 @@ def _record_hide(
         with acquire_watch_lock(state_dir, on_wait=on_wait):
             # This write overwrites the file, so keep an unparsable one aside first.
             ignored = _load_ignored_for_edit(ignored_path, keep_corrupt=True)
+            now = time.time()
+            value = hide if isinstance(hide, dict) else now + hide
             ignored[key] = value
-            save_ignored(ignored_path, ignored, time.time(), boot_id)
+            save_ignored(ignored_path, ignored, now, boot_id)
     except WatchLockBusy as exc:
         return str(exc)
     except OSError as exc:
         return f"cannot save hide: {exc}"
     print(f"hidden from watch until {_format_until(value)}")
-    return None
+    return value
 
 
 def _hide_key(
@@ -1372,13 +1375,13 @@ def _hide_key(
             file=sys.stderr,
         )
         return 2
-    value: float | dict[str, str]
+    hide: float | dict[str, str]
     boot_id = read_boot_id(args.proc_root)
     if args.until_reboot:
         if boot_id is None:
             print("no boot id; not hidden", file=sys.stderr)
             return 1
-        value = {"boot_id": boot_id}
+        hide = {"boot_id": boot_id}
     else:
         hours = args.hours
         if hours is None:
@@ -1392,10 +1395,10 @@ def _hide_key(
                     file=sys.stderr,
                 )
                 return 1
-        value = time.time() + hours * 3600
-    err = _record_hide(args.history_file, key, value, boot_id)
-    if err:
-        print(_escape_unprintable(err), file=sys.stderr)
+        hide = hours * 3600
+    saved = _record_hide(args.history_file, key, hide, boot_id, on_wait=_print_stop_wait)
+    if isinstance(saved, str):
+        print(_escape_unprintable(saved), file=sys.stderr)
         return 1
     return 0
 
@@ -1484,7 +1487,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             return _hide_key(parser, args)
         if clearing:
             try:
-                with acquire_watch_lock(state_dir):
+                with acquire_watch_lock(state_dir, on_wait=_print_stop_wait):
                     ignored = _load_ignored_for_edit(ignored_path, keep_corrupt=args.clear)
                     if args.clear:
                         save_ignored(ignored_path, {}, 0.0)
@@ -1509,9 +1512,6 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         read_boot_id(args.proc_root),
                     )
                 return 0
-            except WatchLockBusy as exc:
-                print(_escape_unprintable(str(exc)), file=sys.stderr)
-                return 1
             except OSError as exc:
                 print(f"cannot update ignored.json: {_escape_unprintable(str(exc))}", file=sys.stderr)
                 return 1

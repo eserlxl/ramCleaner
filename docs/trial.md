@@ -84,7 +84,7 @@ After that `watch` exits, list the suppression and clear it:
 ./bin/ramcleaner ignored --clear --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
 ```
 
-`ignored` prints one `idle-clones:` key and an expiry time. **Until reboot** prints `until reboot` instead of a clock time. `--clear` empties the throwaway `ignored.json`. Clearing while `watch` still holds `watch.lock` prints `another watch is running` and exits `1`.
+`ignored` prints one `idle-clones:` key and an expiry time. **Until reboot** prints `until reboot` instead of a clock time. `--clear` empties the throwaway `ignored.json`. Clearing while `watch` still holds `watch.lock` prints `waiting for another ramcleaner run to finish ...` and clears once that `watch` exits.
 
 Run `watch` again. Click **Stop** on the trial notification only. Click **Later** on any other finding notification and leave any other-user warning open until it times out.
 

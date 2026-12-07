@@ -7,8 +7,10 @@ import io
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
+from collections.abc import Callable
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import datetime
@@ -16,6 +18,7 @@ from functools import partial
 from pathlib import Path
 from unittest.mock import Mock, call, patch
 
+import ramcleaner.cli as cli_module
 import ramcleaner.detect as detect_module
 from ramcleaner.actions import StopResult, stop_finding
 from ramcleaner.cli import main
@@ -1580,15 +1583,113 @@ class IgnoredHideKeyTest(unittest.TestCase):
                 self.assertIn(f"{error}: denied", err)
                 self.assertEqual(self.ignored_file.read_bytes(), original)
 
-    def test_held_lock_exits_1_and_writes_nothing(self) -> None:
+    NOTICE = (
+        "waiting for another ramcleaner run to finish (a watch waits until its "
+        "notifications are answered or closed; Ctrl-C quits)"
+    )
+
+    def _main_behind_held_lock(
+        self, argv: list[str], on_wait: Callable[[], None] = lambda: None,
+    ) -> tuple[int, str, str]:
+        # Another thread holds watch.lock until the CLI announces its wait, then releases it.
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        with (self.state_dir / "watch.lock").open("w", encoding="utf-8") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            rc, out, err = self._ignored("--hide-key", self.KEY, "--hours", "6")
-        self.assertEqual(rc, 1)
-        self.assertEqual(out, "")
-        self.assertEqual(err, "another watch is running\n")
-        self.assertFalse(self.ignored_file.exists())
+        held = threading.Event()
+        waiting = threading.Event()
+        real_notice = cli_module._print_stop_wait
+
+        def hold_lock() -> None:
+            with (self.state_dir / "watch.lock").open("a", encoding="utf-8") as lock:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+                held.set()
+                waiting.wait(timeout=10)
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+        def announce() -> None:
+            real_notice()
+            on_wait()
+            waiting.set()
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        holder = threading.Thread(target=hold_lock)
+        holder.start()
+        try:
+            self.assertTrue(held.wait(timeout=10))
+            with (
+                patch("ramcleaner.cli._print_stop_wait", announce),
+                redirect_stdout(stdout),
+                redirect_stderr(stderr),
+            ):
+                rc = main(argv)
+        finally:
+            waiting.set()
+            holder.join()
+        return rc, stdout.getvalue(), stderr.getvalue()
+
+    def test_writers_wait_for_held_lock_and_save(self) -> None:
+        now = 1_700_000_000.0
+        keep = {"zombie:keep": now + 3600}
+        self.state_dir.mkdir(parents=True)
+        self.ignored_file.write_text(json.dumps(keep), encoding="utf-8")
+        for args, expected in (
+            (("--hide-key", self.KEY, "--hours", "6"), {**keep, self.KEY: now + 6 * 3600}),
+            (("--clear-key", self.KEY), keep),
+            (("--clear",), {}),
+        ):
+            with self.subTest(args=args):
+                with patch("ramcleaner.cli.time.time", return_value=now):
+                    rc, out, err = self._main_behind_held_lock(
+                        ["--proc-root", str(self.proc_root), "ignored", *args]
+                    )
+                self.assertEqual((rc, err), (0, ""))
+                lines = out.splitlines()
+                self.assertEqual(lines[0], self.NOTICE)
+                self.assertEqual(lines.count(self.NOTICE), 1)
+                self.assertEqual(load_ignored(self.ignored_file), expected)
+
+    def test_hide_expiry_counts_from_the_save_after_a_lock_wait(self) -> None:
+        start = 1_700_000_000.0
+        waited = 900.0
+        finding = Finding(
+            key="idle-clones:/app.slice/first.scope:('/usr/bin/bun', ('a.mjs',))",
+            rule="idle-clones",
+            owner_label="first owner",
+            pids=(10,),
+            rss_kb=1024,
+            swap_kb=0,
+            reason="idle",
+            job="idle-clones:('/usr/bin/bun', ('a.mjs',))",
+        )
+        clean_argv = [
+            "clean", "--interval", "0",
+            "--proc-root", str(self.proc_root), "--cgroup-root", str(self.cgroup_root),
+        ]
+        hide_argv = ["--proc-root", str(self.proc_root), "ignored", "--hide-key", self.KEY]
+        for name, argv, key, hours in (
+            ("ignored --hide-key", [*hide_argv, "--hours", "6"], self.KEY, 6),
+            ("clean h", clean_argv, finding.ignore_key, 24),
+        ):
+            with self.subTest(name):
+                self.ignored_file.unlink(missing_ok=True)
+                clock = [start]
+
+                def advance(clock: list[float] = clock) -> None:
+                    clock[0] += waited
+
+                with (
+                    patch("ramcleaner.cli.time.time", side_effect=lambda clock=clock: clock[0]),
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("builtins.input", return_value="h"),
+                    patch("ramcleaner.cli.stop_finding") as mock_stop,
+                ):
+                    rc, out, _ = self._main_behind_held_lock(argv, on_wait=advance)
+                self.assertEqual(rc, 0)
+                mock_stop.assert_not_called()
+                self.assertEqual(out.splitlines().count(self.NOTICE), 1)
+                self.assertEqual(
+                    load_ignored(self.ignored_file), {key: start + waited + hours * 3600}
+                )
 
     def test_hide_writers_accept_read_only_lock(self) -> None:
         self.state_dir.mkdir(parents=True)
