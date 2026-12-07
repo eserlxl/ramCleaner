@@ -274,7 +274,8 @@ class CleanTest(unittest.TestCase):
         shown_pids: list[tuple[int, ...]] = []
 
         def answer(_prompt: str) -> str:
-            line = stdout.getvalue().splitlines()[-1]
+            # The finding line may be followed by an `also in tmux.service:` peer line.
+            line = [text for text in stdout.getvalue().splitlines() if "  PIDs: " in text][-1]
             summary, _, targets = line.partition("  PIDs: ")
             self.assertIn("tmux  4 pids", summary)
             self.assertTrue(targets, line)
@@ -2838,6 +2839,83 @@ class CleanOwnerFilterTest(unittest.TestCase):
                     main(argv)
                 self.assertEqual(error.exception.code, 2)
                 self.assertIn("--owner", stderr.getvalue())
+
+
+class CleanUnitPeersTest(unittest.TestCase):
+    """clean names a .service unit's other processes before asking to stop its target."""
+
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        environment = patch.dict(os.environ, {
+            "HOME": str(self.root / "home"),
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _clean(self, grower_cg: str, tree: str) -> tuple[list[tuple[str, str]], str]:
+        proc_root, cgroup_root = build_tree(self.root / tree, [
+            {"pid": 30, "comm": "indexer", "cmdline": ("/usr/bin/indexer",),
+             "rss_kb": 700 * 1024, "cgroup": grower_cg},
+            {"pid": 31, "comm": "worker", "cmdline": ("/usr/bin/worker",),
+             "rss_kb": 10 * 1024, "cgroup": grower_cg, "ppid": 30},
+        ])
+        now = 1_700_000_000.0
+        identity = {"30:100": exe_id(proc_root, 30)}
+        history = self.root / tree / "history.json"
+        history.write_text(json.dumps([
+            {"time": now - hours * 3600, "boot_id": "boot-fixture", "zombies": [],
+             "procs": {"30:100": size * 1024}, "exe_ids": identity}
+            for hours, size in ((4, 100), (3, 300), (2, 500), (1, 700))
+        ]), encoding="utf-8")
+        stdout = io.StringIO()
+        # Each event records stdout as it stood when it happened, so order is explicit.
+        events: list[tuple[str, str]] = []
+
+        def fake_input(prompt: str) -> str:
+            events.append((prompt, stdout.getvalue()))
+            return "n"
+
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=fake_input),
+            patch("ramcleaner.cli.stop_finding") as mock_stop,
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main([
+                "clean", "--rule", "growth", "--interval", "0",
+                "--proc-root", str(proc_root), "--cgroup-root", str(cgroup_root),
+                "--history-file", str(history),
+            ])
+        self.assertEqual(rc, 0)
+        mock_stop.assert_not_called()
+        return events, stdout.getvalue()
+
+    def test_service_siblings_shown_before_first_prompt(self) -> None:
+        unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
+        events, output = self._clean(unit_cg, "unit")
+        self.assertEqual([prompt for prompt, _ in events], ["Stop it? [y/N/d/h/?] "])
+        before = events[0][1].splitlines()
+        finding_at = next(i for i, line in enumerate(before) if line.endswith("PIDs: 30"))
+        peer_line = (
+            "  also in indexer.service: 31 worker "
+            "(if a stopped process is the unit's main process, systemd stops these too)"
+        )
+        self.assertEqual(before[finding_at + 1:], [peer_line])
+        self.assertEqual(output.count("also in"), 1)
+
+        scope_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/app-indexer-1.scope"
+        events, output = self._clean(scope_cg, "scope")
+        self.assertEqual([prompt for prompt, _ in events], ["Stop it? [y/N/d/h/?] "])
+        self.assertIn("PIDs: 30", events[0][1])
+        self.assertNotIn("also in", output)
 
 
 if __name__ == "__main__":

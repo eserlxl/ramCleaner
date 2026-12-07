@@ -673,6 +673,15 @@ def _print_owner_procs(usage: OwnerUsage) -> None:
         print(f"  {proc.pid}  {rss} RSS  {swap} swap  {state}  {cmd}")
 
 
+def _print_unit_peers(finding: Finding) -> None:
+    for unit, peers in unit_peer_groups(finding).items():
+        listed = ", ".join(f"{pid} {comm}" for pid, comm in peers)
+        print(_escape_unprintable(
+            f"  also in {unit}: {listed} "
+            "(if a stopped process is the unit's main process, systemd stops these too)"
+        ))
+
+
 def _print_finding_procs(
     finding: Finding,
     config: Config,
@@ -684,12 +693,7 @@ def _print_finding_procs(
         size = format_size(proc.rss_kb + proc.swap_kb)
         cmd = _format_proc_command(proc)
         print(f"  {proc.pid}  {size}  {_escape_unprintable(cmd)}")
-    for unit, peers in unit_peer_groups(finding).items():
-        listed = ", ".join(f"{pid} {comm}" for pid, comm in peers)
-        print(_escape_unprintable(
-            f"  also in {unit}: {listed} "
-            "(if a stopped process is the unit's main process, systemd stops these too)"
-        ))
+    _print_unit_peers(finding)
     command = match_stop_rule(finding.procs, config)
     if command is not None:
         print(f"  stop: rule {_escape_unprintable(command)}")
@@ -1745,6 +1749,8 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print(f"  hidden by watch until {_format_until(hidden)}; skipped")
                 continue
             prompted = True
+            # A stop of the unit's main process takes these down too; name them before any approval.
+            _print_unit_peers(finding)
             preview = stop_rule_preview(finding, config)
             if preview:
                 print(preview)

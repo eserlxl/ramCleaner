@@ -265,8 +265,10 @@ Stopping is per finding and only after approval.
   addition). In text mode, while fewer than 4 watch scans from the
   current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie
   checks need 1.
-- `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--owner PATTERN] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn
-  (`?` explains the choices and asks again; `d` lists the finding's processes, a growth finding's
+- `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--owner PATTERN] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn,
+  after printing the finding line and, for a target in a `.service` cgroup with other live same-user
+  processes, the same `also in <unit>:` line `report --details` prints, so they are named before the first prompt
+  (`?` explains the choices and asks again; `d` lists the finding's processes, the `also in <unit>:` line again, a growth finding's
   samples, and the `stop:`, `key:`, `protect:` and (growth or idle-clones) `limit:` lines, and asks again; `h` hides the finding's job from
   `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
   first printing the `waiting for another ramcleaner run to finish ...` notice once and waiting if the lock is
