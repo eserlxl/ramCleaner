@@ -327,8 +327,9 @@ Stopping is per finding and only after approval.
   belonging to the invoking user. With `watch --record-only`, watch validates `--history-file`,
   acquires `watch.lock`, takes one scan without waiting `--interval` seconds, atomically appends
   the sample to `history.json` (pruning entries older than `history_hours` or stamped in the
-  future), and returns that write's status (`0` on success or when another `watch` holds
-  `watch.lock`, `1` when `watch.lock` cannot be opened or locked or `history.json` cannot be
+  future), and returns that write's status (`0` on success or when another ramCleaner run holds
+  `watch.lock` (another `watch`, a `clean` stop or hide, or an `ignored` update), recording no
+  scan, `1` when `watch.lock` cannot be opened or locked or `history.json` cannot be
   written, `2` when `--history-file` conflicts with another state file); it skips finding detection
   (`--rule` has no effect), other-user scanning, `ignored.json` reads and writes, session,
   pressure, or memory-usage checks, notifications, and stops so terminal-only `report` and `clean`

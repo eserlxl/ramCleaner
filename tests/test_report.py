@@ -1607,6 +1607,21 @@ class DocsTest(unittest.TestCase):
         section = reference[start:reference.index("### `ramcleaner watch`", start)]
         self.assertIn(f"\nStop rule: <command>\n{warning}\n", section)
 
+    def test_docs_name_every_watch_lock_holder(self) -> None:
+        docs_dir = Path(__file__).resolve().parents[1] / "docs"
+        reference = (docs_dir / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("### `ramcleaner watch`")
+        section = reference[start:reference.index("### `ramcleaner ignored`", start)]
+        step_start = section.index("\n1. Opens `watch.lock`")
+        step = section[step_start:section.index("\n", step_start + 1)]
+        self.assertIn("`another watch is running`", step)
+        self.assertIn(
+            "another ramCleaner run holds the lock (another `watch`, a `clean` stop or hide, "
+            "or an `ignored` update)",
+            step,
+        )
+        self.assertIn("records no scan", step)
+
 
 class CheckTest(unittest.TestCase):
     def setUp(self) -> None:
