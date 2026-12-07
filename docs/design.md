@@ -246,12 +246,15 @@ Stopping is per finding and only after approval.
   information only: they are never stopped and never trigger `--exit-findings` status 3, though unreadable
   or malformed history counts as a state error (exit 1) under `--exit-findings` when `--changes` is set.
   `--details` prints the pid,
-  RSS + swap size and command of each finding's processes, followed by the `stop:`, `key:` and `protect:`
+  RSS + swap size and command of each finding's processes, then an `also in <unit>:` line naming the other live
+  same-user processes of a target's `.service` cgroup (systemd's default `KillMode=control-group` stops them when
+  the unit's main process is stopped; detect only records them from the scan, without `systemctl` and without
+  changing what is signalled), followed by the `stop:`, `key:` and `protect:`
   lines and, for a growth or idle-clones finding, the `limit:` line. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
   after `--rule` and `--owner`, else 0. `--json` emits a single ASCII-escaped (`ensure_ascii=True`,
   matching `ignored.json`) JSON object to `stdout` with `owners` (exact byte counters, raw cgroup path,
   measurement flags, and `held_by`), `other_users` (`users`, `uids`, `label`, `cgroup`, `total_kb`, `pids`,
-  `key`, and `hidden_until`), `findings` (always including `ignore_key`, `hidden_until`, structured `stop`
+  `key`, and `hidden_until`), `findings` (always including `ignore_key`, `unit_peers`, `hidden_until`, structured `stop`
   preview, `protect` snippet, `limit` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
   `history` (`recent_scans`, `required_scans`, `history_hours`), and—only when `--changes` is passed—`changes`
   (`owner_label`, `cgroup`, `pid`, `comm`, `command`, `start_kb`, `current_kb`, `delta_kb`, `first_time`, and
@@ -354,6 +357,9 @@ Stopping is per finding and only after approval.
   a boot-id entry. Cancelling or closing that dialog records nothing. "Details..." opens one
   `zenity --list --checklist` (or `kdialog --separate-output --checklist`) of every stoppable finding in the run. Other-user warnings appear in
   the dialog text only and are never rows. Ticked rows are stopped the same way as "Stop".
+  When a target shares its `.service` cgroup with other live same-user processes, the popup body and
+  its checklist row end with `+N other processes in <unit>`, so an approval that systemd would widen to the
+  whole unit says so before the click.
   Cancelling, closing, or timing out the checklist stops nothing. A popup whose finding was stopped
   from the checklist can stay on screen until closed; its buttons do nothing. Timed-out
   notifications are killed, and like unavailable notifications (`notify-send` could not show them)

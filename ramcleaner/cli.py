@@ -43,6 +43,7 @@ from ramcleaner.detect import (
     format_size,
     memory_changes,
     same_boot_history,
+    unit_peer_groups,
 )
 from ramcleaner.history import default_history_path, load_history, read_history_snapshot
 from ramcleaner.notify import _HIDE_CHOICES, NotifySend, _spawn_dialog
@@ -589,6 +590,7 @@ def _report_json_payload(
             "rule": finding.rule,
             "owner_label": finding.owner_label,
             "pids": list(finding.pids),
+            "unit_peers": [pid for _, pid, _ in finding.unit_peers],
             "rss_kb": finding.rss_kb,
             "swap_kb": finding.swap_kb,
             "reason": finding.reason,
@@ -682,6 +684,12 @@ def _print_finding_procs(
         size = format_size(proc.rss_kb + proc.swap_kb)
         cmd = _format_proc_command(proc)
         print(f"  {proc.pid}  {size}  {_escape_unprintable(cmd)}")
+    for unit, peers in unit_peer_groups(finding).items():
+        listed = ", ".join(f"{pid} {comm}" for pid, comm in peers)
+        print(_escape_unprintable(
+            f"  also in {unit}: {listed} "
+            "(if a stopped process is the unit's main process, systemd stops these too)"
+        ))
     command = match_stop_rule(finding.procs, config)
     if command is not None:
         print(f"  stop: rule {_escape_unprintable(command)}")

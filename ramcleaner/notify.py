@@ -12,7 +12,13 @@ from dataclasses import replace
 
 from ramcleaner.actions import stop_rule_preview
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding, command_key, command_label, format_size
+from ramcleaner.detect import (
+    Finding,
+    command_key,
+    command_label,
+    format_size,
+    unit_peer_groups,
+)
 from ramcleaner.owner import _escape_unprintable
 
 _BASE_ARGV = ("notify-send", "--app-name=ramCleaner", "--urgency=normal")
@@ -186,6 +192,13 @@ def findings_for_approval(findings: Sequence[Finding], config: Config) -> list[F
         preview = stop_rule_preview(finding, config)
         if preview:
             finding = replace(finding, reason=f"{preview}\n{finding.reason}")
+        notes = [
+            f"+{len(peers)} other {'process' if len(peers) == 1 else 'processes'} "
+            f"in {_escape_unprintable(unit)}"
+            for unit, peers in unit_peer_groups(finding).items()
+        ]
+        if notes:
+            finding = replace(finding, reason=f"{finding.reason}\n{'; '.join(notes)}")
         displayed.append(finding)
     return displayed
 

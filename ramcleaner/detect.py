@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from pathlib import Path
 
@@ -29,6 +29,9 @@ class Finding:
     # Hide decisions are stored under this key; empty means the finding key.
     job: str = ""
     zombies: tuple[tuple[int, int], ...] = ()
+    # (unit, pid, comm) of other live same-user processes in a target's .service cgroup:
+    # systemd stops them too when a stopped target is the unit's main process.
+    unit_peers: tuple[tuple[str, int, str], ...] = ()
 
     @property
     def ignore_key(self) -> str:
@@ -266,7 +269,43 @@ def detect(
             findings.extend(_zombie_findings(eligible, usable, now, boot_id))
         if check_growth:
             findings.extend(_growth_findings(eligible, config, usable, now, boot_id))
+    findings = _with_unit_peers(findings, second)
     return sorted(findings, key=lambda finding: -(finding.rss_kb + finding.swap_kb))
+
+
+def _service_unit(cgroup: str) -> str | None:
+    unit = cgroup.rstrip("/").rpartition("/")[2]
+    return unit if unit.endswith(".service") else None
+
+
+def unit_peer_groups(finding: Finding) -> dict[str, list[tuple[int, str]]]:
+    groups: dict[str, list[tuple[int, str]]] = {}
+    for unit, pid, comm in finding.unit_peers:
+        groups.setdefault(unit, []).append((pid, comm))
+    return groups
+
+
+def _with_unit_peers(findings: list[Finding], procs: Mapping[int, Proc]) -> list[Finding]:
+    by_cgroup: dict[str, list[Proc]] | None = None
+    result = []
+    for finding in findings:
+        targets = {(proc.cgroup, proc.uid) for proc in finding.procs if _service_unit(proc.cgroup)}
+        if targets:
+            if by_cgroup is None:
+                by_cgroup = {}
+                for proc in procs.values():
+                    by_cgroup.setdefault(proc.cgroup, []).append(proc)
+            listed = set(finding.pids)
+            peers = sorted({
+                (_service_unit(cgroup) or "", peer.pid, peer.comm)
+                for cgroup, uid in targets
+                for peer in by_cgroup.get(cgroup, ())
+                if peer.uid == uid and peer.pid not in listed and peer.state not in ("Z", "X", "x")
+            })
+            if peers:
+                finding = replace(finding, unit_peers=tuple(peers))
+        result.append(finding)
+    return result
 
 
 def _idle_clone_findings(

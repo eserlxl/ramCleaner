@@ -31,7 +31,11 @@ from ramcleaner.cli import (
 )
 from ramcleaner.config import Config, load_config
 from ramcleaner.detect import format_size, is_protected
-from ramcleaner.notify import run_details_dialog
+from ramcleaner.notify import (
+    _format_notification,
+    findings_for_approval,
+    run_details_dialog,
+)
 from ramcleaner.procscan import Proc, read_boot_id, scan_processes
 from tests.fakeproc import build_tree, exe_id, fixture_user
 
@@ -4898,6 +4902,7 @@ class ReportJsonTest(unittest.TestCase):
                 "rule": "idle-clones",
                 "owner_label": "org.kde.yakuake tab 101",
                 "pids": [201, 202, 203, 204],
+                "unit_peers": [],
                 "rss_kb": 1200 * 1024,
                 "swap_kb": 200 * 1024,
                 "reason": "4 idle copies of bun start.mjs, running for at least 27 h",
@@ -4926,6 +4931,7 @@ class ReportJsonTest(unittest.TestCase):
                 "rule": "growth",
                 "owner_label": "grower",
                 "pids": [300],
+                "unit_peers": [],
                 "rss_kb": 548 * 1024,
                 "swap_kb": 64 * 1024,
                 "reason": "RSS + swap grew by 512 MiB across 5 scans in 6 min",
@@ -4959,6 +4965,7 @@ class ReportJsonTest(unittest.TestCase):
                 "rule": "zombie",
                 "owner_label": "session-1.scope",
                 "pids": [400],
+                "unit_peers": [],
                 "rss_kb": 10 * 1024,
                 "swap_kb": 0,
                 "reason": "Parent 400 (daemon) does not reap zombie 401",
@@ -6223,6 +6230,108 @@ class ReportSortTest(unittest.TestCase):
                         self.assertEqual(error.exception.code, 2)
                         self.assertIn("--sort", stderr.getvalue())
                         self.assertNotIn("\x1b", stderr.getvalue())
+
+
+class UnitPeersTest(unittest.TestCase):
+    """A stop of a .service unit's main process also stops its other processes."""
+
+    def setUp(self) -> None:
+        self.enterContext(fixture_user())
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        environment = patch.dict(os.environ, {
+            "HOME": str(self.root / "home"),
+            "XDG_CONFIG_HOME": str(self.root / "config"),
+            "XDG_STATE_HOME": str(self.root / "state"),
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def _tree(self, grower_cg: str) -> tuple[Path, Path, Path, float]:
+        other_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/other.service"
+        proc_root, cgroup_root = build_tree(self.root / "tree", [
+            {"pid": 30, "comm": "indexer", "cmdline": ("/usr/bin/indexer",),
+             "rss_kb": 700 * 1024, "cgroup": grower_cg},
+            # Listed: a live same-user sibling, with an escape in its name.
+            {"pid": 31, "comm": "index\x1bworker", "cmdline": ("/usr/bin/worker",),
+             "rss_kb": 10 * 1024, "cgroup": grower_cg, "ppid": 30},
+            # Not listed: a zombie, another user's process, and a process in another unit.
+            {"pid": 32, "comm": "dead", "state": "Z", "cgroup": grower_cg, "ppid": 30},
+            {"pid": 33, "comm": "foreign", "uid": 1001, "cgroup": grower_cg},
+            {"pid": 34, "comm": "elsewhere", "cgroup": other_cg},
+        ])
+        now = 1_700_000_000.0
+        identity = {"30:100": exe_id(proc_root, 30)}
+        history = self.root / "history.json"
+        history.write_text(json.dumps([
+            {"time": now - hours * 3600, "boot_id": "boot-fixture", "zombies": [],
+             "procs": {"30:100": size * 1024}, "exe_ids": identity}
+            for hours, size in ((4, 100), (3, 300), (2, 500), (1, 700))
+        ]), encoding="utf-8")
+        return proc_root, cgroup_root, history, now
+
+    def _run(self, grower_cg: str, *flags: str) -> str:
+        proc_root, cgroup_root, history, now = self._tree(grower_cg)
+        stdout = io.StringIO()
+        with (
+            patch("ramcleaner.detect.time.time", return_value=now),
+            patch("ramcleaner.cli.time.time", return_value=now),
+            redirect_stdout(stdout),
+            redirect_stderr(io.StringIO()),
+        ):
+            rc = main([
+                "report", "--rule", "growth", "--proc-root", str(proc_root),
+                "--cgroup-root", str(cgroup_root), "--history-file", str(history), *flags,
+            ])
+        self.assertEqual(rc, 0)
+        return stdout.getvalue()
+
+    def _popup_body(self, grower_cg: str) -> str:
+        proc_root, cgroup_root, history, now = self._tree(grower_cg)
+        procs, others = scan_processes(proc_root, all_users=True)
+        # report and watch pass only the user's own processes; a caller that passes others
+        # must still not list another user's process as a unit peer.
+        everyone = {**procs, **others}
+        findings = detect_module.detect(
+            procs, everyone, Config(), 100000.0, 100,
+            json.loads(history.read_text(encoding="utf-8")),
+            now=now, boot_id="boot-fixture", cgroup_root=cgroup_root, rules=("growth",),
+        )
+        self.assertEqual([finding.pids for finding in findings], [(30,)])
+        displayed = findings_for_approval(findings, Config())
+        return _format_notification(displayed[0])[1]
+
+    def test_service_siblings_are_shown_before_approval(self) -> None:
+        unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
+        details = self._run(unit_cg, "--details")
+        lines = details.splitlines()
+        process_at = lines.index(next(line for line in lines if line.startswith("  30  ")))
+        self.assertEqual(
+            lines[process_at + 1],
+            r"  also in indexer.service: 31 index\x1bworker "
+            "(if a stopped process is the unit's main process, systemd stops these too)",
+        )
+        self.assertNotIn("\x1b", details)
+        self.assertNotIn("also in", self._run(unit_cg))
+
+        payload = json.loads(self._run(unit_cg, "--json"))
+        self.assertEqual([item["unit_peers"] for item in payload["findings"]], [[31]])
+
+        body = self._popup_body(unit_cg)
+        self.assertTrue(body.endswith("+1 other process in indexer.service (PIDs: 30)"), body)
+
+    def test_scope_cgroups_print_no_siblings(self) -> None:
+        for cgroup in (
+            "/user.slice/user-1000.slice/user@1000.service/app.slice/app-indexer-1.scope",
+            "/app.slice/app-org.kde.konsole-1.scope/tab(20).scope",
+        ):
+            with self.subTest(cgroup=cgroup):
+                shutil.rmtree(self.root / "tree", ignore_errors=True)
+                self.assertNotIn("also in", self._run(cgroup, "--details"))
+                payload = json.loads(self._run(cgroup, "--json"))
+                self.assertEqual([item["unit_peers"] for item in payload["findings"]], [[]])
+                self.assertNotIn("other process", self._popup_body(cgroup))
 
 
 if __name__ == "__main__":
