@@ -88,8 +88,12 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    Workers without a controlling terminal share the value `0`.
    Clone counts and popup approvals distinguish the original argv bytes, even when different
    invalid UTF-8 sequences display as the same replacement character (`�`).
-   Python `-c` and `-m` workers must also share a working directory because imports can resolve
-   there. This applies even to `python -c 'pass'`. ramCleaner checks the directory's device and
+   Workers that may run a relative script must also share a working directory, because the
+   script or its imports resolve there: for Python, a `-c` or `-m` switch or a relative script
+   operand; for any other executable, whose option grammar is unknown, any relative operand
+   (including every operand after `--`), or a relative node `--require=` or `--import=` path.
+   This applies even to `python -c 'pass'`. Four idle `node server.js` workers started from four
+   project directories form four one-member groups. ramCleaner checks the directory's device and
    inode in both samples and skips a worker whose directory no longer matches at stop time.
    A process that directly parents a live worker with the same clone identity in the latest
    sample is a pool supervisor, even when the child is busy. A helper is also excluded when a

@@ -261,5 +261,18 @@ class ConfigDocsTest(unittest.TestCase):
                 self.assertIn(phrase, rows[0])
 
 
+class IdleCloneDocsTest(unittest.TestCase):
+    def test_grouping_conditions_are_documented(self) -> None:
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        rows = [line for line in guide.splitlines() if line.startswith("| `min_clones`")]
+        self.assertEqual(len(rows), 1, "expected one min_clones table row")
+        # detect.py keys idle clones on tty_nr and, for a relative script, cwd_id.
+        for phrase in ("terminal", "working directory"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rows[0])
+        design = (REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
+        self.assertIn("relative script", design)
+
+
 if __name__ == "__main__":
     unittest.main()
