@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import dataclasses
 import fcntl
 import os
 import re
@@ -650,6 +651,26 @@ class TrialGuideTest(unittest.TestCase):
             self.assertTrue(lock.is_file(), lock)
             self.assertTrue(lock.resolve().is_relative_to(trial), lock)
             self.assertEqual(history, lock.with_name("history.json"))
+
+    def test_kdialog_step_config_keeps_setup(self) -> None:
+        setup = self._first_shell_block("Throwaway directory")
+        settings = setup.split("<<'TOML'\n", 1)[1].split("\nTOML", 1)[0]
+        kdialog_step = self._first_shell_block("8. ")
+        script = f'{setup}\n{kdialog_step}\nprintf "%s\\n" "$T" "$XDG_CONFIG_HOME"'
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, HOME=tmp, TMPDIR=tmp)
+            output = subprocess.check_output(["sh", "-ec", script], env=env, text=True)
+            trial, config_home = output.splitlines()
+            setup_path = Path(trial) / "config" / "ramcleaner" / "config.toml"
+            derived = load_config(Path(config_home) / "ramcleaner" / "config.toml")
+            original = load_config(setup_path)
+            setup_text = setup_path.read_text(encoding="utf-8")
+
+        self.assertEqual(derived.dialog, "kdialog")
+        self.assertEqual(derived, dataclasses.replace(original, dialog="kdialog"))
+        self.assertEqual(setup_text, settings + "\n")
+        self.assertTrue(Path(config_home).is_relative_to(trial), config_home)
+        self.assertNotEqual(Path(config_home), setup_path.parent.parent)
 
     def test_trial_commands_make_two_small_groups(self) -> None:
         setup = self._first_shell_block("Throwaway directory")
