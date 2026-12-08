@@ -328,6 +328,21 @@ class ConfigTest(unittest.TestCase):
             cfg_path.write_text('[stop_rules]\n"min_clones" = "stop-x"\n', encoding="utf-8")
             self.assertEqual(load_config(cfg_path).stop_rules, (("min_clones", "stop-x"),))
 
+    def test_dialog_named_stop_rule_pattern_stays_a_rule(self) -> None:
+        # Only a dialog tool name under a `dialog` key is a pasted hint; a real command stays a rule.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text('[stop_rules]\n"dialog" = "pkill -x dialog-helper"\n',
+                                encoding="utf-8")
+            self.assertEqual(load_config(cfg_path).stop_rules,
+                             (("dialog", "pkill -x dialog-helper"),))
+            cfg_path.write_text(
+                '[owner_stop_rules]\n"dialog" = "systemctl --user stop dialog.service"\n',
+                encoding="utf-8",
+            )
+            self.assertEqual(load_config(cfg_path).owner_stop_rules,
+                             (("dialog", "systemctl --user stop dialog.service"),))
+
     def test_invalid_toml_raises_config_error(self) -> None:
         for raw in (b"min_clones = \n", b"\xff"):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
