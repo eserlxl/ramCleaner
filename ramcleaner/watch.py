@@ -640,8 +640,22 @@ def run_watch(
                 print(f"{info}{finding.owner_label}: notification unavailable, will ask again")
             elif answer == "cancel":
                 print(f"{info}{finding.owner_label}: hide cancelled, will ask again")
+            elif answer == "fallback":
+                # A missing or failed Hide dialog counts as a dismissal; say what was recorded.
+                if (
+                    config.ignore_for_hours > 0
+                    and finding.ignore_key not in keys_blocking_default_hide
+                ):
+                    ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
+                    needs_save = True
+                    print(
+                        f"{info}{finding.owner_label}: hide dialog unavailable, "
+                        f"hidden for {config.ignore_for_hours} h"
+                    )
+                else:
+                    print(f"{info}{finding.owner_label}: hide dialog unavailable, will ask again")
             elif config.ignore_for_hours > 0 and finding.ignore_key not in keys_blocking_default_hide:
-                # Dismissal, a missing or failed zenity, or any other answer.
+                # Dismissal or any other answer.
                 ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                 needs_save = True
 

@@ -4,7 +4,7 @@ This guide runs ramCleaner from a git checkout and exercises the notification **
 
 The trial shell sets `XDG_STATE_HOME` to `$T/state`. Every `report`, `clean`, `watch` and `ignored` command below passes `--history-file "$XDG_STATE_HOME/ramcleaner/history.json"`, with `ignored.json` and the scan's `watch.lock` beside it. An approved **Stop** takes `$XDG_STATE_HOME/ramcleaner/watch.lock` even with a custom history file, so `watch` reuses the trial lock and leaves your usual state directory untouched. `check` takes no `--history-file`: it reads the trial history through the shell's `XDG_STATE_HOME` and writes nothing.
 
-`ramcleaner watch` needs a running notification daemon and `notify-send` with `--action` support. **Hide...** uses the configured `dialog` tool (`zenity` by default, or `kdialog`) for the duration menu; without that tool the button hides the finding for `ignore_for_hours` and prints one `Warning:` line. **Details...** uses the same tool for one checklist of the stoppable findings in that run. Requirements are listed in [installation.md](installation.md).
+`ramcleaner watch` needs a running notification daemon and `notify-send` with `--action` support. **Hide...** uses the configured `dialog` tool (`zenity` by default, or `kdialog`) for the duration menu; without that tool the button hides the finding for `ignore_for_hours` (nothing when it is 0) and prints one `Warning:` line. **Details...** uses the same tool for one checklist of the stoppable findings in that run. Requirements are listed in [installation.md](installation.md).
 
 ## Throwaway directory
 

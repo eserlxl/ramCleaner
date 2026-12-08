@@ -3018,9 +3018,10 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(
                 stderr.splitlines(),
-                ["Warning: zenity unavailable, hiding for the default duration: no zenity"],
+                ["Warning: zenity unavailable, treating Hide... as closing the popup: no zenity"],
             )
             self.assertNotIn("will ask again", stdout)
+            self.assertIn("hide dialog unavailable, hidden for 2 h", stdout)
             self.assertEqual(load_ignored(self.ignored_file), {key: stamp + 2 * 3600})
 
         def failed(argv, timeout_s):
@@ -3031,8 +3032,9 @@ class WatchTest(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(
                 stderr.strip(),
-                "Warning: zenity exited with status 2, hiding for the default duration",
+                "Warning: zenity exited with status 2, treating Hide... as closing the popup",
             )
+            self.assertIn("hide dialog unavailable, hidden for 2 h", stdout)
             self.assertEqual(load_ignored(self.ignored_file), {key: stamp + 2 * 3600})
 
         boot = self.proc_root / "sys/kernel/random/boot_id"
@@ -3047,6 +3049,18 @@ class WatchTest(unittest.TestCase):
                 self.assertFalse(self.ignored_file.exists())
         finally:
             boot.write_text(saved_boot, encoding="utf-8")
+
+    def test_zero_hour_hide_fallback_reports_no_hide(self) -> None:
+        def missing(argv, timeout_s):
+            raise FileNotFoundError("no zenity")
+
+        rc, stdout, stderr = self._run_hide(Config(ignore_for_hours=0), 1000.0, missing)
+
+        self.assertEqual(rc, 0)
+        self.assertFalse(self.ignored_file.exists())
+        self.assertNotIn("hiding for", stderr)
+        self.assertNotIn("hidden for", stdout)
+        self.assertIn("hide dialog unavailable, will ask again", stdout)
 
     def test_history_aliases_rejected_before_state_io(self) -> None:
         args = self._args()
@@ -4774,12 +4788,12 @@ class NotifySendTest(unittest.TestCase):
         popen.assert_not_called()
         self.assertEqual(token, "fallback")
         self.assertEqual(
-            warning, "Warning: zenity unavailable, hiding for the default duration: no display"
+            warning, "Warning: zenity unavailable, treating Hide... as closing the popup: no display"
         )
 
     def test_stale_display_uses_hide_fallback(self) -> None:
         fallback = (
-            "fallback", "Warning: zenity cannot open display, hiding for the default duration"
+            "fallback", "Warning: zenity cannot open display, treating Hide... as closing the popup"
         )
         for diagnostic, expected in (
             ("(zenity:42): Gtk-WARNING **: cannot open display: :99\n", fallback),
@@ -4795,6 +4809,33 @@ class NotifySendTest(unittest.TestCase):
                 popen.return_value.communicate.return_value = ("", diagnostic)
                 self.assertEqual(run_hide_dialog(self._finding(), 5.0), expected)
                 self.assertEqual(popen.call_args.kwargs["stderr"], subprocess.PIPE)
+
+    def test_hide_fallback_warning_claims_no_duration(self) -> None:
+        def missing(argv, timeout_s):
+            raise FileNotFoundError("no dialog")
+
+        def failed(argv, timeout_s):
+            return subprocess.CompletedProcess(argv, 2, "", "")
+
+        def no_display(argv, timeout_s):
+            # One stderr carrying both tools' display markers.
+            diagnostic = "could not connect to display :99\ncannot open display: :99\n"
+            return subprocess.CompletedProcess(argv, 1, "", diagnostic)
+
+        for dialog in ("zenity", "kdialog"):
+            for label, runner in (
+                ("missing", missing),
+                ("failed", failed),
+                ("no-display", no_display),
+            ):
+                with self.subTest(dialog=dialog, case=label):
+                    token, warning = run_hide_dialog(
+                        self._finding(), 5.0, runner, dialog=dialog
+                    )
+                    self.assertEqual(token, "fallback")
+                    self.assertIsNotNone(warning)
+                    self.assertNotIn("hiding for", warning)
+                    self.assertNotIn("default duration", warning)
 
     def test_hide_dialog_opens_on_an_x11_only_session(self) -> None:
         environ = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
@@ -4841,7 +4882,7 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(answers, {"k1": "fallback", "k2": "fallback"})
         self.assertEqual(
             stderr.getvalue().splitlines(),
-            ["Warning: zenity unavailable, hiding for the default duration: no zenity"],
+            ["Warning: zenity unavailable, treating Hide... as closing the popup: no zenity"],
         )
 
     def test_hide_dialog_kills_zenity_when_the_ask_time_runs_out(self) -> None:
@@ -5614,7 +5655,7 @@ class KdialogTest(unittest.TestCase):
         # Hide cancel, display error, signal death (-6 with empty stderr), and other exit codes.
         hide_display_fallback = (
             "fallback",
-            "Warning: kdialog cannot open display, hiding for the default duration",
+            "Warning: kdialog cannot open display, treating Hide... as closing the popup",
         )
         for label, rc, stdout_text, stderr_text, expected in (
             ("empty-ok", 0, "", "", ("cancel", None)),
@@ -5647,7 +5688,7 @@ class KdialogTest(unittest.TestCase):
                 -6,
                 "",
                 "",
-                ("fallback", "Warning: kdialog exited with status -6, hiding for the default duration"),
+                ("fallback", "Warning: kdialog exited with status -6, treating Hide... as closing the popup"),
             ),
             (
                 "sigabrt-with-display-hint",
@@ -5661,14 +5702,14 @@ class KdialogTest(unittest.TestCase):
                 2,
                 "",
                 "",
-                ("fallback", "Warning: kdialog exited with status 2, hiding for the default duration"),
+                ("fallback", "Warning: kdialog exited with status 2, treating Hide... as closing the popup"),
             ),
             (
                 "status-5",
                 5,
                 "",
                 "",
-                ("fallback", "Warning: kdialog exited with status 5, hiding for the default duration"),
+                ("fallback", "Warning: kdialog exited with status 5, treating Hide... as closing the popup"),
             ),
         ):
             with self.subTest(hide_case=label):
@@ -5693,7 +5734,7 @@ class KdialogTest(unittest.TestCase):
 
         self.assertEqual(
             run_hide_dialog(finding, 5.0, missing_kdialog, dialog="kdialog"),
-            ("fallback", "Warning: kdialog unavailable, hiding for the default duration: no kdialog"),
+            ("fallback", "Warning: kdialog unavailable, treating Hide... as closing the popup: no kdialog"),
         )
         environ_no_display = {
             k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")
@@ -5704,7 +5745,7 @@ class KdialogTest(unittest.TestCase):
         ):
             self.assertEqual(
                 run_hide_dialog(finding, 5.0, dialog="kdialog"),
-                ("fallback", "Warning: kdialog unavailable, hiding for the default duration: no display"),
+                ("fallback", "Warning: kdialog unavailable, treating Hide... as closing the popup: no display"),
             )
             popen.assert_not_called()
 

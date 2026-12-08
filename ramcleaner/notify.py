@@ -143,7 +143,7 @@ def run_hide_dialog(
     except OSError as exc:
         return (
             "fallback",
-            f"Warning: {dialog} unavailable, hiding for the default duration: {exc}",
+            f"Warning: {dialog} unavailable, treating Hide... as closing the popup: {exc}",
         )
     if completed.returncode == 0:
         choice = (completed.stdout or "").strip()
@@ -155,14 +155,14 @@ def run_hide_dialog(
         if any(marker in diagnostic for marker in _KDIALOG_DISPLAY_ERRORS):
             return (
                 "fallback",
-                "Warning: kdialog cannot open display, hiding for the default duration",
+                "Warning: kdialog cannot open display, treating Hide... as closing the popup",
             )
         if completed.returncode == 1:
             return "cancel", None
         # Without a reachable display kdialog may abort with SIGABRT (-6) and empty stderr.
         warning = (
             f"Warning: kdialog exited with status {completed.returncode}, "
-            "hiding for the default duration"
+            "treating Hide... as closing the popup"
         )
         return "fallback", warning
     if completed.returncode == 1:
@@ -170,14 +170,14 @@ def run_hide_dialog(
         if any(marker in diagnostic for marker in _ZENITY_DISPLAY_ERRORS):
             return (
                 "fallback",
-                "Warning: zenity cannot open display, hiding for the default duration",
+                "Warning: zenity cannot open display, treating Hide... as closing the popup",
             )
         return "cancel", None
     if completed.returncode == 5:
         return "timeout", None
     warning = (
         f"Warning: zenity exited with status {completed.returncode}, "
-        "hiding for the default duration"
+        "treating Hide... as closing the popup"
     )
     return "fallback", warning
 
