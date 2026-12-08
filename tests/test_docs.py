@@ -792,6 +792,17 @@ class ChangelogDocsTest(unittest.TestCase):
                 self.assertRegex(section, rf"`(?:{forms})`", f"no upper bound for {key}")
         self.assertRegex(section, r"`ramcleaner watch`[^\n]*`--rule`")
 
+    def test_unreleased_unit_peer_entry_names_the_first_prompt(self) -> None:
+        # clean prints the `also in` line before its first prompt (cli.py), so a direct
+        # `y` never stops unshown processes; the release notes must say so.
+        text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = text.index("## [Unreleased]")
+        end = text.find("\n## [", start + 1)
+        section = text[start:] if end == -1 else text[start:end]
+        entries = [entry for entry in section.split("\n\n") if "also in <unit>" in entry]
+        self.assertEqual(len(entries), 1, "expected one unit-peer entry in [Unreleased]")
+        self.assertIn("before the first prompt", entries[0])
+
 
 if __name__ == "__main__":
     unittest.main()
