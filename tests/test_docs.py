@@ -6,6 +6,7 @@ network access ever happens.
 """
 from __future__ import annotations
 
+import ast
 import re
 import unittest
 from pathlib import Path
@@ -264,6 +265,109 @@ class StopSummaryDocsTest(unittest.TestCase):
         ):
             with self.subTest(reason=reason):
                 self.assertIn(f"- `{reason}", reference)
+
+    def test_documented_reasons_match_actions_source(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        source = (REPO_ROOT / "ramcleaner" / "actions.py").read_text(encoding="utf-8")
+        skip_reasons, error_reasons = _stop_reasons_in_source(ast.parse(source))
+        self.assertEqual(
+            _documented_reasons(reference, "Each pid in `Skipped:`"), skip_reasons
+        )
+        self.assertEqual(
+            _documented_reasons(reference, "Each pid in `Errors:`"), error_reasons
+        )
+
+
+def _documented_reasons(reference: str, intro: str) -> set[str]:
+    """Return the `- `<reason>`: ` bullets of the list that follows intro."""
+    reasons: set[str] = set()
+    for line in reference[reference.index(intro):].splitlines()[1:]:
+        if not line.strip():
+            if reasons:
+                break
+            continue
+        if not line.startswith("- "):
+            break
+        match = re.match(r"- `([^`]+)`: ", line)
+        # A malformed bullet stays whole so the comparison shows it.
+        reasons.add(match.group(1) if match else line)
+    return reasons
+
+
+def _stop_reasons_in_source(tree: ast.Module) -> tuple[set[str], set[str]]:
+    """Collect the Skipped: and Errors: reason texts actions.py can produce.
+
+    An f-string reason becomes its leading text followed by `<error>`, the
+    placeholder the reference uses for the formatted part.
+    """
+    constants = {
+        node.targets[0].id: node.value.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and len(node.targets) == 1
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Constant)
+        and isinstance(node.value.value, str)
+    }
+
+    def texts(node: ast.expr | None) -> set[str]:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return {node.value}
+        if isinstance(node, ast.Name) and node.id in constants:
+            return {constants[node.id]}
+        if isinstance(node, ast.IfExp):
+            return texts(node.body) | texts(node.orelse)
+        if isinstance(node, ast.JoinedStr) and node.values:
+            head = node.values[0]
+            if isinstance(head, ast.Constant) and isinstance(head.value, str):
+                return {f"{head.value}<error>"}
+        return set()
+
+    def pair_reason(node: ast.expr) -> set[str]:
+        if isinstance(node, ast.Tuple) and len(node.elts) == 2:
+            return texts(node.elts[1])
+        return set()
+
+    def generated_pairs(node: ast.expr) -> set[str]:
+        if isinstance(node, ast.Call) and node.args:
+            node = node.args[0]
+        if isinstance(node, ast.GeneratorExp):
+            return pair_reason(node.elt)
+        return set()
+
+    found: dict[str, set[str]] = {"skipped": set(), "errors": set()}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id in found
+                and node.args
+            ):
+                if func.attr == "append":
+                    found[func.value.id] |= pair_reason(node.args[0])
+                elif func.attr == "extend":
+                    found[func.value.id] |= generated_pairs(node.args[0])
+            for keyword in node.keywords:
+                if keyword.arg in found:
+                    found[keyword.arg] |= generated_pairs(keyword.value)
+        elif isinstance(node, ast.Assign):
+            if any(
+                isinstance(target, ast.Name) and target.id in ("reason", "skip_reason")
+                for target in node.targets
+            ):
+                found["skipped"] |= texts(node.value)
+        elif isinstance(node, ast.FunctionDef) and node.name == "check_target":
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Return) and isinstance(inner.value, ast.Tuple):
+                    found["skipped"] |= texts(inner.value.elts[0])
+        elif isinstance(node, ast.FunctionDef) and node.name == "_pid_namespace_error":
+            for inner in ast.walk(node):
+                if isinstance(inner, ast.Return):
+                    found["errors"] |= texts(inner.value)
+    found["skipped"].add(constants["_PROTECTION_UNVERIFIED"])
+    return found["skipped"], found["errors"]
 
 
 class StateDocsTest(unittest.TestCase):
