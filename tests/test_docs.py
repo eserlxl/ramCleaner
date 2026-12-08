@@ -264,6 +264,18 @@ class StateDocsTest(unittest.TestCase):
         section = reference[start:] if end == -1 else reference[start:end]
         self.assertIn("records no Hide or dismissal", section)
 
+    def test_ignored_state_errors_are_not_warnings(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("\n## State files\n")
+        end = reference.find("\n## ", start + 1)
+        section = reference[start:] if end == -1 else reference[start:end]
+        self.assertNotRegex(section, r"`ignored` normally print a `Warning:`")
+        self.assertIn(
+            "The `ignored` listing prints `cannot read ignored <path>: <error>` to `stderr` "
+            "and exits `1`",
+            section,
+        )
+
 
 class ConfigDocsTest(unittest.TestCase):
     def test_ignore_for_hours_row_names_every_user(self) -> None:
