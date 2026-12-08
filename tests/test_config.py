@@ -579,6 +579,33 @@ class ConfigTest(unittest.TestCase):
             path.write_text("\n".join(assignments) + "\n", encoding="utf-8")
             self.assertEqual(load_config(path), Config())
 
+    def test_double_hash_examples_load(self) -> None:
+        examples = [
+            line[3:]
+            for line in _EXAMPLE.read_text(encoding="utf-8").splitlines()
+            if line.startswith("## ")
+        ]
+        self.assertTrue(examples)
+        keys = [example.split(" = ", 1)[0] for example in examples]
+        defaults = Config()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            for key, example in zip(keys, examples, strict=True):
+                with self.subTest(key=key):
+                    path.write_text(example + "\n", encoding="utf-8")
+                    cfg = load_config(path)
+                    self.assertNotEqual(
+                        getattr(cfg, key), getattr(defaults, key)
+                    )
+            path.write_text("\n".join(examples) + "\n", encoding="utf-8")
+            cfg = load_config(path)
+            for key in keys:
+                with self.subTest(combined=key):
+                    self.assertNotEqual(
+                        getattr(cfg, key), getattr(defaults, key)
+                    )
+        self.assertEqual(len(keys), len(set(keys)), keys)
+
     def test_invalid_stop_rules_command_raises_config_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

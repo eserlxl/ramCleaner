@@ -67,5 +67,4 @@
 # Owner and command pairs, tried after stop_rules: the owner is a systemd unit or app name
 # that every target process must belong to (exact match, terminal tabs never match their terminal).
 # owner_stop_rules = []
-## owner_stop_rules = [["indexer.service", "systemctl --user stop indexer.service"]]
-## owner_stop_rules = [["org.example.App", "flatpak kill org.example.App"]]
+## owner_stop_rules = [["indexer.service", "systemctl --user stop indexer.service"], ["org.example.App", "flatpak kill org.example.App"]]
