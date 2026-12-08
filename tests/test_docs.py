@@ -16,7 +16,7 @@ from dataclasses import fields
 from pathlib import Path
 from urllib.parse import unquote
 
-from ramcleaner import config
+from ramcleaner import config, detect
 from ramcleaner.cli import _build_parser
 from ramcleaner.config import Config
 
@@ -608,6 +608,44 @@ class IdleCloneDocsTest(unittest.TestCase):
                 self.assertIn(phrase, rows[0])
         design = (REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
         self.assertIn("relative script", design)
+
+
+class ProtectedDocsTest(unittest.TestCase):
+    def test_protected_comm_lists_match_detect(self) -> None:
+        # Each doc restates detect._PROTECTED_COMMS by hand; pin every copy to the code.
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        design = (REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
+        design_paragraphs = [
+            " ".join(block.split())
+            for block in re.split(r"\n\s*\n", design)
+            if "`dbus-broker-lau`)" in block
+        ]
+        sources = {
+            "README.md": (
+                [line for line in readme.splitlines() if line.startswith("- Before sending any signal")],
+                "systemd",
+            ),
+            "docs/configuration.md": (
+                [line for line in guide.splitlines() if line.startswith("| `protected` |")],
+                "systemd",
+            ),
+            # design.md names the systemd manager in prose and backticks the list from kwin_wayland.
+            "docs/design.md": (design_paragraphs, "kwin_wayland"),
+        }
+        for name, (blocks, first) in sources.items():
+            with self.subTest(file=name):
+                self.assertEqual(len(blocks), 1, f"expected one protected list in {name}")
+                tokens = re.findall(r"`([^`]+)`", blocks[0])
+                self.assertIn(first, tokens)
+                self.assertIn("dbus-broker-lau", tokens)
+                listed = tokens[tokens.index(first) : tokens.index("dbus-broker-lau") + 1]
+                self.assertEqual(len(listed), len(set(listed)), f"duplicate comm in {name}")
+                comms = set(listed)
+                if first != "systemd":
+                    self.assertIn("the user's systemd manager", blocks[0])
+                    comms.add("systemd")
+                self.assertEqual(comms, set(detect._PROTECTED_COMMS))
 
 
 class HelpDocsTest(unittest.TestCase):
