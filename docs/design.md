@@ -41,6 +41,11 @@ nested owner charged to a readable ancestor is unreadable, that ancestor's RAM i
 upper bound (`ram_is_upper_bound`, shown in the report as
 `(RAM estimate, upper bound includes unmeasured descendants)`). The report appends
 `VmRSS: cgroup memory unreadable` only on the unreadable row, and zswap on that row is 0.
+When a process of another uid sits in an owner's cgroup or below it (a root `sudo <cmd>` started
+from a terminal tab lands in that tab's scope), the owner's inclusive counters would charge that
+process to the user. The scan then skips the cgroup counters of that owner and of every owner above
+it (`mixed_users`), falls back to the same `VmRSS` and `VmSwap` sum over the owner's own bucket, and
+the report appends `VmRSS: mixed-user cgroup` on each such row.
 
 The invoking user's processes are grouped, detected, and the only ones that can be stopped. Processes of every other uid, including root services, are information only: `ramcleaner report` groups them by owner and lists each owner at or above `other_users_min_mb` (default 512 MiB of `VmRSS + VmSwap`) under `Other users (information only):`. They never become findings and are never stopped. When `other_users_notify` is true (the default), `ramcleaner watch` sends an information notification for each such owner, keyed `other-user:<owner_cgroup>`, with Hide... and no Stop or Later action. `other_users_notify = false` sends none. Watch never stops those processes.
 

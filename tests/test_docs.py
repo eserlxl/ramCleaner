@@ -203,6 +203,20 @@ class ExitStatusDocsTest(unittest.TestCase):
                 self.assertIn(phrase, table)
 
 
+class ReportDocsTest(unittest.TestCase):
+    def test_row_annotations_are_documented(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        # Every suffix _format_row can append to an owner row.
+        for suffix in (
+            "`<n> in zswap`",
+            "`(VmRSS: cgroup memory unreadable)`",
+            "`(VmRSS: mixed-user cgroup)`",
+            "`(RAM estimate, upper bound includes unmeasured descendants)`",
+        ):
+            with self.subTest(suffix=suffix):
+                self.assertIn(suffix, reference)
+
+
 class StateDocsTest(unittest.TestCase):
     def test_unreadable_watch_state_outcome_is_documented(self) -> None:
         reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
