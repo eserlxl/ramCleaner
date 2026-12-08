@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import ast
 import re
+import tempfile
+import textwrap
 import unittest
 from dataclasses import fields
 from pathlib import Path
@@ -454,6 +456,54 @@ class ConfigDocsTest(unittest.TestCase):
             bound = f"({lo}\N{EN DASH}{hi:,})" if hi is not None else f"(`>= {lo}`)"
             with self.subTest(bound=key):
                 self.assertIn(bound, rows[key][0])
+
+    def test_toml_examples_load(self) -> None:
+        # Users paste these examples into config.toml; a broken one makes every command exit 2.
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        blocks: list[tuple[str, str]] = []
+        section = ""
+        fence: str | None = None
+        body: list[str] | None = None
+        for line in guide.splitlines():
+            match = _FENCE_RE.match(line)
+            if fence is None:
+                if match:
+                    fence = match.group(1)
+                    info = line.strip()[len(fence) :].strip()
+                    body = [] if info == "toml" else None
+                elif line.startswith("## "):
+                    section = line[3:].strip()
+            elif (
+                match
+                and match.group(1)[0] == fence[0]
+                and len(match.group(1)) >= len(fence)
+                and not line.strip()[len(match.group(1)) :].strip()
+            ):
+                if body is not None:
+                    blocks.append((section, textwrap.dedent("\n".join(body)) + "\n"))
+                fence = None
+            elif body is not None:
+                body.append(line)
+        self.assertEqual(len(blocks), 6, "expected six ```toml blocks")
+        loaded: list[tuple[str, Config]] = []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            for index, (heading, text) in enumerate(blocks):
+                path.write_text(text, encoding="utf-8")
+                with self.subTest(block=index, section=heading):
+                    loaded.append((heading, config.load_config(path)))
+        self.assertEqual(len(loaded), 6, "every ```toml block must load")
+        formats = [cfg.stop_rules for heading, cfg in loaded if heading == "`stop_rules` formats"]
+        self.assertEqual(len(formats), 3, "expected three stop_rules format blocks")
+        self.assertTrue(formats[0], "the stop_rules format examples must define a rule")
+        for rules in formats[1:]:
+            self.assertEqual(rules, formats[0])
+        codex = [cfg for heading, cfg in loaded if heading.startswith("Example: stopping the Codex")]
+        self.assertEqual(len(codex), 1, "expected one Codex example block")
+        self.assertEqual(codex[0].stop_rules, formats[0])
+        ((pattern, _command),) = codex[0].stop_rules
+        self.assertRegex("bun /home/u/.codex/plugins/cache/context-mode/1.0/start.mjs", pattern)
+        self.assertNotRegex("bun /home/u/.claude/plugins/cache/context-mode/1.0/start.mjs", pattern)
 
 
 class IgnoredDocsTest(unittest.TestCase):
