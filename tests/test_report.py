@@ -1908,6 +1908,48 @@ class CheckTest(unittest.TestCase):
             )
             self.assertNotIn("Details...: none selected", out)
 
+    def test_notify_reports_details_display_error(self) -> None:
+        def details_factory(dialog: str, completed: object) -> Callable[..., object]:
+            def factory(**kwargs: object) -> object:
+                self.assertEqual(kwargs["dialog"], dialog)
+                runner = kwargs["dialog_runner"]
+
+                def ask(findings: list[object], timeout_s: int, *, on_hide: object = None):
+                    with patch("ramcleaner.cli._spawn_dialog", return_value=completed) as spawn:
+                        selected, warning = run_details_dialog(
+                            findings, 5.0, runner, dialog=dialog
+                        )
+                    spawn.assert_called_once()
+                    self.assertIsNone(selected)
+                    self.assertEqual(
+                        warning, f"Warning: {dialog} cannot open display, Details stopped nothing"
+                    )
+                    return {"check:test-notification": "later"}
+
+                return SimpleNamespace(ask=ask)
+
+            return factory
+
+        cases = (
+            ("zenity", "(zenity:42): Gtk-WARNING **: cannot open display: :99\n"),
+            ("kdialog", "qt.qpa.xcb: could not connect to display :99\n"),
+        )
+        for dialog, stderr in cases:
+            with self.subTest(dialog=dialog):
+                self.config_file.parent.mkdir(parents=True, exist_ok=True)
+                self.config_file.write_text(f'dialog = "{dialog}"\n', encoding="utf-8")
+                completed = subprocess.CompletedProcess([dialog], 1, stdout="", stderr=stderr)
+                rc, out = self._check(
+                    notify=True, notifier_factory=details_factory(dialog, completed)
+                )
+                self.assertEqual(rc, 0)
+                self.assertIn(
+                    f"notify: test answered Details... ({dialog} unavailable) "
+                    "(nothing was stopped or hidden)\n",
+                    out,
+                )
+                self.assertNotIn("Details...: none selected", out)
+
     def test_check_without_notify_sends_nothing(self) -> None:
         def factory(**kwargs: object) -> object:
             raise AssertionError("notifier created without --notify")

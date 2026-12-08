@@ -321,6 +321,10 @@ def run_details_dialog(
             "Details stopped nothing"
         )
         return None, warning
+    if completed.returncode == 1:
+        diagnostic = (completed.stderr or "").lower()
+        if any(marker in diagnostic for marker in _ZENITY_DISPLAY_ERRORS):
+            return None, "Warning: zenity cannot open display, Details stopped nothing"
     if completed.returncode in (1, 5):
         return None, None
     warning = (

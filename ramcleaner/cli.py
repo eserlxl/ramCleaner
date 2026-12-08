@@ -46,7 +46,13 @@ from ramcleaner.detect import (
     unit_peer_groups,
 )
 from ramcleaner.history import default_history_path, load_history, read_history_snapshot
-from ramcleaner.notify import _HIDE_CHOICES, NotifySend, _spawn_dialog
+from ramcleaner.notify import (
+    _HIDE_CHOICES,
+    _KDIALOG_DISPLAY_ERRORS,
+    _ZENITY_DISPLAY_ERRORS,
+    NotifySend,
+    _spawn_dialog,
+)
 from ramcleaner.owner import (
     OwnerUsage,
     _escape_unprintable,
@@ -1006,6 +1012,11 @@ def _check_test_notification(notifier_factory: Callable[..., Any], dialog: str) 
             raise
         # A dialog killed by a signal (kdialog without a display aborts) never showed.
         if completed.returncode < 0:
+            details_unavailable = True
+        # A display error on stderr also means the checklist never showed.
+        markers = _KDIALOG_DISPLAY_ERRORS if dialog == "kdialog" else _ZENITY_DISPLAY_ERRORS
+        diagnostic = (completed.stderr or "").lower()
+        if any(marker in diagnostic for marker in markers):
             details_unavailable = True
         return completed
 

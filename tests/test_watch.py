@@ -5383,6 +5383,21 @@ class NotifySendTest(unittest.TestCase):
 
         self.assertEqual(run_details_dialog([self._finding()], 5.0, runner), (set(), None))
 
+    def test_zenity_display_error_on_details_warns(self) -> None:
+        def display_error(argv, timeout_s):
+            return subprocess.CompletedProcess(
+                argv, 1, "", "(zenity:42): Gtk-WARNING **: cannot open display: :99\n"
+            )
+
+        def cancelled(argv, timeout_s):
+            return subprocess.CompletedProcess(argv, 1, "", "")
+
+        self.assertEqual(
+            run_details_dialog([self._finding()], 5.0, display_error),
+            (None, "Warning: zenity cannot open display, Details stopped nothing"),
+        )
+        self.assertEqual(run_details_dialog([self._finding()], 5.0, cancelled), (None, None))
+
     def test_details_ignores_out_of_range_row_ids(self) -> None:
         findings = [self._finding("k1"), self._finding("k2", (12,))]
         for stdout, expected in (("0|3|x\n", set()), ("2|0\n", {"k2"})):
