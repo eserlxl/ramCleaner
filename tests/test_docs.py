@@ -283,6 +283,18 @@ class StopSummaryDocsTest(unittest.TestCase):
         self.assertEqual(
             _documented_reasons(reference, "Each pid in `Errors:`"), error_reasons
         )
+        self.assertEqual((len(skip_reasons), len(error_reasons)), (13, 6))
+
+    def test_extractor_rejects_unreadable_reason(self) -> None:
+        # The constant lets the walk finish, so an extractor that skips the
+        # reason returns normally instead of failing on a missing name.
+        header = "_PROTECTION_UNVERIFIED = 'protection unverified'\n"
+        for body in (
+            "def f():\n    skipped.append((1, f'{x} state'))\n",
+            "def f():\n    why = 'moved'\n    skipped.append((1, why))\n",
+        ):
+            with self.subTest(body=body), self.assertRaises(AssertionError):
+                _stop_reasons_in_source(ast.parse(header + body))
 
 
 def _documented_reasons(reference: str, intro: str) -> set[str]:
@@ -330,9 +342,21 @@ def _stop_reasons_in_source(tree: ast.Module) -> tuple[set[str], set[str]]:
                 return {f"{head.value}<error>"}
         return set()
 
+    # Names whose values are collected elsewhere: the reason/skip_reason
+    # assignments below and the _pid_namespace_error returns.
+    collected_names = {"reason", "skip_reason", "namespace_error"}
+
     def pair_reason(node: ast.expr) -> set[str]:
         if isinstance(node, ast.Tuple) and len(node.elts) == 2:
-            return texts(node.elts[1])
+            element = node.elts[1]
+            if isinstance(element, ast.Name) and element.id in collected_names:
+                return set()
+            found_texts = texts(element)
+            if not found_texts:
+                raise AssertionError(
+                    f"cannot read stop reason: {ast.unparse(element)}"
+                )
+            return found_texts
         return set()
 
     def generated_pairs(node: ast.expr) -> set[str]:
