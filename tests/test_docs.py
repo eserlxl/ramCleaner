@@ -646,6 +646,45 @@ class HelpDocsTest(unittest.TestCase):
                     documented, options, f"unknown options in the {lead!r} usage lines"
                 )
 
+    def test_help_blocks_list_every_choice_and_option_line(self) -> None:
+        # Option names alone also appear in the usage lines, so check each choice set and
+        # each option's own line in the section below the usage.
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```text\n(.*?)^```$", reference, re.MULTILINE | re.DOTALL)
+        parser = _build_parser()
+        parsers = {"": parser}
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                parsers.update(action.choices)
+        self.assertGreater(len(parsers), 1, "expected subcommands in the parser")
+        choice_sets = 0
+        for name, subparser in parsers.items():
+            with self.subTest(command=name or "(top level)"):
+                lead = f"usage: ramcleaner {name} " if name else "usage: ramcleaner ["
+                matches = [block for block in blocks if block.startswith(lead)]
+                self.assertEqual(len(matches), 1, f"expected one help block starting {lead!r}")
+                block = matches[0]
+                self.assertIn("\n\n", block, f"no options section in the {lead!r} block")
+                body = block.split("\n\n", 1)[1]
+                visible = [
+                    action for action in subparser._actions if action.help is not argparse.SUPPRESS
+                ]
+                for action in visible:
+                    if action.choices:
+                        choice_sets += 1
+                        listed = "{" + ",".join(action.choices) + "}"
+                        self.assertIn(listed, block, f"{listed} missing from the {lead!r} block")
+                    for option in action.option_strings:
+                        self.assertRegex(
+                            body,
+                            re.compile(
+                                rf"^  (?:-\w, )?{re.escape(option)}(?![\w-])", re.MULTILINE
+                            ),
+                            f"no {option} line in the {lead!r} options section",
+                        )
+        # --sort, --rule in report/clean/watch, the subcommand list and completion's shell.
+        self.assertEqual(choice_sets, 6, "expected six choice sets in the parser")
+
 
 if __name__ == "__main__":
     unittest.main()
