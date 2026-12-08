@@ -406,8 +406,11 @@ Stopping is per finding and only after approval.
   original file in place; attempting to write that file prints
   `Warning: leaving <path> in place because the .corrupt rename failed`, fails the write
   (`cannot record history:` or `cannot save hides:`), and makes watch exit 1.
-  A missing file loads as empty without a warning; an unreadable file (`OSError`) is only warned
-  about and never moved. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
+  A missing file loads as empty without a warning; an unreadable file (`OSError`) is never moved.
+  For watch, an unreadable `ignored.json` prints `cannot save hides: <exc>` (no `Warning:` line;
+  `<3>` under the journal), shows every hidden finding again, records no Hide or dismissal for that
+  run, and makes watch exit 1; an unreadable `history.json` is warned about, then fails the append
+  with `cannot record history:` and exit 1. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
   `ignored --hide-key` and `ignored --clear` keep an unparsable `ignored.json` aside before they rewrite it.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the
   journal), each line watch prints to stdout starts with a syslog priority prefix that journald

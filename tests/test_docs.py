@@ -203,5 +203,14 @@ class ExitStatusDocsTest(unittest.TestCase):
                 self.assertIn(phrase, table)
 
 
+class StateDocsTest(unittest.TestCase):
+    def test_unreadable_watch_state_outcome_is_documented(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("\n## State files\n")
+        end = reference.find("\n## ", start + 1)
+        section = reference[start:] if end == -1 else reference[start:end]
+        self.assertIn("records no Hide or dismissal", section)
+
+
 if __name__ == "__main__":
     unittest.main()
