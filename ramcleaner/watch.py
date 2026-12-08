@@ -635,6 +635,8 @@ def run_watch(
             if answers.get(finding.key) in {"later", "timeout", "unavailable", "cancel"}
         }
 
+        # Owner labels of fallen-back Hides given a default hide; reported after the final write.
+        fallback_hides: list[str] = []
         for finding in pending:
             answer = answers.get(finding.key, "")
             if answer == "stop":
@@ -655,10 +657,7 @@ def run_watch(
                 ):
                     ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                     needs_save = True
-                    print(
-                        f"{info}{finding.owner_label}: hide dialog unavailable, "
-                        f"hidden for {config.ignore_for_hours} h"
-                    )
+                    fallback_hides.append(finding.owner_label)
                 else:
                     print(f"{info}{finding.owner_label}: hide dialog unavailable, will ask again")
             elif config.ignore_for_hours > 0 and finding.ignore_key not in keys_blocking_default_hide:
@@ -666,8 +665,13 @@ def run_watch(
                 ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                 needs_save = True
 
-        if needs_save:
-            save_hides(answered_at)
+        saved = save_hides(answered_at) if needs_save else False
+        # Claim a fallback hide only once it is on disk; an unread or unwritten table records none.
+        fallback_outcome = (
+            f"hidden for {config.ignore_for_hours} h" if saved else "will ask again"
+        )
+        for owner in fallback_hides:
+            print(f"{info}{owner}: hide dialog unavailable, {fallback_outcome}")
 
         # Reported after the final write, which retries a failed one, so a hide it saved is not
         # claimed lost.

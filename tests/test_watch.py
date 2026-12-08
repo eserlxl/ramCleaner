@@ -3136,6 +3136,41 @@ class WatchTest(unittest.TestCase):
         self.assertNotIn("hidden for", stdout)
         self.assertIn("hide dialog unavailable, will ask again", stdout)
 
+    def test_hide_fallback_with_unsaved_state_reports_no_hide(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        read_text = Path.read_text
+
+        def deny_ignored(path, *args, **kwargs):
+            if path == self.ignored_file:
+                raise PermissionError("denied")
+            return read_text(path, *args, **kwargs)
+
+        def missing(argv, timeout_s):
+            raise FileNotFoundError("no zenity")
+
+        cases = (
+            ("unreadable", lambda: patch.object(Path, "read_text", deny_ignored), "denied"),
+            (
+                "save fails",
+                lambda: patch(
+                    "ramcleaner.watch.save_ignored", side_effect=OSError("No space left")
+                ),
+                "No space left",
+            ),
+        )
+        original = b"{}\n"
+        for name, failure, reason in cases:
+            with self.subTest(name):
+                self.history_file.unlink(missing_ok=True)
+                self.ignored_file.write_bytes(original)
+                with failure():
+                    rc, stdout, _stderr = self._run_hide(Config(), 1000.0, missing)
+                self.assertEqual(rc, 1)
+                self.assertIn(f"cannot save hides: {reason}", stdout)
+                self.assertNotIn("hidden for", stdout)
+                self.assertIn("hide dialog unavailable, will ask again", stdout)
+                self.assertEqual(self.ignored_file.read_bytes(), original)
+
     def test_history_aliases_rejected_before_state_io(self) -> None:
         args = self._args()
         notifier = _FakeNotifier("later")
