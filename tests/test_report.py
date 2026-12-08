@@ -6314,7 +6314,9 @@ class UnitPeersTest(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
-    def _tree(self, grower_cg: str) -> tuple[Path, Path, Path, float]:
+    def _tree(
+        self, grower_cg: str, extra: tuple[dict, ...] = (),
+    ) -> tuple[Path, Path, Path, float]:
         other_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/other.service"
         proc_root, cgroup_root = build_tree(self.root / "tree", [
             {"pid": 30, "comm": "indexer", "cmdline": ("/usr/bin/indexer",),
@@ -6326,6 +6328,7 @@ class UnitPeersTest(unittest.TestCase):
             {"pid": 32, "comm": "dead", "state": "Z", "cgroup": grower_cg, "ppid": 30},
             {"pid": 33, "comm": "foreign", "uid": 1001, "cgroup": grower_cg},
             {"pid": 34, "comm": "elsewhere", "cgroup": other_cg},
+            *({**spec, "cgroup": grower_cg} for spec in extra),
         ])
         now = 1_700_000_000.0
         identity = {"30:100": exe_id(proc_root, 30)}
@@ -6337,8 +6340,8 @@ class UnitPeersTest(unittest.TestCase):
         ]), encoding="utf-8")
         return proc_root, cgroup_root, history, now
 
-    def _run(self, grower_cg: str, *flags: str) -> str:
-        proc_root, cgroup_root, history, now = self._tree(grower_cg)
+    def _run(self, grower_cg: str, *flags: str, extra: tuple[dict, ...] = ()) -> str:
+        proc_root, cgroup_root, history, now = self._tree(grower_cg, extra)
         stdout = io.StringIO()
         with (
             patch("ramcleaner.detect.time.time", return_value=now),
@@ -6353,8 +6356,10 @@ class UnitPeersTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         return stdout.getvalue()
 
-    def _displayed(self, grower_cg: str) -> list[detect_module.Finding]:
-        proc_root, cgroup_root, history, now = self._tree(grower_cg)
+    def _displayed(
+        self, grower_cg: str, extra: tuple[dict, ...] = (),
+    ) -> list[detect_module.Finding]:
+        proc_root, cgroup_root, history, now = self._tree(grower_cg, extra)
         procs, others = scan_processes(proc_root, all_users=True)
         # report and watch pass only the user's own processes; a caller that passes others
         # must still not list another user's process as a unit peer.
@@ -6367,8 +6372,8 @@ class UnitPeersTest(unittest.TestCase):
         self.assertEqual([finding.pids for finding in findings], [(30,)])
         return findings_for_approval(findings, Config())
 
-    def _popup_body(self, grower_cg: str) -> str:
-        return _format_notification(self._displayed(grower_cg)[0])[1]
+    def _popup_body(self, grower_cg: str, extra: tuple[dict, ...] = ()) -> str:
+        return _format_notification(self._displayed(grower_cg, extra)[0])[1]
 
     def test_service_siblings_are_shown_before_approval(self) -> None:
         unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
@@ -6388,6 +6393,24 @@ class UnitPeersTest(unittest.TestCase):
 
         body = self._popup_body(unit_cg)
         self.assertTrue(body.endswith("(PIDs: 30)\n+1 other process in indexer.service"), body)
+
+    def test_several_siblings_use_the_plural_note(self) -> None:
+        unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
+        extra = ({"pid": 35, "comm": "worker2", "cmdline": ("/usr/bin/worker2",),
+                  "rss_kb": 10 * 1024, "ppid": 30},)
+        body = self._popup_body(unit_cg, extra)
+        self.assertTrue(body.endswith("(PIDs: 30)\n+2 other processes in indexer.service"), body)
+
+        lines = self._run(unit_cg, "--details", extra=extra).splitlines()
+        process_at = lines.index(next(line for line in lines if line.startswith("  30  ")))
+        self.assertEqual(
+            lines[process_at + 1],
+            r"  also in indexer.service: 31 index\x1bworker, 35 worker2 "
+            "(if a stopped process is the unit's main process, systemd stops these too)",
+        )
+
+        payload = json.loads(self._run(unit_cg, "--json", extra=extra))
+        self.assertEqual([item["unit_peers"] for item in payload["findings"]], [[31, 35]])
 
     def test_popup_pids_precede_unit_note(self) -> None:
         unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
