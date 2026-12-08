@@ -1710,6 +1710,30 @@ class WatchTest(unittest.TestCase):
                     self.assertEqual(notifier.asked, [findings, findings])
                     self.assertEqual(load_ignored(self.ignored_file), {"shared": 1001.0 + 6 * 3600})
 
+    def test_shared_key_retry_blocks_fallback_hide(self) -> None:
+        unanswered = Finding(
+            "unanswered", "zombie", "worker", (41,), 1024, 0, "zombie child", job="shared"
+        )
+        sibling = dataclasses.replace(unanswered, key="sibling", pids=(42,))
+        watch = partial(run_watch, self._args(), Config(), stopper=_FakeStopper())
+
+        for retry in ("later", "timeout", "unavailable", "cancel"):
+            for findings in ([unanswered, sibling], [sibling, unanswered]):
+                stdout = io.StringIO()
+                with (
+                    self.subTest(retry=retry, first=findings[0].key),
+                    patch("ramcleaner.watch.detect", return_value=findings),
+                    redirect_stdout(stdout),
+                ):
+                    self.ignored_file.unlink(missing_ok=True)
+                    notifier = _FakeNotifier({unanswered.key: retry, sibling.key: "fallback"})
+                    self.assertEqual(watch(notifier=notifier, now=lambda: 1000.0), 0)
+                    self.assertEqual(load_ignored(self.ignored_file), {})
+                    self.assertIn(
+                        "worker: hide dialog unavailable, will ask again", stdout.getvalue()
+                    )
+                    self.assertNotIn("hidden for", stdout.getvalue())
+
     def test_shared_key_explicit_hide_reports_sibling_hidden(self) -> None:
         unanswered = Finding(
             "unanswered", "zombie", "worker", (41,), 1024, 0, "zombie child", job="shared"
