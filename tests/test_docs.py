@@ -187,6 +187,21 @@ class ExitStatusDocsTest(unittest.TestCase):
             design,
         )
 
+    def test_exit_table_names_check_and_watch_signal_paths(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        start = reference.index("\n## Exit statuses\n")
+        end = reference.find("\n## ", start + 1)
+        table = reference[start:] if end == -1 else reference[start:end]
+        for phrase in (
+            "| `143` |",
+            "test notification failed",
+            "cannot open watch.lock",
+            "cannot lock watch.lock",
+            "rule failed",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, table)
+
 
 if __name__ == "__main__":
     unittest.main()

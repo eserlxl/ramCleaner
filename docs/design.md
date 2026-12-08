@@ -282,8 +282,10 @@ Stopping is per finding and only after approval.
   `--skip-hidden` reads `ignored.json` beside `--history-file` without modifying it, prints each finding
   `watch` is currently suppressing (`hidden by watch until <local time>; skipped` or `hidden by watch until reboot; skipped`),
   and omits it from the prompt loop; when no findings are left, it prints `Findings: none`.
-  Refuses with exit 2 if stdin is not a tty; exits 1 if any approved stop leaves a survivor or reports
-  an error, or if an `h` answer cannot save its hide, and 0 otherwise. Prints the same short-history note
+  Refuses with exit 2 if stdin is not a tty; exits 1 if the process scan fails (`cannot scan processes:`),
+  if `--skip-hidden` has findings to check and cannot read or validate `ignored.json`, if any approved
+  stop leaves a survivor or reports an error, or if an `h` answer cannot save its hide, and 0 otherwise.
+  Prints the same short-history note
   as `report`.
 - `ramcleaner ignored [--clear | --clear-key KEY | --hide-key KEY [--hours N | --until-reboot]]` — lists the findings `watch` has suppressed in
   `ignored.json` (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with
