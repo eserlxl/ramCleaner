@@ -316,6 +316,24 @@ class ConfigDocsTest(unittest.TestCase):
                 self.assertIn(lead + status, design)
 
 
+class IgnoredDocsTest(unittest.TestCase):
+    def test_hide_key_limits_are_documented(self) -> None:
+        # cli.py caps --hours at MAX_HIDE_HOURS and calls parser.error on a bad config.toml.
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        bullets = [
+            line for line in reference.splitlines() if line.startswith("- With `--hide-key KEY`")
+        ]
+        self.assertEqual(len(bullets), 1, "expected one --hide-key bullet")
+        self.assertIn("at most 876000", bullets[0])
+        self.assertIn("an invalid or unreadable `config.toml` is a usage error, exit `2`", bullets[0])
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        paragraphs = [
+            line for line in guide.splitlines() if line.startswith("The file is optional")
+        ]
+        self.assertEqual(len(paragraphs), 1, "expected one config error paragraph")
+        self.assertIn("`ignored --hide-key` without `--hours`", paragraphs[0])
+
+
 class IdleCloneDocsTest(unittest.TestCase):
     def test_grouping_conditions_are_documented(self) -> None:
         guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
