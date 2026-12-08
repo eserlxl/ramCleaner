@@ -9,8 +9,12 @@ from __future__ import annotations
 import ast
 import re
 import unittest
+from dataclasses import fields
 from pathlib import Path
 from urllib.parse import unquote
+
+from ramcleaner import config
+from ramcleaner.config import Config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -418,6 +422,37 @@ class ConfigDocsTest(unittest.TestCase):
                 lead = f"`{message} <x>% below <n>%, will ask again` and "
                 self.assertNotIn(lead + "exits 0", design)
                 self.assertIn(lead + status, design)
+
+    def test_key_table_matches_config(self) -> None:
+        # The key table is the settings reference: pin its keys, defaults and bounds to Config.
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        section = guide.split("\n## Configuration keys\n", 1)[1].split("\n## ", 1)[0]
+        row_re = re.compile(r"^\| `(\w+)` \| ([^|]+) \| ([^|]+) \|")
+        rows: dict[str, tuple[str, str]] = {}
+        for line in section.splitlines():
+            match = row_re.match(line)
+            if match:
+                self.assertNotIn(match[1], rows, f"duplicate row for {match[1]}")
+                rows[match[1]] = (match[2].strip(), match[3].strip())
+        defaults = {f.name: f.default for f in fields(Config)}
+        self.assertEqual(set(rows), set(defaults))
+        for key, value in defaults.items():
+            if isinstance(value, bool):
+                expected = "`true`" if value else "`false`"
+            elif isinstance(value, int):
+                expected = f"`{value}`"
+            elif isinstance(value, str):
+                expected = f'`"{value}"`'
+            else:
+                self.assertEqual(value, (), f"unexpected default type for {key}")
+                expected = "`[]`"
+            with self.subTest(key=key):
+                self.assertEqual(rows[key][1], expected)
+        for key, lo in config._INT_MINIMUMS.items():
+            hi = config._INT_MAXIMUMS.get(key)
+            bound = f"({lo}\N{EN DASH}{hi:,})" if hi is not None else f"(`>= {lo}`)"
+            with self.subTest(bound=key):
+                self.assertIn(bound, rows[key][0])
 
 
 class IgnoredDocsTest(unittest.TestCase):
