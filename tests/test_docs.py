@@ -288,6 +288,23 @@ class ConfigDocsTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rows[0])
 
+    def test_watch_gates_report_the_status_so_far(self) -> None:
+        # watch.py returns exit_code at each gate, which a failed state read or write set to 1.
+        status = "exits with the status so far (`0`, or `1` after a failed state read or write)"
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        for key in ("defer_when_idle", "min_memory_pressure", "min_memory_used_percent"):
+            with self.subTest(key=key):
+                rows = [line for line in guide.splitlines() if line.startswith(f"| `{key}`")]
+                self.assertEqual(len(rows), 1, f"expected one {key} table row")
+                self.assertNotIn("exits `0`", rows[0])
+                self.assertIn(status, rows[0])
+        design = " ".join((REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8").split())
+        for message in ("memory pressure", "memory used"):
+            with self.subTest(design=message):
+                lead = f"`{message} <x>% below <n>%, will ask again` and "
+                self.assertNotIn(lead + "exits 0", design)
+                self.assertIn(lead + status, design)
+
 
 class IdleCloneDocsTest(unittest.TestCase):
     def test_grouping_conditions_are_documented(self) -> None:

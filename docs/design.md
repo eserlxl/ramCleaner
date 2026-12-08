@@ -358,14 +358,16 @@ Stopping is per finding and only after approval.
   is still recorded, but no notification is sent, nothing is stopped, and nothing is suppressed.
   When `min_memory_pressure` is above 0 and `/proc/pressure/memory` reports `some avg60` below that
   percentage, history is still recorded and the findings are printed, then `watch` prints
-  `memory pressure <x>% below <n>%, will ask again` and exits 0 without sending a notification,
+  `memory pressure <x>% below <n>%, will ask again` and exits with the status so far (`0`, or `1` after a failed
+  state read or write) without sending a notification,
   stopping anything, or changing `ignored.json`; at or above the threshold, with
   `min_memory_pressure = 0`, or when `/proc/pressure/memory` is missing, unreadable, or malformed,
   `watch` asks as usual.
   Similarly, when `min_memory_used_percent` is above 0 and `/proc/meminfo` reports memory usage
   (`(MemTotal - MemAvailable) / MemTotal`, floored to 0.1%) below that percentage, history is still
   recorded and the findings are printed, then `watch` prints
-  `memory used <x>% below <n>%, will ask again` and exits 0 without sending a notification,
+  `memory used <x>% below <n>%, will ask again` and exits with the status so far (`0`, or `1` after a failed
+  state read or write) without sending a notification,
   stopping anything, or changing `ignored.json`; at or above the threshold, with
   `min_memory_used_percent = 0`, or when `/proc/meminfo` is missing, unreadable, or malformed,
   `watch` asks as usual.

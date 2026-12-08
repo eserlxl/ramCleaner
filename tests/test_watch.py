@@ -1927,6 +1927,57 @@ class WatchTest(unittest.TestCase):
                 self.assertIn(f"<3>{error}: leaving {path} in place", journal.read())
                 self.assertEqual([call[0] for call in stopper.calls], [stop])
 
+    def test_gates_keep_failed_state_write_status(self) -> None:
+        finding = Finding("stop", "growth", "worker", (10,), 1024, 0, "growing")
+        # A naive datetime is local time, so 03:00 is inside 22:00-07:00 in every TZ.
+        stamp = datetime(2026, 1, 15, 3, 0).timestamp()
+        cases: tuple[tuple[str, Config, dict[str, Any], str], ...] = (
+            ("session_locked", Config(), {"session_locked": lambda: True}, "session locked"),
+            (
+                "defer_when_idle",
+                Config(defer_when_idle=True),
+                {"session_idle": lambda: True},
+                "session idle",
+            ),
+            ("quiet_hours", Config(quiet_hours=("22:00", "07:00")), {}, "quiet hours"),
+            (
+                "min_memory_pressure",
+                Config(min_memory_pressure=10),
+                {"read_memory_pressure": lambda _root: 3.5},
+                "memory pressure 3.5% below 10%",
+            ),
+            (
+                "min_memory_used_percent",
+                Config(min_memory_used_percent=80),
+                {"read_memory_used_percent": lambda _root: 50.0},
+                "memory used 50.0% below 80%",
+            ),
+        )
+        for name, config, hooks, message in cases:
+            with self.subTest(gate=name):
+                state_dir = self.root / f"gate-{name}"
+                args = self._args()
+                args.history_file = state_dir / "history.json"
+                # A directory at the backup path makes the history write fail.
+                args.history_file.with_suffix(".json.corrupt").mkdir(parents=True)
+                args.history_file.write_bytes(b"{bad json\n")
+                notifier = _FakeNotifier("stop")
+                stdout = io.StringIO()
+                with (
+                    patch("ramcleaner.watch.detect", return_value=[finding]),
+                    redirect_stdout(stdout),
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = run_watch(
+                        args, config, notifier=notifier, now=lambda: stamp, **hooks
+                    )
+
+                self.assertEqual(rc, 1)
+                self.assertIn("cannot record history", stdout.getvalue())
+                self.assertIn(f"{message}, will ask again\n", stdout.getvalue())
+                self.assertEqual(notifier.asked, [])
+                self.assertEqual(notifier.informed, [])
+
     def test_report_never_moves_corrupt_ignored(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.ignored_file.write_bytes(b"{bad json")
