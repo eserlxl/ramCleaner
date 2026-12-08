@@ -97,11 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `ramcleaner watch` prefixes its `stdout` lines with syslog priorities when `JOURNAL_STREAM` matches `stdout` (as under `ramcleaner-watch.service`): `<5>` for findings and other-user warnings, `<3>` for a stop that left processes running or whose stop rule failed, and `<6>` for clean stops and "will ask again" lines, so `journalctl --user -u ramcleaner-watch.service -p err` shows only stops that need attention and `-p notice` adds the findings. Terminal runs and `ramcleaner clean` print the same lines as before.
 
-- A `min_memory_pressure` configuration key (integer percentage `>= 0`, default `0`) holds `ramcleaner watch` notifications until `/proc/pressure/memory` reports `some avg60` at or above the threshold, while still recording history and printing findings and `memory pressure <x>% below <n>%, will ask again` without changing `ignored.json`; `0` or a missing PSI file asks as before.
+- A `min_memory_pressure` configuration key (integer percentage `0`–`100`, default `0`) holds `ramcleaner watch` notifications until `/proc/pressure/memory` reports `some avg60` at or above the threshold, while still recording history and printing findings and `memory pressure <x>% below <n>%, will ask again` without changing `ignored.json`; `0` or a missing PSI file asks as before.
 
 - `ramcleaner check` prints a `config:   <name> = <value>` line under the `config:` line for each setting the loaded `config.toml` overrides, so a misplaced key or a TOML array under the wrong table shows up before the timer acts on it. Default-only and missing configs print the same output as before, and the exit status is unchanged.
 
-- `ramcleaner report` and `ramcleaner clean` accept a repeatable `--rule` option (`idle-clones`, `zombie`, `growth`) to limit findings to the specified rules, leaving history, other-user report rows, and the short-history note unchanged.
+- `ramcleaner report`, `ramcleaner clean` and `ramcleaner watch` accept a repeatable `--rule` option (`idle-clones`, `zombie`, `growth`) to limit findings to the specified rules, leaving history, other-user report rows, and the short-history note unchanged; `watch` still records history for every scan and only notifies about the selected rules.
 
 - `ramcleaner report --details` and answering `d` in `ramcleaner clean` print `  stop: rule <command>` after the process rows when a configured `stop_rules` pattern matches the finding's processes, or `  stop: SIGTERM` (`  stop: SIGTERM, then SIGKILL` under `clean --force`) otherwise, so the stop method an approval would use is visible without stopping the finding.
 
@@ -121,6 +121,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - An approved stop re-verifies more before it signals, so `Skipped:` and `Errors:` summaries can carry new reasons (see the reason lists in [docs/cli-reference.md](docs/cli-reference.md#ramcleaner-clean)). New `Skipped:` reasons: `protection unverified`, `no longer an idle clone`, `parent cannot reap`, `no reapable zombie children`, `growth subsided`, `rule skipped for unverified member`, `stop rule changed since preview` and `alternate scan roots`. New `Errors:` reasons, each of which makes `clean` and `watch` exit `1`: `stop lock unavailable: <error>`, `/proc is mounted in an ancestor PID namespace`, `cannot verify /proc PID namespace: <error>`, `cannot verify PID namespace from /proc/self/status` and `proc read failed: <error>`.
+- A closed `stdout` (for example `ramcleaner report | head -1`) now makes every subcommand stop quietly and exit `141`, the shell's `SIGPIPE` status, instead of printing a `BrokenPipeError` traceback.
+- A relative `XDG_CONFIG_HOME` or `XDG_STATE_HOME` is now ignored, as the XDG Base Directory specification requires: `config.toml` is read from `~/.config/ramcleaner/` and state files are written under `~/.local/state/ramcleaner/`. Before, a relative value was resolved against the current directory, so each working directory had its own config and state.
+- `config.toml` integer keys now have upper bounds: `min_age_hours`, `history_hours` and `ignore_for_hours` at most `876000` (100 years), `term_timeout` at most `3153600000` seconds, and `ask_timeout_minutes` at most `35790` (the `notify-send` expiry limit). A larger value, which v0.3.2 loaded (such as `ignore_for_hours = 1000000`), now fails with `Expected integer <= <max> for key '<key>'`: `report`, `clean` and `watch` exit `2`, `check` prints `config: error: ...` and exits `1`, and each `ramcleaner-watch.timer` run shows the `ramCleaner watch cannot run` notification until the value is lowered.
 
 ### Fixed
 

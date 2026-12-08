@@ -778,6 +778,20 @@ class ChangelogDocsTest(unittest.TestCase):
                 self.assertIn(current, section)
         self.assertIn("report --exit-findings` now exits `1`", section)
 
+    def test_unreleased_names_cli_and_config_changes_since_v0_3_2(self) -> None:
+        # Upgraders need the new watch option, exit status, XDG fallback and config bounds.
+        text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = text.index("## [Unreleased]")
+        end = text.find("\n## [", start + 1)
+        section = text[start:] if end == -1 else text[start:end]
+        self.assertIn("`141`", section)
+        self.assertRegex(section, r"[Rr]elative `XDG_CONFIG_HOME` or `XDG_STATE_HOME`")
+        for key, maximum in config._INT_MAXIMUMS.items():
+            with self.subTest(key=key):
+                forms = "|".join(re.escape(form) for form in (str(maximum), f"{maximum:,}"))
+                self.assertRegex(section, rf"`(?:{forms})`", f"no upper bound for {key}")
+        self.assertRegex(section, r"`ramcleaner watch`[^\n]*`--rule`")
+
 
 if __name__ == "__main__":
     unittest.main()
