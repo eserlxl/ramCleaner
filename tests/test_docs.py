@@ -709,6 +709,37 @@ class ChangelogDocsTest(unittest.TestCase):
             with self.subTest(superseded=superseded):
                 self.assertNotIn(superseded, section)
 
+    def test_unreleased_names_reasons_and_statuses_added_since_v0_3_2(self) -> None:
+        # Upgraders meet these reasons and statuses first in the release notes.
+        text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = text.index("## [Unreleased]")
+        end = text.find("\n## [", start + 1)
+        section = text[start:] if end == -1 else text[start:end]
+        source = (REPO_ROOT / "ramcleaner" / "actions.py").read_text(encoding="utf-8")
+        skip_reasons, error_reasons = _stop_reasons_in_source(ast.parse(source))
+        # The reasons v0.3.2's actions.py could already produce.
+        released = {
+            "gone",
+            "not permitted",
+            "pid reused",
+            "protected",
+            "not in scan",
+            "pidfd unavailable: <error>",
+        }
+        added = (skip_reasons | error_reasons) - released
+        self.assertTrue(added)
+        for reason in sorted(added):
+            with self.subTest(reason=reason):
+                self.assertIn(f"`{reason}`", section)
+        for current in (
+            "PIDs: ",
+            "(VmRSS: mixed-user cgroup)",
+            "invalid --history-file",
+        ):
+            with self.subTest(current=current):
+                self.assertIn(current, section)
+        self.assertIn("report --exit-findings` now exits `1`", section)
+
 
 if __name__ == "__main__":
     unittest.main()
