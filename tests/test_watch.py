@@ -1710,6 +1710,63 @@ class WatchTest(unittest.TestCase):
                     self.assertEqual(notifier.asked, [findings, findings])
                     self.assertEqual(load_ignored(self.ignored_file), {"shared": 1001.0 + 6 * 3600})
 
+    def test_shared_key_explicit_hide_reports_sibling_hidden(self) -> None:
+        unanswered = Finding(
+            "unanswered", "zombie", "worker", (41,), 1024, 0, "zombie child", job="shared"
+        )
+        sibling = dataclasses.replace(unanswered, key="sibling", owner_label="helper", pids=(42,))
+        texts = {
+            "later": "later",
+            "timeout": "no answer",
+            "unavailable": "notification unavailable",
+            "cancel": "hide cancelled",
+            "fallback": "hide dialog unavailable",
+        }
+        hidden = "hidden by a Hide choice for the same job"
+        for saving in ("saved", "not saved"):
+            for answer, text in texts.items():
+                failure = (
+                    patch("ramcleaner.watch.save_ignored", side_effect=OSError("No space left"))
+                    if saving == "not saved"
+                    else nullcontext()
+                )
+                stdout = io.StringIO()
+                with (
+                    self.subTest(saving=saving, answer=answer),
+                    patch("ramcleaner.watch.detect", return_value=[unanswered, sibling]),
+                    failure,
+                    redirect_stdout(stdout),
+                ):
+                    self.ignored_file.unlink(missing_ok=True)
+                    notifier = _FakeNotifier({unanswered.key: answer, sibling.key: "6 hours"})
+                    run_watch(
+                        self._args(),
+                        Config(),
+                        notifier=notifier,
+                        stopper=_FakeStopper(),
+                        now=lambda: 1000.0,
+                    )
+                    lines = [
+                        line
+                        for line in stdout.getvalue().splitlines()
+                        if line.startswith(f"{unanswered.owner_label}: {text}")
+                    ]
+                    self.assertEqual(len(lines), 1, stdout.getvalue())
+                    if saving == "saved":
+                        self.assertEqual(lines[0], f"{unanswered.owner_label}: {text}, {hidden}")
+                        self.assertNotIn("will ask again", lines[0])
+                        self.assertEqual(
+                            load_ignored(self.ignored_file), {"shared": 1000.0 + 6 * 3600}
+                        )
+                    else:
+                        self.assertEqual(
+                            lines[0], f"{unanswered.owner_label}: {text}, will ask again"
+                        )
+                        self.assertIn(
+                            f"{sibling.owner_label}: hide not saved, will ask again\n",
+                            stdout.getvalue(),
+                        )
+
     def test_suppression_starts_when_answers_return(self) -> None:
         config = Config(ignore_for_hours=2)
         for answer, hours in (

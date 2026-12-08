@@ -536,6 +536,8 @@ def run_watch(
 
         # Owner labels of explicit Hide choices that no successful write has persisted yet.
         unsaved_hides: list[str] = []
+        # Hide table as the last successful write stored it.
+        persisted_hides: dict[str, float | dict[str, str]] = {}
 
         def save_hides(at: float) -> bool:
             nonlocal exit_code, needs_save
@@ -551,6 +553,8 @@ def run_watch(
             needs_save = False
             # Each write stores the whole table, so earlier unsaved hides are now persisted.
             unsaved_hides.clear()
+            persisted_hides.clear()
+            persisted_hides.update(ignored)
             return True
 
         unsuppressed = [
@@ -635,43 +639,53 @@ def run_watch(
             if answers.get(finding.key) in {"later", "timeout", "unavailable", "cancel"}
         }
 
-        # Owner labels of fallen-back Hides given a default hide; reported after the final write.
-        fallback_hides: list[str] = []
+        retry_texts = {
+            "later": "later",
+            "timeout": "no answer",
+            "unavailable": "notification unavailable",
+            "cancel": "hide cancelled",
+        }
+        # Answer lines reported after the final write, which decides their outcome:
+        # (finding, answer text, whether a fallback default hide was recorded).
+        answer_lines: list[tuple[Finding, str, bool]] = []
         for finding in pending:
             answer = answers.get(finding.key, "")
             if answer == "stop":
                 continue
-            elif answer == "later":
-                print(f"{info}{finding.owner_label}: later, will ask again")
-            elif answer == "timeout":
-                print(f"{info}{finding.owner_label}: no answer, will ask again")
-            elif answer == "unavailable":
-                print(f"{info}{finding.owner_label}: notification unavailable, will ask again")
-            elif answer == "cancel":
-                print(f"{info}{finding.owner_label}: hide cancelled, will ask again")
+            elif answer in retry_texts:
+                answer_lines.append((finding, retry_texts[answer], False))
             elif answer == "fallback":
                 # A missing or failed Hide dialog counts as a dismissal; say what was recorded.
-                if (
+                recorded = (
                     config.ignore_for_hours > 0
                     and finding.ignore_key not in keys_blocking_default_hide
-                ):
+                )
+                if recorded:
                     ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                     needs_save = True
-                    fallback_hides.append(finding.owner_label)
-                else:
-                    print(f"{info}{finding.owner_label}: hide dialog unavailable, will ask again")
+                answer_lines.append((finding, "hide dialog unavailable", recorded))
             elif config.ignore_for_hours > 0 and finding.ignore_key not in keys_blocking_default_hide:
                 # Dismissal or any other answer.
                 ignored[finding.ignore_key] = answered_at + config.ignore_for_hours * 3600
                 needs_save = True
 
         saved = save_hides(answered_at) if needs_save else False
-        # Claim a fallback hide only once it is on disk; an unread or unwritten table records none.
-        fallback_outcome = (
-            f"hidden for {config.ignore_for_hours} h" if saved else "will ask again"
-        )
-        for owner in fallback_hides:
-            print(f"{info}{owner}: hide dialog unavailable, {fallback_outcome}")
+        for finding, text, recorded in answer_lines:
+            key = finding.ignore_key
+            if recorded:
+                # Claim a fallback hide only once it is on disk; an unread or unwritten table
+                # records none.
+                outcome = f"hidden for {config.ignore_for_hours} h" if saved else "will ask again"
+            elif (
+                key in explicit_hide_keys
+                and key in persisted_hides
+                and _active(persisted_hides[key], answered_at, boot_id)
+            ):
+                # A sibling's saved Hide choice suppresses this job until it expires.
+                outcome = "hidden by a Hide choice for the same job"
+            else:
+                outcome = "will ask again"
+            print(f"{info}{finding.owner_label}: {text}, {outcome}")
 
         # Reported after the final write, which retries a failed one, so a hide it saved is not
         # claimed lost.
