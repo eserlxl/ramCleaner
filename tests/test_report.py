@@ -17,7 +17,7 @@ from contextlib import chdir, redirect_stderr, redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import ramcleaner
 import ramcleaner.actions as actions_module
@@ -6353,7 +6353,7 @@ class UnitPeersTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         return stdout.getvalue()
 
-    def _popup_body(self, grower_cg: str) -> str:
+    def _displayed(self, grower_cg: str) -> list[detect_module.Finding]:
         proc_root, cgroup_root, history, now = self._tree(grower_cg)
         procs, others = scan_processes(proc_root, all_users=True)
         # report and watch pass only the user's own processes; a caller that passes others
@@ -6365,8 +6365,10 @@ class UnitPeersTest(unittest.TestCase):
             now=now, boot_id="boot-fixture", cgroup_root=cgroup_root, rules=("growth",),
         )
         self.assertEqual([finding.pids for finding in findings], [(30,)])
-        displayed = findings_for_approval(findings, Config())
-        return _format_notification(displayed[0])[1]
+        return findings_for_approval(findings, Config())
+
+    def _popup_body(self, grower_cg: str) -> str:
+        return _format_notification(self._displayed(grower_cg)[0])[1]
 
     def test_service_siblings_are_shown_before_approval(self) -> None:
         unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
@@ -6396,6 +6398,22 @@ class UnitPeersTest(unittest.TestCase):
         self.assertLess(body.index("(PIDs: 30)"), body.index(note), body)
         self.assertTrue(body.endswith(note), body)
         self.assertEqual(body.count(note), 1, body)
+
+    def test_details_row_ends_with_unit_note(self) -> None:
+        unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"
+        displayed = self._displayed(unit_cg)
+        note = "+1 other process in indexer.service"
+        for dialog in ("zenity", "kdialog"):
+            with self.subTest(dialog=dialog):
+                runner = Mock(return_value=subprocess.CompletedProcess([], 1, "", ""))
+                run_details_dialog(displayed, 5.0, runner, dialog=dialog)
+                argv = runner.call_args.args[0]
+                if dialog == "zenity":
+                    self.assertTrue(argv[-1].endswith(f"\n{note}"), argv[-1])
+                else:
+                    label = argv[-2]
+                    self.assertTrue(label.endswith(f" — {note}"), label)
+                    self.assertIn("PIDs: 30", label)
 
     def test_scope_cgroups_print_no_siblings(self) -> None:
         for cgroup in (
