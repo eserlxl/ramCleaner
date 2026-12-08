@@ -164,7 +164,7 @@ Other forms you may see:
 
 - `notify: no answer within 60 s (warning)`: the popup got no answer in time.
 - `notify: test answered Hide... (<dialog> unavailable) (nothing was stopped or hidden)`: the duration menu could not open, for example `Hide... (zenity unavailable)`.
-- `notify: test answered Details... (<dialog> unavailable) (nothing was stopped or hidden)`: the checklist never opened, because the dialog tool failed to start, died from a signal, or exited with an unexpected status.
+- `notify: test answered Details... (<dialog> unavailable) (nothing was stopped or hidden)`: the checklist never opened, because the dialog tool failed to start, died from a signal, reported on stderr that it cannot open the display, or exited with an unexpected status.
 - `notify: test notification failed (error)`: `notify-send` could not start or failed, and `check` exits `1`.
 
 ## 7. Record-only scan

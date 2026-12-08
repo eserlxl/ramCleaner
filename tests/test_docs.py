@@ -803,6 +803,38 @@ class ChangelogDocsTest(unittest.TestCase):
         self.assertEqual(len(entries), 1, "expected one unit-peer entry in [Unreleased]")
         self.assertIn("before the first prompt", entries[0])
 
+    def test_unreleased_names_details_display_warning_and_rule_shapes(self) -> None:
+        # notify.py warns on a zenity display error, cli.py reports it and an unexpected
+        # status as unavailable, and config.py names the accepted stop-rule shapes.
+        text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = text.index("## [Unreleased]")
+        end = text.find("\n## [", start + 1)
+        section = text[start:] if end == -1 else text[start:end]
+        for phrase in ("Details stopped nothing", "cannot open the display", "string pairs"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, section)
+        notify_lines = [
+            line for line in section.splitlines() if "Details... (<dialog> unavailable)" in line
+        ]
+        self.assertEqual(len(notify_lines), 1, "expected one check --notify Details entry")
+        for cause in ("cannot open the display", "unexpected status"):
+            with self.subTest(cause=cause):
+                self.assertIn(cause, notify_lines[0])
+
+    def test_trial_details_unavailable_names_every_cause(self) -> None:
+        # check --notify marks Details unavailable for each cause cli.py detects.
+        text = (REPO_ROOT / "docs" / "trial.md").read_text(encoding="utf-8")
+        lines = [line for line in text.splitlines() if "Details... (<dialog> unavailable)" in line]
+        self.assertEqual(len(lines), 1, "expected one Details-unavailable line in the trial guide")
+        for cause in (
+            "failed to start",
+            "died from a signal",
+            "cannot open the display",
+            "unexpected status",
+        ):
+            with self.subTest(cause=cause):
+                self.assertIn(cause, lines[0])
+
 
 if __name__ == "__main__":
     unittest.main()
