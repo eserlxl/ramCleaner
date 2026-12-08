@@ -6,6 +6,7 @@ network access ever happens.
 """
 from __future__ import annotations
 
+import argparse
 import ast
 import re
 import tempfile
@@ -16,6 +17,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from ramcleaner import config
+from ramcleaner.cli import _build_parser
 from ramcleaner.config import Config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -573,6 +575,43 @@ class IdleCloneDocsTest(unittest.TestCase):
                 self.assertIn(phrase, rows[0])
         design = (REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
         self.assertIn("relative script", design)
+
+
+class HelpDocsTest(unittest.TestCase):
+    def test_help_blocks_list_every_option(self) -> None:
+        # Compare option sets rather than argparse's wrapped text, so help wrapping and
+        # colour that differ across Python versions do not matter.
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"^```text\n(.*?)^```$", reference, re.MULTILINE | re.DOTALL)
+        parser = _build_parser()
+        parsers = {"": parser}
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                parsers.update(action.choices)
+        self.assertGreater(len(parsers), 1, "expected subcommands in the parser")
+        for name, subparser in parsers.items():
+            with self.subTest(command=name or "(top level)"):
+                options = {
+                    option
+                    for action in subparser._actions
+                    if action.help is not argparse.SUPPRESS
+                    for option in action.option_strings
+                }
+                lead = f"usage: ramcleaner {name} " if name else "usage: ramcleaner ["
+                matches = [block for block in blocks if block.startswith(lead)]
+                self.assertEqual(len(matches), 1, f"expected one help block starting {lead!r}")
+                block = matches[0]
+                for option in sorted(options):
+                    self.assertRegex(
+                        block,
+                        rf"(?<![\w-]){re.escape(option)}(?![\w-])",
+                        f"{option} missing from the {lead!r} block",
+                    )
+                usage = block.split("\n\n", 1)[0]
+                documented = set(re.findall(r"(?<![\w-])--[a-z][a-z-]*", usage))
+                self.assertLessEqual(
+                    documented, options, f"unknown options in the {lead!r} usage lines"
+                )
 
 
 if __name__ == "__main__":
