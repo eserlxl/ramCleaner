@@ -328,6 +328,38 @@ class ConfigTest(unittest.TestCase):
             cfg_path.write_text('[stop_rules]\n"min_clones" = "stop-x"\n', encoding="utf-8")
             self.assertEqual(load_config(cfg_path).stop_rules, (("min_clones", "stop-x"),))
 
+    def test_single_bracket_limit_table_keeps_shape_message(self) -> None:
+        # Moving the limit field to the top level would change a global threshold, not fix
+        # the table, so a single-bracket limit table keeps the shape message.
+        cases = (
+            ('[growth_limits]\ncommand = ["java"]\nmin_growth_mb = 1\n',
+             ("Expected list of {command = [non-empty list of strings], "
+              "min_growth_mb = integer >= 0} for key 'growth_limits'")),
+            ('[idle_group_limits]\ncommand = ["bun"]\nmin_group_mb = 1\n',
+             ("Expected list of {command = [non-empty list of strings], "
+              "min_group_mb = integer >= 0} for key 'idle_group_limits'")),
+        )
+        for text, message in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(cfg_path)
+                self.assertEqual(str(ctx.exception), message)
+        # Other keys inside a single-bracket limit table are still named with the table.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            cfg_path.write_text('[growth_limits]\ncommand = ["java"]\nprotected = ["foo"]\n',
+                                encoding="utf-8")
+            with self.assertRaises(ConfigError) as ctx:
+                load_config(cfg_path)
+            self.assertEqual(
+                str(ctx.exception),
+                "Key 'protected' is inside the [growth_limits] table (a key written after a "
+                "table header belongs to that table); move it above the first [table] or "
+                "[[table]] header",
+            )
+
     def test_dialog_named_stop_rule_pattern_stays_a_rule(self) -> None:
         # Only a dialog tool name under a `dialog` key is a pasted hint; a real command stays a rule.
         with tempfile.TemporaryDirectory() as tmp:

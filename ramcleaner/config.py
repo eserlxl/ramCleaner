@@ -179,18 +179,19 @@ def _parse_command_limits(
     return tuple((tuple(entry["command"]), entry[field]) for entry in val)
 
 
-# Field names an array-of-tables entry may hold even though they are also top-level keys:
+# Field names a limit table ([key] or [[key]]) may hold even though they are also top-level keys:
 # the limit fields stay with the generic shape message, which names the expected field.
 _LIMIT_FIELDS = frozenset({"min_group_mb", "min_growth_mb"})
 
 
 def _captured_key(key: str, val: Any) -> None:
     """Reject a top-level key that TOML placed inside the [key] or [[key]] table above it."""
+    exempt = _LIMIT_FIELDS if key in ("idle_group_limits", "growth_limits") else frozenset()
     if isinstance(val, dict):
         for inner, entry in val.items():
             # A string value is a pattern or owner, except a pasted `dialog = "kdialog"` line:
             # a dialog tool name is never a real stop command.
-            if inner in _ALL_KEYS and (
+            if inner in _ALL_KEYS and inner not in exempt and (
                 not isinstance(entry, str) or (inner == "dialog" and entry in _DIALOG_TOOLS)
             ):
                 header = f"[{key}]"
@@ -198,7 +199,6 @@ def _captured_key(key: str, val: Any) -> None:
         else:
             return
     elif isinstance(val, list):
-        exempt = _LIMIT_FIELDS if key in ("idle_group_limits", "growth_limits") else frozenset()
         captured = (
             inner
             for item in val if isinstance(item, dict)
