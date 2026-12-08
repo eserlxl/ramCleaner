@@ -1950,6 +1950,63 @@ class CheckTest(unittest.TestCase):
                 )
                 self.assertNotIn("Details...: none selected", out)
 
+    def test_notify_reports_details_unexpected_exit_status(self) -> None:
+        def details_factory(
+            dialog: str, completed: object, warning: str | None
+        ) -> Callable[..., object]:
+            def factory(**kwargs: object) -> object:
+                self.assertEqual(kwargs["dialog"], dialog)
+                runner = kwargs["dialog_runner"]
+
+                def ask(findings: list[object], timeout_s: int, *, on_hide: object = None):
+                    with patch("ramcleaner.cli._spawn_dialog", return_value=completed) as spawn:
+                        selected, got = run_details_dialog(
+                            findings, 5.0, runner, dialog=dialog
+                        )
+                    spawn.assert_called_once()
+                    self.assertIsNone(selected)
+                    self.assertEqual(got, warning)
+                    return {"check:test-notification": "later"}
+
+                return SimpleNamespace(ask=ask)
+
+            return factory
+
+        def run(dialog: str, status: int, warning: str | None) -> str:
+            self.config_file.parent.mkdir(parents=True, exist_ok=True)
+            self.config_file.write_text(f'dialog = "{dialog}"\n', encoding="utf-8")
+            completed = subprocess.CompletedProcess([dialog], status, "", "")
+            rc, out = self._check(
+                notify=True, notifier_factory=details_factory(dialog, completed, warning)
+            )
+            self.assertEqual(rc, 0)
+            return out
+
+        for dialog, status in (("zenity", 255), ("kdialog", 254)):
+            with self.subTest(dialog=dialog, status=status):
+                out = run(
+                    dialog,
+                    status,
+                    f"Warning: {dialog} exited with status {status}, Details stopped nothing",
+                )
+                self.assertIn(
+                    f"notify: test answered Details... ({dialog} unavailable) "
+                    "(nothing was stopped or hidden)\n",
+                    out,
+                )
+                self.assertNotIn("Details...: none selected", out)
+
+        # Cancel (1) and zenity's timeout (5) stay a plain "none selected" answer.
+        for dialog, status in (("zenity", 1), ("zenity", 5), ("kdialog", 1)):
+            with self.subTest(dialog=dialog, status=status):
+                out = run(dialog, status, None)
+                self.assertIn(
+                    "notify: test answered Details...: none selected "
+                    "(nothing was stopped or hidden)\n",
+                    out,
+                )
+                self.assertNotIn(f"({dialog} unavailable)", out)
+
     def test_check_without_notify_sends_nothing(self) -> None:
         def factory(**kwargs: object) -> object:
             raise AssertionError("notifier created without --notify")

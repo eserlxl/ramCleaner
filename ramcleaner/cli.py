@@ -1018,6 +1018,11 @@ def _check_test_notification(notifier_factory: Callable[..., Any], dialog: str) 
         diagnostic = (completed.stderr or "").lower()
         if any(marker in diagnostic for marker in markers):
             details_unavailable = True
+        # Any status run_details_dialog does not accept quietly (zenity's 255 error,
+        # kdialog's 254) is a checklist failure too, not a "none selected" answer.
+        accepted = (0, 1) if dialog == "kdialog" else (0, 1, 5)
+        if completed.returncode not in accepted:
+            details_unavailable = True
         return completed
 
     # on_hide stays None and no answer reaches actions or state: the test only reports.
