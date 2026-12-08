@@ -437,6 +437,20 @@ class IgnoredDocsTest(unittest.TestCase):
         self.assertEqual(len(paragraphs), 1, "expected one config error paragraph")
         self.assertIn("`ignored --hide-key` without `--hours`", paragraphs[0])
 
+    def test_no_wait_is_documented_for_every_writer(self) -> None:
+        # cli.py passes on_wait=None with --no-wait, so a busy lock raises WatchLockBusy.
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        refusal = "`another watch is running` to `stderr` and exits `1` at once"
+        for lead in ("- With `--clear`,", "- With `--clear-key KEY`,", "- With `--hide-key KEY`,"):
+            with self.subTest(lead=lead):
+                bullets = [line for line in reference.splitlines() if line.startswith(lead)]
+                self.assertEqual(len(bullets), 1, f"expected one {lead!r} bullet")
+                self.assertIn("`--no-wait`", bullets[0])
+                self.assertIn(refusal, bullets[0])
+        self.assertIn("--until-reboot] [--no-wait]", reference)
+        readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("--hours 6 --no-wait", readme)
+
 
 class IdleCloneDocsTest(unittest.TestCase):
     def test_grouping_conditions_are_documented(self) -> None:

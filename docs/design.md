@@ -297,13 +297,15 @@ Stopping is per finding and only after approval.
   stop leaves a survivor or reports an error, or if an `h` answer cannot save its hide, and 0 otherwise.
   Prints the same short-history note
   as `report`.
-- `ramcleaner ignored [--clear | --clear-key KEY | --hide-key KEY [--hours N | --until-reboot]]` — lists the findings `watch` has suppressed in
+- `ramcleaner ignored [--clear | --clear-key KEY | --hide-key KEY [--hours N | --until-reboot]] [--no-wait]` — lists the findings `watch` has suppressed in
   `ignored.json` (`until <time>` for a numeric expiry, `until reboot` for a boot-id entry), or with
   `--clear` empties the file under `watch.lock` so the next run asks again. `--clear-key KEY`
   clears only the suppression with that stored key, also under `watch.lock`, and accepts the escaped
   key from the listing when it matches exactly one stored suppression. `--hide-key KEY` records a
   suppression for `KEY` in `ignored.json` under `watch.lock` (for `N` hours with `--hours N`, until the
   next reboot with `--until-reboot`, or for `ignore_for_hours` by default) without stopping a process.
+  These writers wait for a busy `watch.lock`; with `--no-wait` they print `another watch is running`
+  and exit 1 at once, writing nothing, so a script never stalls behind open watch popups.
 - `ramcleaner check [--notify]` — first-run setup, one line each: the config path, or the config error when
   it does not load (printing a `config:   start from <example> (copy it to <config>)` hint when
   not found and an example exists, and `config:   <name> = <value>` lines for non-default settings);

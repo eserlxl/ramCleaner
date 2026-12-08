@@ -1648,6 +1648,32 @@ class IgnoredHideKeyTest(unittest.TestCase):
                 self.assertEqual(lines.count(self.NOTICE), 1)
                 self.assertEqual(load_ignored(self.ignored_file), expected)
 
+    def test_no_wait_writers_refuse_held_lock_and_write_nothing(self) -> None:
+        # A waiting writer would announce the wait, get the lock released and save (rc 0).
+        original = json.dumps({"zombie:keep": 1_700_003_600.0, self.KEY: 1_700_003_600.0})
+        self.state_dir.mkdir(parents=True)
+        for args in (
+            ("--hide-key", self.KEY, "--hours", "6"),
+            ("--clear-key", self.KEY),
+            ("--clear",),
+        ):
+            with self.subTest(args=args):
+                self.ignored_file.write_text(original, encoding="utf-8")
+                rc, out, err = self._main_behind_held_lock(
+                    ["--proc-root", str(self.proc_root), "ignored", *args, "--no-wait"]
+                )
+                self.assertEqual((rc, out), (1, ""))
+                self.assertEqual(err, "another watch is running\n")
+                self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+
+    def test_no_wait_without_a_writer_is_a_usage_error(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as error:
+            main(["--proc-root", str(self.proc_root), "ignored", "--no-wait"])
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("--no-wait needs --hide-key, --clear or --clear-key", stderr.getvalue())
+        self.assertFalse(self.ignored_file.exists())
+
     def test_hide_expiry_counts_from_the_save_after_a_lock_wait(self) -> None:
         start = 1_700_000_000.0
         waited = 900.0

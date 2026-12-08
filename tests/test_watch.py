@@ -3690,6 +3690,25 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(load_ignored(self.ignored_file), {})
         self.assertFalse(self.history_file.exists())
 
+    def test_ignored_writers_with_no_wait_refuse_held_lock(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        key = "idle-clones:tab(850422).scope"
+        original = json.dumps({key: 9_999_999_999.0})
+        for args in (("--clear",), ("--clear-key", key), ("--hide-key", key, "--hours", "1")):
+            with self.subTest(args=args):
+                self.ignored_file.write_text(original, encoding="utf-8")
+                rc, out, err = _main_behind_held_lock(
+                    self.state_dir,
+                    [
+                        "--proc-root", str(self.proc_root), "ignored",
+                        "--history-file", str(self.history_file), *args, "--no-wait",
+                    ],
+                )
+                self.assertEqual((rc, out, err), (1, "", "another watch is running\n"))
+                self.assertNotIn(_STOP_WAIT_NOTICE, out)
+                self.assertEqual(self.ignored_file.read_text(encoding="utf-8"), original)
+                self.assertFalse(self.history_file.exists())
+
     def test_ignored_clear_key_keeps_other_hides(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)
         later = 9_999_999_999.0

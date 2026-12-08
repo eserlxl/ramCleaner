@@ -52,11 +52,11 @@ systemctl --user daemon-reload
 systemctl --user enable --now ramcleaner-watch.timer
 ```
 
-List, add, or clear the jobs watch is hiding; `--hide-key` pre-hides a known noisy job from scripts (hiding only silences notifications, it never stops a process):
+List, add, or clear the jobs watch is hiding; `--hide-key` pre-hides a known noisy job from scripts (hiding only silences notifications, it never stops a process; `--no-wait` exits 1 at once instead of waiting while a watch has notifications open):
 
 ```sh
 ramcleaner ignored
-ramcleaner ignored --hide-key "growth:('/usr/bin/foo', ('--serve',))" --hours 6
+ramcleaner ignored --hide-key "growth:('/usr/bin/foo', ('--serve',))" --hours 6 --no-wait
 ```
 
 ## Safety

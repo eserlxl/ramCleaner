@@ -319,6 +319,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --hide-key, hide until the next reboot.",
     )
+    ignored_p.add_argument(
+        "--no-wait",
+        action="store_true",
+        help="With --hide-key, --clear or --clear-key, exit 1 at once if another "
+        "ramcleaner run holds watch.lock instead of waiting.",
+    )
 
     check_p = subparsers.add_parser(
         "check",
@@ -1411,7 +1417,8 @@ def _hide_key(
                 )
                 return 1
         hide = hours * 3600
-    saved = _record_hide(args.history_file, key, hide, boot_id, on_wait=_print_stop_wait)
+    on_wait = None if args.no_wait else _print_stop_wait
+    saved = _record_hide(args.history_file, key, hide, boot_id, on_wait=on_wait)
     if isinstance(saved, str):
         print(_escape_unprintable(saved), file=sys.stderr)
         return 1
@@ -1490,19 +1497,22 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.command == "ignored":
         if args.hide_key is None and (args.hours is not None or args.until_reboot):
             parser.error("--hours and --until-reboot need --hide-key")
+        clearing = args.clear or args.clear_key is not None
+        if args.no_wait and not clearing and args.hide_key is None:
+            parser.error("--no-wait needs --hide-key, --clear or --clear-key")
         if args.history_file is None:
             args.history_file = default_history_path()
         history_path = Path(args.history_file)
         state_dir = history_path.parent
         ignored_path = state_dir / "ignored.json"
-        clearing = args.clear or args.clear_key is not None
         if (clearing or args.hide_key is not None) and not _check_state_paths(history_path):
             return 2
         if args.hide_key is not None:
             return _hide_key(parser, args)
         if clearing:
             try:
-                with acquire_watch_lock(state_dir, on_wait=_print_stop_wait):
+                on_wait = None if args.no_wait else _print_stop_wait
+                with acquire_watch_lock(state_dir, on_wait=on_wait):
                     ignored = _load_ignored_for_edit(ignored_path, keep_corrupt=args.clear)
                     if args.clear:
                         save_ignored(ignored_path, {}, 0.0)
@@ -1527,6 +1537,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                         read_boot_id(args.proc_root),
                     )
                 return 0
+            except WatchLockBusy as exc:
+                print(_escape_unprintable(str(exc)), file=sys.stderr)
+                return 1
             except OSError as exc:
                 print(f"cannot update ignored.json: {_escape_unprintable(str(exc))}", file=sys.stderr)
                 return 1
