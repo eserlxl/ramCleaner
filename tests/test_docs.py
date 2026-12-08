@@ -217,6 +217,29 @@ class ReportDocsTest(unittest.TestCase):
                 self.assertIn(suffix, reference)
 
 
+class StopSummaryDocsTest(unittest.TestCase):
+    def test_every_skip_reason_is_documented(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        # Every reason stop_finding can put into a summary's Skipped: sentence.
+        for reason in (
+            "gone",
+            "not permitted",
+            "pid reused",
+            "protected",
+            "protection unverified",
+            "no longer an idle clone",
+            "parent cannot reap",
+            "no reapable zombie children",
+            "growth subsided",
+            "rule skipped for unverified member",
+            "stop rule changed since preview",
+            "alternate scan roots",
+            "not in scan",
+        ):
+            with self.subTest(reason=reason):
+                self.assertIn(f"- `{reason}`: ", reference)
+
+
 class StateDocsTest(unittest.TestCase):
     def test_unreadable_watch_state_outcome_is_documented(self) -> None:
         reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")

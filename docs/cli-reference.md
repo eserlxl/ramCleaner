@@ -152,6 +152,24 @@ Answering `d` or `details` prints one line per process in the finding (`  <pid> 
 
 Optional sentences such as `Still running: 14.` and `Skipped: 15 (not permitted).` precede the memory sentence. Only targets that exited contribute their resident set size (RSS) and swap readings from the scan. Shared pages can contribute to several RSS readings, so the amount of RAM freed can differ from the sum. If no target exited, as when a parent reaps zombies after `SIGCHLD` and keeps running, the summary omits the memory sentence.
 
+Each pid in `Skipped:` carries one of these reasons:
+
+- `gone`: the process exited before it was signalled.
+- `not permitted`: it belongs to another user, or the kernel refused the pidfd or signal.
+- `pid reused`: its start time, command line or executable changed since the scan.
+- `protected`: a protection rule now matches it, or its cgroup carries `user.oomd_omit` or `user.oomd_avoid`.
+- `protection unverified`: its cgroup, executable or protection state could not be read, so it was not risked.
+- `no longer an idle clone`: an idle-clones member used CPU, changed terminal, command, owner or working directory since the scan.
+- `parent cannot reap`: a zombie finding's parent is itself a zombie, dead, stopped or traced.
+- `no reapable zombie children`: none of the finding's zombies is still an unreaped child of that parent.
+- `growth subsided`: a growth finding's memory no longer meets the growth thresholds at approval time (a prompt left open or a notification answered late).
+- `rule skipped for unverified member`: a stop rule matched, but another member was skipped or failed, so the rule (which receives no PID list) did not run for the rest.
+- `stop rule changed since preview`: the stop rule that now matches differs from the one shown before approval.
+- `alternate scan roots`: the scan used a `/proc` or cgroup root other than the live one.
+- `not in scan`: the pid has no scanned identity to verify.
+
+Skipped processes are neither stopped nor still running, so an approval whose targets are all skipped prints, for example, `0 processes stopped. Method: SIGTERM. Skipped: 4100 (growth subsided).` and, with no error, exits `0`.
+
 If another ramCleaner run holds a stop lock when an approval (or the rule follow-up below) needs it, `clean` prints `waiting for another ramcleaner run to finish (a watch waits until its notifications are answered or closed; Ctrl-C quits)` once before it waits, then stops the finding and prints the usual summary when the lock is released. A `watch` holds `watch.lock` while it waits for its notifications, up to `ask_timeout_minutes`. When the locks are free, nothing extra is printed.
 
 When a stop without a rule leaves processes running and `clean` ran without `--force`, `clean` prints one more line after the final summary: `To send SIGKILL, run ramcleaner clean --force in a terminal.` A complete stop, a run under `--force`, or a rule stop (which gets the follow-up prompt below instead) prints nothing new; when that follow-up SIGTERM is accepted and still leaves processes running without `--force`, the line follows its summary, and the exit status is unchanged. The line is a hint only; `SIGKILL` is still sent only under `--force`.
