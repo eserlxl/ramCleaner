@@ -170,6 +170,17 @@ Each pid in `Skipped:` carries one of these reasons:
 
 Skipped processes are neither stopped nor still running, so an approval whose targets are all skipped prints, for example, `0 processes stopped. Method: SIGTERM. Skipped: 4100 (growth subsided).` and, with no error, exits `0`.
 
+An `Errors:` sentence follows `Skipped:` when the stop could not check or signal a pid, for example `0 processes stopped. Method: skipped. Errors: 4100 (/proc is mounted in an ancestor PID namespace).` Each pid in `Errors:` carries one of these reasons:
+
+- `stop lock unavailable: <error>`: opening or locking a stop lock failed (see [State files](#state-files)), so no target of the finding was signalled.
+- `/proc is mounted in an ancestor PID namespace`: `/proc/self/status` lists more than one `NSpid`, so `/proc` PIDs are not the caller's and no target was signalled.
+- `cannot verify /proc PID namespace: <error>`: `/proc/self/status` could not be read, so no target was signalled.
+- `cannot verify PID namespace from /proc/self/status`: `/proc/self/status` has no `NSpid` line, or it names a PID other than the caller's, so no target was signalled.
+- `pidfd unavailable: <error>`: `pidfd_open` failed with an error other than "no such process" or "not permitted" (for example descriptor exhaustion), so that pid was not signalled.
+- `proc read failed: <error>`: re-reading the pid's `/proc` entry failed (descriptor exhaustion), so that pid got no signal at that step; when the read fails before a later step (`SIGTERM` after a zombie's `SIGCHLD`, or `SIGKILL` under `--force`), the earlier signal was already sent.
+
+Pids in `Errors:` are neither stopped nor still running. Any `Errors:` sentence makes `clean` and `watch` exit `1`.
+
 If another ramCleaner run holds a stop lock when an approval (or the rule follow-up below) needs it, `clean` prints `waiting for another ramcleaner run to finish (a watch waits until its notifications are answered or closed; Ctrl-C quits)` once before it waits, then stops the finding and prints the usual summary when the lock is released. A `watch` holds `watch.lock` while it waits for its notifications, up to `ask_timeout_minutes`. When the locks are free, nothing extra is printed.
 
 When a stop without a rule leaves processes running and `clean` ran without `--force`, `clean` prints one more line after the final summary: `To send SIGKILL, run ramcleaner clean --force in a terminal.` A complete stop, a run under `--force`, or a rule stop (which gets the follow-up prompt below instead) prints nothing new; when that follow-up SIGTERM is accepted and still leaves processes running without `--force`, the line follows its summary, and the exit status is unchanged. The line is a hint only; `SIGKILL` is still sent only under `--force`.

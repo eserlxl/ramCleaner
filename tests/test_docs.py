@@ -239,6 +239,22 @@ class StopSummaryDocsTest(unittest.TestCase):
             with self.subTest(reason=reason):
                 self.assertIn(f"- `{reason}`: ", reference)
 
+    def test_every_error_reason_is_documented(self) -> None:
+        reference = (REPO_ROOT / "docs" / "cli-reference.md").read_text(encoding="utf-8")
+        self.assertIn("`Errors:`", reference)
+        self.assertIn("Any `Errors:` sentence makes `clean` and `watch` exit `1`.", reference)
+        # Every reason stop_finding or run_approved_stop can put into an Errors: sentence.
+        for reason in (
+            "stop lock unavailable: ",
+            "/proc is mounted in an ancestor PID namespace",
+            "cannot verify /proc PID namespace: ",
+            "cannot verify PID namespace from /proc/self/status",
+            "pidfd unavailable: ",
+            "proc read failed: ",
+        ):
+            with self.subTest(reason=reason):
+                self.assertIn(f"- `{reason}", reference)
+
 
 class StateDocsTest(unittest.TestCase):
     def test_unreadable_watch_state_outcome_is_documented(self) -> None:
