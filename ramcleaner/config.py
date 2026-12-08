@@ -118,6 +118,12 @@ def _parse_rule_pairs(
     raw: Any, key: str, field: str, validate: Callable[[str, str], tuple[str, str]],
 ) -> tuple[tuple[str, str], ...]:
     if isinstance(raw, dict):
+        # `[stop_rules]` written for `[[stop_rules]]` would load "pattern" and "command" as rules.
+        if field in raw and "command" in raw:
+            raise ConfigError(
+                f"Key '{key}' holds '{field}' and 'command' keys under one [{key}] header; "
+                f"write [[{key}]] above each rule, or \"<{field}>\" = \"<command>\" under [{key}]"
+            )
         if all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
             return tuple(validate(k, v) for k, v in raw.items())
         raise ConfigError(f"Invalid type for key '{key}'")

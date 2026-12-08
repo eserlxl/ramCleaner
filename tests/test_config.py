@@ -343,6 +343,43 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(load_config(cfg_path).owner_stop_rules,
                              (("dialog", "systemctl --user stop dialog.service"),))
 
+    def test_rule_table_with_field_keys_names_double_brackets(self) -> None:
+        # `[stop_rules]` written for `[[stop_rules]]` must not load "pattern"/"command" as rules.
+        cases = (
+            (('[stop_rules]\npattern = "\\\\.codex/plugins/cache/context-mode/.*/start\\\\.mjs"\n'
+              'command = "codex app-server daemon stop"\n'), "stop_rules", "pattern"),
+            (('[owner_stop_rules]\nowner = "indexer.service"\n'
+              'command = "systemctl --user stop indexer.service"\n'),
+             "owner_stop_rules", "owner"),
+            ('stop_rules = {pattern = "a", command = "b"}\n', "stop_rules", "pattern"),
+        )
+        for text, key, field in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(
+                    ConfigError,
+                    rf"^Key '{key}' holds '{field}' and 'command' keys under one \[{key}\] "
+                    rf"header; write \[\[{key}\]\] above each rule, or "
+                    rf"\"<{field}>\" = \"<command>\" under \[{key}\]$",
+                ):
+                    load_config(cfg_path)
+        # Table-form pattern and owner rules that only spell key names still load.
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for text, attr, expected in (
+                ('[stop_rules]\n"min_clones" = "stop-x"\n', "stop_rules",
+                 (("min_clones", "stop-x"),)),
+                ('[stop_rules]\n"dialog" = "pkill -x dialog-helper"\n', "stop_rules",
+                 (("dialog", "pkill -x dialog-helper"),)),
+                ('[owner_stop_rules]\n"dialog" = "systemctl --user stop dialog.service"\n',
+                 "owner_stop_rules", (("dialog", "systemctl --user stop dialog.service"),)),
+                ('[stop_rules]\n"command" = "stop-x"\n', "stop_rules", (("command", "stop-x"),)),
+            ):
+                with self.subTest(text=text):
+                    cfg_path.write_text(text, encoding="utf-8")
+                    self.assertEqual(getattr(load_config(cfg_path), attr), expected)
+
     def test_invalid_toml_raises_config_error(self) -> None:
         for raw in (b"min_clones = \n", b"\xff"):
             with self.subTest(raw=raw), tempfile.TemporaryDirectory() as tmp:
