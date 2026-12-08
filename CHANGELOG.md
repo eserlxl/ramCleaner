@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Added
 
 - Each `ramcleaner clean` finding line ends with the finding's target PIDs (`PIDs: 4100, 4101`), so a direct `y` always names what it stops, even when two terminal panes produce otherwise identical lines. When a configured stop rule matches, `clean` prints `Stop rule: <command>` and `This may stop the whole daemon, affecting processes beyond the selected PIDs.` before the first prompt, and the watch popup and **Details...** row show the same warning first.

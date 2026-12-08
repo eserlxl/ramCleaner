@@ -724,14 +724,18 @@ class HelpDocsTest(unittest.TestCase):
         self.assertEqual(choice_sets, 6, "expected six choice sets in the parser")
 
 
+def _since_v0_3_2(text: str) -> str:
+    # Everything released or pending after v0.3.2: [Unreleased] plus the [0.4.0] notes.
+    start = text.index("## [Unreleased]")
+    return text[start : text.index("\n## [0.3.2]", start)]
+
+
 class ChangelogDocsTest(unittest.TestCase):
     def test_unreleased_quotes_current_messages(self) -> None:
-        # The [Unreleased] section becomes the release notes, so its quotes must match
+        # The release notes since v0.3.2 must quote
         # what the code prints today (watch.py stop summary, cli.py check output).
         text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        start = text.index("## [Unreleased]")
-        end = text.find("\n## [", start + 1)
-        section = text[start:] if end == -1 else text[start:end]
+        section = _since_v0_3_2(text)
         for current in (
             "At scan time, readings for stopped processes summed to",
             "runtime is over 10 min past the notification budget set by ask_timeout_minutes",
@@ -750,9 +754,7 @@ class ChangelogDocsTest(unittest.TestCase):
     def test_unreleased_names_reasons_and_statuses_added_since_v0_3_2(self) -> None:
         # Upgraders meet these reasons and statuses first in the release notes.
         text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        start = text.index("## [Unreleased]")
-        end = text.find("\n## [", start + 1)
-        section = text[start:] if end == -1 else text[start:end]
+        section = _since_v0_3_2(text)
         source = (REPO_ROOT / "ramcleaner" / "actions.py").read_text(encoding="utf-8")
         skip_reasons, error_reasons = _stop_reasons_in_source(ast.parse(source))
         # The reasons v0.3.2's actions.py could already produce.
@@ -781,9 +783,7 @@ class ChangelogDocsTest(unittest.TestCase):
     def test_unreleased_names_cli_and_config_changes_since_v0_3_2(self) -> None:
         # Upgraders need the new watch option, exit status, XDG fallback and config bounds.
         text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        start = text.index("## [Unreleased]")
-        end = text.find("\n## [", start + 1)
-        section = text[start:] if end == -1 else text[start:end]
+        section = _since_v0_3_2(text)
         self.assertIn("`141`", section)
         self.assertRegex(section, r"[Rr]elative `XDG_CONFIG_HOME` or `XDG_STATE_HOME`")
         for key, maximum in config._INT_MAXIMUMS.items():
@@ -796,9 +796,7 @@ class ChangelogDocsTest(unittest.TestCase):
         # clean prints the `also in` line before its first prompt (cli.py), so a direct
         # `y` never stops unshown processes; the release notes must say so.
         text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        start = text.index("## [Unreleased]")
-        end = text.find("\n## [", start + 1)
-        section = text[start:] if end == -1 else text[start:end]
+        section = _since_v0_3_2(text)
         entries = [entry for entry in section.split("\n\n") if "also in <unit>" in entry]
         self.assertEqual(len(entries), 1, "expected one unit-peer entry in [Unreleased]")
         self.assertIn("before the first prompt", entries[0])
@@ -807,9 +805,7 @@ class ChangelogDocsTest(unittest.TestCase):
         # notify.py warns on a zenity display error, cli.py reports it and an unexpected
         # status as unavailable, and config.py names the accepted stop-rule shapes.
         text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-        start = text.index("## [Unreleased]")
-        end = text.find("\n## [", start + 1)
-        section = text[start:] if end == -1 else text[start:end]
+        section = _since_v0_3_2(text)
         for phrase in ("Details stopped nothing", "cannot open the display", "string pairs"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, section)
