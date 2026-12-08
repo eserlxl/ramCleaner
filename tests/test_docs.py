@@ -212,5 +212,17 @@ class StateDocsTest(unittest.TestCase):
         self.assertIn("records no Hide or dismissal", section)
 
 
+class ConfigDocsTest(unittest.TestCase):
+    def test_ignore_for_hours_row_names_every_user(self) -> None:
+        guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
+        rows = [
+            line for line in guide.splitlines() if line.startswith("| `ignore_for_hours`")
+        ]
+        self.assertEqual(len(rows), 1, "expected one ignore_for_hours table row")
+        for phrase in ("`h`", "--hide-key", "ignore_for_hours = 0"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, rows[0])
+
+
 if __name__ == "__main__":
     unittest.main()
