@@ -294,6 +294,9 @@ class StopSummaryDocsTest(unittest.TestCase):
         for body in (
             "def f():\n    skipped.append((1, f'{x} state'))\n",
             "def f():\n    why = 'moved'\n    skipped.append((1, why))\n",
+            "def check_target():\n    return f'{x} moved', ()\n",
+            "def f():\n    reason = describe(x)\n",
+            "def f():\n    skipped.extend([(p, why) for p in ps])\n",
         ):
             with self.subTest(body=body), self.assertRaises(AssertionError):
                 _stop_reasons_in_source(ast.parse(header + body))
@@ -348,26 +351,49 @@ def _stop_reasons_in_source(tree: ast.Module) -> tuple[set[str], set[str]]:
     # assignments below and the _pid_namespace_error returns.
     collected_names = {"reason", "skip_reason", "namespace_error"}
 
+    def unreadable(node: ast.expr | None) -> AssertionError:
+        shown = "<missing>" if node is None else ast.unparse(node)
+        return AssertionError(f"cannot read stop reason: {shown}")
+
+    def reason_texts(node: ast.expr | None, *, allow_none: bool = False) -> set[str]:
+        """Return the texts of one reason, failing on any it cannot read."""
+        if isinstance(node, ast.Name) and node.id in collected_names:
+            return set()
+        if allow_none and isinstance(node, ast.Constant) and node.value is None:
+            return set()
+        if isinstance(node, ast.IfExp):
+            return reason_texts(node.body, allow_none=allow_none) | reason_texts(
+                node.orelse, allow_none=allow_none
+            )
+        found_texts = texts(node)
+        if not found_texts:
+            raise unreadable(node)
+        return found_texts
+
     def pair_reason(node: ast.expr) -> set[str]:
         if isinstance(node, ast.Tuple) and len(node.elts) == 2:
-            element = node.elts[1]
-            if isinstance(element, ast.Name) and element.id in collected_names:
-                return set()
-            found_texts = texts(element)
-            if not found_texts:
-                raise AssertionError(
-                    f"cannot read stop reason: {ast.unparse(element)}"
-                )
-            return found_texts
-        return set()
+            return reason_texts(node.elts[1])
+        raise unreadable(node)
 
     def generated_pairs(node: ast.expr) -> set[str]:
-        if isinstance(node, ast.Call) and node.args:
-            node = node.args[0]
-        if isinstance(node, ast.GeneratorExp):
+        if isinstance(node, ast.Name) and node.id in found:
+            return set()
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in ("tuple", "list")
+            and len(node.args) == 1
+            and not node.keywords
+        ):
+            return generated_pairs(node.args[0])
+        if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp)):
             return pair_reason(node.elt)
-        return set()
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return set().union(*(pair_reason(element) for element in node.elts))
+        raise unreadable(node)
 
+    # StopResult's positional fields 4 and 5 are skipped and errors.
+    positional_fields = {4: "skipped", 5: "errors"}
     found: dict[str, set[str]] = {"skipped": set(), "errors": set()}
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -382,19 +408,26 @@ def _stop_reasons_in_source(tree: ast.Module) -> tuple[set[str], set[str]]:
                     found[func.value.id] |= pair_reason(node.args[0])
                 elif func.attr == "extend":
                     found[func.value.id] |= generated_pairs(node.args[0])
-            for keyword in node.keywords:
-                if keyword.arg in found:
-                    found[keyword.arg] |= generated_pairs(keyword.value)
-        elif isinstance(node, ast.Assign):
-            if any(
+            if isinstance(func, ast.Name) and func.id == "StopResult":
+                for index, arg in enumerate(node.args):
+                    if index in positional_fields:
+                        found[positional_fields[index]] |= generated_pairs(arg)
+                for keyword in node.keywords:
+                    if keyword.arg in found:
+                        found[keyword.arg] |= generated_pairs(keyword.value)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if node.value is not None and any(
                 isinstance(target, ast.Name) and target.id in ("reason", "skip_reason")
-                for target in node.targets
+                for target in targets
             ):
-                found["skipped"] |= texts(node.value)
+                found["skipped"] |= reason_texts(node.value, allow_none=True)
         elif isinstance(node, ast.FunctionDef) and node.name == "check_target":
             for inner in ast.walk(node):
-                if isinstance(inner, ast.Return) and isinstance(inner.value, ast.Tuple):
-                    found["skipped"] |= texts(inner.value.elts[0])
+                if isinstance(inner, ast.Return):
+                    if not (isinstance(inner.value, ast.Tuple) and inner.value.elts):
+                        raise unreadable(inner.value)
+                    found["skipped"] |= reason_texts(inner.value.elts[0], allow_none=True)
         elif isinstance(node, ast.FunctionDef) and node.name == "_pid_namespace_error":
             for inner in ast.walk(node):
                 if isinstance(inner, ast.Return):
