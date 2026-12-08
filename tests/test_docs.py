@@ -202,6 +202,16 @@ class ExitStatusDocsTest(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, table)
 
+    def test_design_clean_entry_names_exit_two_causes(self) -> None:
+        design = (REPO_ROOT / "docs" / "design.md").read_text(encoding="utf-8")
+        start = design.index("\n- `ramcleaner clean ")
+        end = design.find("\n- `ramcleaner ", start + 1)
+        entry = " ".join((design[start:] if end == -1 else design[start:end]).split())
+        for phrase in ("root", "conflicts"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, entry)
+        self.assertIn("and 0 otherwise", entry)
+
 
 class ReportDocsTest(unittest.TestCase):
     def test_row_annotations_are_documented(self) -> None:
