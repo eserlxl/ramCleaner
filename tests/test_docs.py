@@ -686,5 +686,29 @@ class HelpDocsTest(unittest.TestCase):
         self.assertEqual(choice_sets, 6, "expected six choice sets in the parser")
 
 
+class ChangelogDocsTest(unittest.TestCase):
+    def test_unreleased_quotes_current_messages(self) -> None:
+        # The [Unreleased] section becomes the release notes, so its quotes must match
+        # what the code prints today (watch.py stop summary, cli.py check output).
+        text = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+        start = text.index("## [Unreleased]")
+        end = text.find("\n## [", start + 1)
+        section = text[start:] if end == -1 else text[start:end]
+        for current in (
+            "At scan time, readings for stopped processes summed to",
+            "runtime is over 10 min past the notification budget set by ask_timeout_minutes",
+            "no usable watch scans from this boot in the last",
+        ):
+            with self.subTest(current=current):
+                self.assertIn(current, section)
+        for superseded in (
+            "Released about",
+            "longer than ask_timeout_minutes allows",
+            "no watch scans recorded yet",
+        ):
+            with self.subTest(superseded=superseded):
+                self.assertNotIn(superseded, section)
+
+
 if __name__ == "__main__":
     unittest.main()
