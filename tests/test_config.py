@@ -283,6 +283,30 @@ class ConfigTest(unittest.TestCase):
                 with self.assertRaisesRegex(ConfigError, "stop_rules"):
                     load_config(cfg_path)
 
+    def test_rule_shape_error_names_expected_fields(self) -> None:
+        # A wrong field name or an array command names the accepted shapes, not "Invalid type".
+        cases = (
+            (('[[owner_stop_rules]]\npattern = "indexer.service"\n'
+              'command = "systemctl --user stop indexer.service"\n'),
+             "owner_stop_rules", "owner"),
+            ('[[stop_rules]]\npatern = "x"\ncommand = "y"\n', "stop_rules", "pattern"),
+            ('[[stop_rules]]\npattern = "x"\ncommand = ["pkill", "x"]\n', "stop_rules", "pattern"),
+            ('owner_stop_rules = [{ pattern = "a", command = "stop" }]\n',
+             "owner_stop_rules", "owner"),
+        )
+        for text, key, field in cases:
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as tmp:
+                cfg_path = Path(tmp) / "config.toml"
+                cfg_path.write_text(text, encoding="utf-8")
+                with self.assertRaises(ConfigError) as ctx:
+                    load_config(cfg_path)
+                self.assertEqual(
+                    str(ctx.exception),
+                    f'Expected ["<{field}>", "<command>"] string pairs, [[{key}]] tables with '
+                    f"string '{field}' and 'command' keys, or \"<{field}>\" = \"<command>\" "
+                    f"under [{key}] for key '{key}'",
+                )
+
     def test_key_after_table_header_names_the_table(self) -> None:
         # A pasted protect: or limit: line below a table header belongs to that table in TOML.
         cases = (

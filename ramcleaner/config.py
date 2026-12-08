@@ -114,6 +114,14 @@ def _validate_owner_stop_rule(owner: str, command: str) -> tuple[str, str]:
     return (owner, command)
 
 
+def _rule_shape_error(key: str, field: str) -> ConfigError:
+    return ConfigError(
+        f"Expected [\"<{field}>\", \"<command>\"] string pairs, [[{key}]] tables with string "
+        f"'{field}' and 'command' keys, or \"<{field}>\" = \"<command>\" under [{key}] "
+        f"for key '{key}'"
+    )
+
+
 def _parse_rule_pairs(
     raw: Any, key: str, field: str, validate: Callable[[str, str], tuple[str, str]],
 ) -> tuple[tuple[str, str], ...]:
@@ -126,7 +134,7 @@ def _parse_rule_pairs(
             )
         if all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
             return tuple(validate(k, v) for k, v in raw.items())
-        raise ConfigError(f"Invalid type for key '{key}'")
+        raise _rule_shape_error(key, field)
     if isinstance(raw, list):
         pairs: list[tuple[str, str]] = []
         for item in raw:
@@ -145,9 +153,9 @@ def _parse_rule_pairs(
             ):
                 pairs.append(validate(item[field], item["command"]))
             else:
-                raise ConfigError(f"Invalid type for key '{key}'")
+                raise _rule_shape_error(key, field)
         return tuple(pairs)
-    raise ConfigError(f"Invalid type for key '{key}'")
+    raise _rule_shape_error(key, field)
 
 
 def _parse_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
