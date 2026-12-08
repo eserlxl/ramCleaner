@@ -16,7 +16,7 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime
 from functools import partial
 from multiprocessing import get_context
@@ -2009,6 +2009,80 @@ class WatchTest(unittest.TestCase):
         self.assertEqual([entry["time"] for entry in load_history(self.history_file)], [1000.0])
         self.assertEqual(self.ignored_file.read_bytes(), original)
         self.assertFalse((self.state_dir / "ignored.json.corrupt").exists())
+
+    def test_unsaved_hide_choice_is_reported(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        read_text = Path.read_text
+
+        def deny_ignored(path, *args, **kwargs):
+            if path == self.ignored_file:
+                raise PermissionError("denied")
+            return read_text(path, *args, **kwargs)
+
+        def run(answer: str, failure) -> tuple[int, str, _FakeNotifier]:
+            self.ignored_file.unlink(missing_ok=True)
+            self.history_file.unlink(missing_ok=True)
+            notifier = _FakeNotifier(answer)
+            stdout = io.StringIO()
+            with failure, redirect_stdout(stdout):
+                rc = run_watch(self._args(), Config(), notifier=notifier, now=lambda: 1000.0)
+            return rc, stdout.getvalue(), notifier
+
+        cases = (
+            ("unreadable", lambda: patch.object(Path, "read_text", deny_ignored), "denied"),
+            (
+                "save fails",
+                lambda: patch(
+                    "ramcleaner.watch.save_ignored", side_effect=OSError("No space left")
+                ),
+                "No space left",
+            ),
+        )
+        for name, failure, reason in cases:
+            with self.subTest(name):
+                rc, out, notifier = run("1 hour", failure())
+                self.assertEqual(rc, 1)
+                self.assertIn(f"cannot save hides: {reason}", out)
+                self.assertEqual(len(notifier.asked), 1)
+                owners = [finding.owner_label for finding in notifier.asked[0]]
+                self.assertTrue(owners)
+                for owner in owners:
+                    self.assertIn(f"{owner}: hide not saved, will ask again\n", out)
+                self.assertEqual(len(notifier.informed), 1)
+                summary, body = notifier.informed[0]
+                self.assertIn("could not save a hide", summary)
+                self.assertIn(owners[0], body)
+                self.assertIn("journalctl --user -u ramcleaner-watch.service", body)
+
+                # A dismissal under the same failure sends no notice and claims no lost hide.
+                rc, out, notifier = run("", failure())
+                self.assertEqual(rc, 1)
+                self.assertNotIn("hide not saved", out)
+                self.assertEqual(notifier.informed, [])
+
+        # A saved hide sends no notice.
+        rc, out, notifier = run("1 hour", nullcontext())
+        self.assertEqual(rc, 0)
+        self.assertNotIn("hide not saved", out)
+        self.assertEqual(notifier.informed, [])
+        self.assertTrue(load_ignored(self.ignored_file))
+
+        # A failed write retried successfully at the end of the run persisted the hide.
+        real_save = watch_module.save_ignored
+        calls = []
+
+        def fail_once(*args, **kwargs):
+            calls.append(args)
+            if len(calls) == 1:
+                raise OSError("busy")
+            return real_save(*args, **kwargs)
+
+        rc, out, notifier = run("1 hour", patch("ramcleaner.watch.save_ignored", fail_once))
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(calls), 2)
+        self.assertNotIn("hide not saved", out)
+        self.assertEqual(notifier.informed, [])
+        self.assertTrue(load_ignored(self.ignored_file))
 
     def test_load_ignored_rejects_malformed_entries_with_a_warning(self) -> None:
         self.state_dir.mkdir(parents=True, exist_ok=True)

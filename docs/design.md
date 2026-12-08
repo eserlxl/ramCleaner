@@ -421,7 +421,11 @@ Stopping is per finding and only after approval.
   A missing file loads as empty without a warning; an unreadable file (`OSError`) is never moved.
   For watch, an unreadable `ignored.json` prints `cannot save hides: <exc>` (no `Warning:` line;
   `<3>` under the journal), shows every hidden finding again, records no Hide or dismissal for that
-  run, and makes watch exit 1; an unreadable `history.json` is warned about, then fails the append
+  run, and makes watch exit 1. An explicit Hide choice that is not persisted (that file unreadable,
+  or every write of it during the run failing) prints `<owner>: hide not saved, will ask again`
+  (`<3>` under the journal) per finding, and watch sends one desktop notice per run,
+  `ramCleaner could not save a hide`, naming those owners; dismissals and saved hides send none.
+  An unreadable `history.json` is warned about, then fails the append
   with `cannot record history:` and exit 1. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
   `ignored --hide-key` and `ignored --clear` keep an unparsable `ignored.json` aside before they rewrite it.
   When `JOURNAL_STREAM` names the device and inode of stdout (systemd connected stdout to the

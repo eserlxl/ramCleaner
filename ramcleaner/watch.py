@@ -534,18 +534,24 @@ def run_watch(
             hides_loaded = False
         needs_save = any(_expired(val, stamp, boot_id) for val in ignored.values())
 
-        def save_hides(at: float) -> None:
+        # Owner labels of explicit Hide choices that no successful write has persisted yet.
+        unsaved_hides: list[str] = []
+
+        def save_hides(at: float) -> bool:
             nonlocal exit_code, needs_save
             if not hides_loaded:
-                return
+                return False
             try:
                 save_ignored(ignored_path, ignored, at, boot_id, protected_paths=protected_paths)
             except OSError as exc:
                 print(f"{_journal_prefix(_LOG_ERR)}cannot save hides: {_escape_unprintable(str(exc))}")
                 exit_code = 1
                 needs_save = True
-            else:
-                needs_save = False
+                return False
+            needs_save = False
+            # Each write stores the whole table, so earlier unsaved hides are now persisted.
+            unsaved_hides.clear()
+            return True
 
         unsuppressed = [
             finding
@@ -610,7 +616,8 @@ def run_watch(
                 ignored[finding.ignore_key] = {"boot_id": boot_id}
             else:
                 ignored[finding.ignore_key] = chosen_at + _HIDE_HOURS[choice] * 3600
-            save_hides(chosen_at)
+            if not save_hides(chosen_at):
+                unsaved_hides.append(finding.owner_label)
 
         try:
             displayed = findings_for_approval(pending, config)
@@ -661,6 +668,18 @@ def run_watch(
 
         if needs_save:
             save_hides(answered_at)
+
+        # Reported after the final write, which retries a failed one, so a hide it saved is not
+        # claimed lost.
+        if unsaved_hides:
+            for owner in unsaved_hides:
+                print(f"{_journal_prefix(_LOG_ERR)}{owner}: hide not saved, will ask again")
+            notifier.inform(
+                "ramCleaner could not save a hide",
+                f"{', '.join(dict.fromkeys(unsaved_hides))}: ignored.json cannot be read or "
+                "written; they will be asked again. "
+                "See journalctl --user -u ramcleaner-watch.service",
+            )
 
         for finding in pending:
             # Information warnings are never stopped.
