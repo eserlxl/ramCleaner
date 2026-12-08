@@ -180,7 +180,8 @@ class ExitStatusDocsTest(unittest.TestCase):
             "cannot scan processes",
             "invalid --history-file",
             "cannot update ignored.json",
-            "cannot save hide",
+            "(`cannot save hide: ...; not hidden`)",
+            "could not save the entry (`cannot save hide:`)",
         ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, table)
