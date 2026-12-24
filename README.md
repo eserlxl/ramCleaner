@@ -18,7 +18,7 @@ ramCleaner finds processes that hold memory they no longer use (idle helper copi
 ## Quick start
 
 ```sh
-make install PREFIX="$HOME/.local"
+yay -S ramcleaner    # Arch Linux, from the AUR; elsewhere, from a checkout: make install PREFIX="$HOME/.local"
 ramcleaner check
 ramcleaner report
 ```
@@ -27,7 +27,13 @@ ramcleaner report
 
 ## Install
 
-Requires Linux with cgroup v2, Python 3.11+, and `notify-send` (from `libnotify`) for desktop notifications. `zenity` (default) or `kdialog` (opt in with `dialog = "kdialog"` in `config.toml`) is optional and supplies the Hide duration menu and the Details checklist. Install into `~/.local` with `make install PREFIX="$HOME/.local"` or system-wide with `sudo make install PREFIX=/usr/local`.
+On Arch Linux, install the [`ramcleaner`](https://aur.archlinux.org/packages/ramcleaner) package from the AUR with an AUR helper; updates then arrive with your other packages:
+
+```sh
+yay -S ramcleaner    # or: paru -S ramcleaner
+```
+
+Requires Linux with cgroup v2, Python 3.11+, and `notify-send` (from `libnotify`) for desktop notifications. `zenity` (default) or `kdialog` (opt in with `dialog = "kdialog"` in `config.toml`) is optional and supplies the Hide duration menu and the Details checklist. On other distributions, install from a checkout into `~/.local` with `make install PREFIX="$HOME/.local"` or system-wide with `sudo make install PREFIX=/usr/local`.
 
 See [docs/installation.md](docs/installation.md) for `make` variables, systemd timer setup, and uninstall steps.
 
