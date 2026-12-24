@@ -24,6 +24,7 @@ from ramcleaner.procscan import scan_processes
 from tests.fakeproc import build_tree
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_needs_aur = unittest.skipUnless((REPO_ROOT / "aur").is_dir(), "aurgen release archives leave out aur/")
 
 
 def _checkout_launcher_mode_ok(mode: int) -> bool:
@@ -758,11 +759,13 @@ class PackageVersionTest(unittest.TestCase):
             newest = max(headings, key=version_key)
             self.assertLessEqual(version_key(newest), version_key(ramcleaner.__version__))
 
+    @_needs_aur
     def test_aurgen_source_is_a_signed_tag(self) -> None:
         text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")
         package = text.split("\npackage:\n", 1)[1]
         self.assertRegex(package, r"(?m)^  source: 'signed-tag'$")
 
+    @_needs_aur
     def test_aurgen_optdepends_name_every_dialog_tool(self) -> None:
         text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")
         package = text.split("\npackage:\n", 1)[1]
@@ -773,6 +776,7 @@ class PackageVersionTest(unittest.TestCase):
         for tool in sorted(_DIALOG_TOOLS):
             self.assertIn(tool, names)
 
+    @_needs_aur
     def test_package_compiles_all_optimization_levels(self) -> None:
         text = (REPO_ROOT / "aur" / "aurgen.install.yaml").read_text(encoding="utf-8")
         command = re.search(r"(?m)^  post_package:\n    - '(python -m compileall .+)'$", text)
@@ -793,6 +797,7 @@ class PackageVersionTest(unittest.TestCase):
                 bytecode = cache_dir / f"sample.{sys.implementation.cache_tag}{suffix}.pyc"
                 self.assertTrue(bytecode.is_file(), bytecode)
 
+    @_needs_aur
     def test_install_messages_name_the_watch_timer(self) -> None:
         unit = "ramcleaner-watch.timer"
         self.assertTrue((REPO_ROOT / "systemd" / unit).is_file())
