@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The AUR package builds from a terminal with Python 3.14 again: `check()` failed there because argparse colors its usage errors when stdout is a terminal, and one test did not expect color codes. The program itself is unchanged.
+
 ## [0.4.0] - 2026-12-08
 
 ### Added
