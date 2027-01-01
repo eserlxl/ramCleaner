@@ -10,10 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Before an approval, `clean`, the popup, `Details...` and `report --details` name everything that may close with the target: all processes below its service, including subgroups and nested units, and the other tabs when the target is the terminal itself ("closing the terminal closes its tabs"). Above ten processes they give counts; `unit_peers` in the JSON output keeps every PID.
-- idle-clones no longer merges the workers of different projects when only the launcher, an attached option or a rewritten title depends on the working directory: a relative launcher such as `.venv/bin/python`, `--loader=./x`, `-r./boot`, `perl -Ilib`, `node --eval=...` and `npm run dev` now need one shared directory.
+- idle-clones groups only processes that share one working directory, whatever their command line says, and checks it again before every signal. Before, the language servers or workers of different projects could end up in one approval. Real copies started in different folders are no longer reported together, and a process whose working directory cannot be read is left out.
 - A helper whose first thread has ended while its other threads still work is no longer taken for dead, so the parent that waits for it is not reported as idle.
 - Every rule compares a target's owner with the scan before a stop rule and before each signal. A growth target or zombie parent that moved to another application is skipped as `owner changed`.
-- `clean --force` checks the working directory of a relative script again before SIGKILL, so a worker that moved to another project after SIGTERM is not killed.
+- `clean --force` checks the working directory of an idle copy again before SIGKILL, so a worker that moved to another project after SIGTERM is not killed.
 - A stop rule does not run when every approved process has already exited.
 - A process that replaces its program through the same interpreter starts a new series for `growth` and `report --changes`; the new script no longer inherits the old one's readings. `history.json` records an 8-character digest per process for this (`stack_ids`); files from 0.4.1 still load.
 - A NUL character in `protected`, `protected_commands` or the `command` of `idle_group_limits` and `growth_limits` is an error. Such an entry was accepted before and never matched, so the process it named was not protected.

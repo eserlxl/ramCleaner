@@ -90,19 +90,12 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    Workers without a controlling terminal share the value `0`.
    Clone counts and popup approvals distinguish the original argv bytes, even when different
    invalid UTF-8 sequences display as the same replacement character (`�`).
-   Workers whose launcher, script or imports may depend on the working directory must also
-   share that directory. For Python this includes `-c` (even `python -c 'pass'`), `-m` and a
-   relative script operand. A relative launcher path containing a slash counts for every program:
-   `.venv/bin/python /shared/worker.py` can select a different environment in each project.
-   For other executables, any relative operand counts, including those after `--`, and so does an
-   option with an attached `./` or `../` path (`-r./boot`, `--config=./app.toml`) or a relative
-   `-I` folder (`perl -Ilib`). When a program such as npm rewrites its argv into one string
-   (`npm run dev`), the words of that string are checked. For Node.js, values of
-   `--require`, `--import`, `--loader`, `--experimental-loader`, `--eval` and `--print` count as
-   operands whether joined with `=` or supplied separately. For `--import` and the two loader
-   options, a `file:///` URL counts as absolute. Four idle `node server.js` workers started from four
-   project directories form four one-member groups. ramCleaner checks the directory's device and
-   inode in both samples and skips a worker whose directory no longer matches at stop time.
+   All copies must share one working directory, even when the command line names no
+   relative script. ramCleaner compares the directory's device and inode in both samples
+   and leaves out workers whose directory changes or cannot be read. Language servers
+   such as `rust-analyzer` can receive their project over a pipe, so different projects
+   can have identical command lines. The cost is that genuine copies started in different
+   folders are no longer reported together.
    A process that directly parents a live worker with the same clone identity in the latest
    sample is a pool supervisor, even when the child is busy. A helper is also excluded when a
    descendant gains CPU ticks between samples (from its own work or reaped children) or is in
@@ -260,11 +253,11 @@ These peers are for display only. They never become additional signal targets.
   last check and the action. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
   skipped.
-- For idle clones, ramCleaner checks the controlling terminal, command, sleeping state and both
-  CPU counters before a stop rule or `SIGTERM`. A worker may wake up and use CPU handling `SIGTERM`.
-  For commands that may run a relative script, the working directory's device and inode must
-  still match the scan at the first action and again before `SIGKILL`. A failed clone check
-  skips the worker as `no longer an idle clone`.
+- For every idle clone, the working directory's device and inode must still match the scan
+  before a stop rule, before `SIGTERM` and before `SIGKILL`. Before a stop rule or `SIGTERM`,
+  ramCleaner also checks the controlling terminal, command, sleeping state and both CPU counters.
+  A worker may wake up and use CPU handling `SIGTERM`. A failed clone check skips the worker
+  as `no longer an idle clone`.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
   sums the resident set size (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
   `StopResult.stopped`. Several processes can count the same shared page in their RSS, so this sum

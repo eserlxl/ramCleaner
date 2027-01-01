@@ -39,7 +39,7 @@ At each `Stop it? [y/N/d/h/?] ` prompt, answer `n` so `clean` skips the finding.
 
 ## 2. Idle clones, Hide, then Stop
 
-Use the checkout shell for the sleepers as well. Idle-clones groups processes that share an owner cgroup, an executable, and the same argument list. The last argument in `python3 - ramcleaner-trial-a` names this group.
+Use the checkout shell and stay in the repository root. The `idle-clones` rule groups processes by owner cgroup, controlling terminal, executable, argument list, and working directory. The last argument in `python3 - ramcleaner-trial-a` names this group.
 
 Start four copies of the command. Each reads the Python program from standard input, fills an 8 MiB buffer, and sleeps. The four buffers alone meet the group's 32 MiB threshold.
 
@@ -119,7 +119,7 @@ When a step does not match this guide, record:
 - Whether a notification appeared, which action was clicked, the Hide duration if any, any `Warning:` line (`notify-send` unavailable or failed, the configured `dialog` tool (`zenity` by default, or `kdialog`) unavailable or failed), and any `another watch is running` line.
 - The `ignored` listing before `--clear`.
 - After **Stop**, record the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence, followed by `To send SIGKILL, run ramcleaner clean --force in a terminal.` when processes survived) and whether the four PIDs were still alive. If the notification has closed, read the foreground `watch` output in the trial terminal. For a service run, look in the journal.
-- For a missing idle-clones finding, record the arguments, state, RSS, and cgroup of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
+- For a missing idle-clones finding, record the arguments, state, RSS, cgroup, controlling terminal, and working directory of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
 - The `notifications:` line printed by `check` in Step 5, verbatim, or the fact that it printed none.
 - Each `notify:` line printed by `check --notify` in Steps 6 and 8, verbatim, next to the answer you gave.
 - The dialog tool used (`zenity` or `kdialog`) and whether its Hide menu and Details checklist opened.

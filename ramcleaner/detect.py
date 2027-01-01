@@ -87,59 +87,6 @@ def _command(proc: Proc, *, lossless: bool = False) -> tuple[str, ...]:
     return (proc.comm, *argv[1:])
 
 
-def _may_run_relative_script(command: tuple[str, ...]) -> bool:
-    if not any(command[1:]) and any(char.isspace() for char in command[0]):
-        command = tuple(command[0].split()) or command  # npm and npx rewrite argv into one string.
-    # Different projects' .venv/bin/python links can point to the same interpreter.
-    if "/" in command[0] and not os.path.isabs(command[0]):
-        return True
-    args = iter(command[1:])
-    executable = os.path.basename(command[0])
-    if re.fullmatch(r"(python|pypy)[0-9.]*t?", executable):
-        for arg in args:
-            if arg == "--":
-                arg = next(args, "-")
-            elif arg.startswith("--"):
-                if arg == "--check-hash-based-pycs":
-                    next(args, None)
-                continue
-            elif arg.startswith("-") and arg != "-":
-                # Short switches can be combined. W and X consume an option value.
-                for index, switch in enumerate(arg[1:], start=1):
-                    if switch in ("c", "m"):
-                        return True  # Both modes can import from the working directory.
-                    if switch in ("W", "X"):
-                        if index == len(arg) - 1:
-                            next(args, None)
-                        break
-                continue
-            return arg != "-" and not os.path.isabs(arg)
-        return False
-
-    # With an unknown option grammar, any relative operand could name a script.
-    for arg in args:
-        if arg == "--":
-            return any(operand and not os.path.isabs(operand) for operand in args)
-        if arg.startswith("-"):
-            # An attached ./ path, as in -r./boot or --config=./app.toml, or perl's -Ilib.
-            if re.search(r"(?<![/.])\.{1,2}/", arg) or re.match(r"-I[^/]", arg):
-                return True
-            if executable not in ("node", "nodejs"):
-                continue
-            option, sep, value = arg.partition("=")
-            if option in ("--import", "--loader", "--experimental-loader"):
-                arg = value if sep else next(args, "")
-                if arg.startswith("file:///"):
-                    continue
-            elif option in ("--require", "--eval", "--print") and sep:
-                arg = value
-            else:
-                continue
-        if arg and not os.path.isabs(arg):
-            return True
-    return False
-
-
 def command_key(proc: Proc) -> tuple[str, str]:
     if not proc.cmdline or not proc.cmdline[0].strip():
         executable = proc.comm
@@ -414,16 +361,10 @@ def _idle_clone_findings(
             ):
                 active_pids.add(proc.pid)
 
-        if proc.exe_id is None:
+        if proc.exe_id is None or proc.cwd_id is None:
             continue
-        command = _command(proc, lossless=True)
-        cwd_id = None
-        if _may_run_relative_script(command):
-            cwd_id = proc.cwd_id
-            if cwd_id is None:
-                continue
-        group = owner_cgroup, command, proc.tty_nr
-        identity = proc.exe_id, cwd_id
+        group = owner_cgroup, _command(proc, lossless=True), proc.tty_nr
+        identity = proc.exe_id, proc.cwd_id
         # Even a busy or newly forked worker identifies its matching parent as a supervisor.
         clone_parents.add((proc.ppid, group, identity))
 
@@ -432,8 +373,8 @@ def _idle_clone_findings(
             and previous is not None
             and previous.start_ticks == proc.start_ticks
             and previous.exe_id == proc.exe_id
+            and previous.cwd_id == proc.cwd_id
             and previous.tty_nr == proc.tty_nr
-            and (cwd_id is None or cwd_id == previous.cwd_id)
             and remained_idle(previous, proc)
             and uptime_s - proc.start_ticks / clk_tck > config.min_age_hours * 3600
             and not _is_browser_child(proc)
@@ -452,7 +393,7 @@ def _idle_clone_findings(
             active_pids.add(parent_pid)
             pending.append(parent_pid)
 
-    clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str | None], list[Proc]]] = {}
+    clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str], list[Proc]]] = {}
     for proc, group, identity in candidates:
         if proc.pid in active_pids or (proc.pid, group, identity) in clone_parents:
             continue

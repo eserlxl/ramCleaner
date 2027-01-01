@@ -169,7 +169,7 @@ Each pid in `Skipped:` carries one of these reasons:
 - `pid reused`: its start time, command line or executable changed since the scan.
 - `protected`: a protection rule now matches it, or its cgroup carries `user.oomd_omit` or `user.oomd_avoid`.
 - `protection unverified`: its cgroup, executable or protection state could not be read, so it was not risked.
-- `no longer an idle clone`: before the first action, the worker was no longer sleeping, used CPU, or changed its terminal or command. This reason also covers an owner change or a changed or unreadable working directory for a relative script, including before `SIGKILL`.
+- `no longer an idle clone`: before the first action, the worker was no longer sleeping, used CPU, or changed its terminal or command. This reason also covers an owner change or a changed or unreadable working directory, including before `SIGKILL`.
 - `parent cannot reap`: a zombie finding's parent is itself a zombie, dead, stopped or traced.
 - `no reapable zombie children`: none of the finding's zombies is still an unreaped child of that parent.
 - `growth subsided`: a growth finding's memory no longer meets the growth thresholds at approval time (a prompt left open or a notification answered late).

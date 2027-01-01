@@ -475,15 +475,11 @@ class ActionsTest(unittest.TestCase):
         alias = self.root / "cwd-alias"
         alias.symlink_to(self.proc_root)
         config = Config(min_clones=2, min_group_mb=1, stop_rules=(("worker", "fixture-stop"),))
-        relative = ("python3", "worker.py")
         excluded = (11, "no longer an idle clone")
         for cmdline, peer_change, sibling_change in (
-            (relative, {"cwd": alias, "comm": "renamed"}, {"cwd": self.root}),
-            (relative, {"cwd": alias}, {"cwd": None}),
-            ((".venv/bin/python", "/shared/worker.py"), {}, {"cwd": self.root}),
-            (("node", "--loader=./x", "/shared/worker.js"), {}, {"cwd": self.root}),
-            (("nodejs", "--experimental-loader=./x", "/shared/worker.js"), {}, {"cwd": self.root}),
-            (("", "--worker"), {"cwd": None}, {"comm": "job-b"}),
+            (("worker",), {"cwd": alias, "comm": "renamed"}, {"cwd": self.root}),
+            (("worker",), {"cwd": alias}, {"cwd": None}),
+            (("", "--worker"), {}, {"comm": "job-b"}),
         ):
             with self.subTest(cmdline=cmdline, change=sibling_change):
                 self._reset_stop_tracking()
@@ -523,9 +519,9 @@ class ActionsTest(unittest.TestCase):
                 self.assertEqual(self.signals, [(10, signal.SIGTERM)])
                 self.assertEqual(direct, StopResult(finding.key, "SIGTERM", (10,), (), (excluded,)))
 
-    def test_inline_python_cwd_change_blocks_stop(self) -> None:
+    def test_moved_language_server_is_skipped(self) -> None:
         worker = {
-            **self.specs[0], "comm": "python3", "cmdline": ("python3", "-c", "import worker"),
+            **self.specs[0], "comm": "rust-analyzer", "cmdline": ("/usr/bin/rust-analyzer",),
         }
         for pid in range(10, 14):
             write_proc(self.proc_root, {**worker, "pid": pid})
@@ -539,8 +535,8 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (10, 12, 13))
         self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in (10, 12, 13)])
 
-    def test_force_rechecks_relative_script_cwd_and_owner_but_allows_activity(self) -> None:
-        worker = {**self.specs[0], "comm": "python3", "cmdline": ("python3", "worker.py")}
+    def test_force_rechecks_clone_cwd_and_owner_but_allows_activity(self) -> None:
+        worker = self.specs[0]
         changes = {
             10: {"cwd": self.root},
             11: {"cwd": None},
@@ -572,31 +568,6 @@ class ActionsTest(unittest.TestCase):
         )
         self.assertEqual(result.stopped, (13,))
         self._assert_stop_partition(result)
-
-    def test_relative_node_preload_cwd_rechecked(self) -> None:
-        worker = {
-            **self.specs[0], "comm": "node",
-            "cmdline": ("/usr/bin/node", "--require=./preload.cjs", "/shared/worker.cjs"),
-        }
-        for pid in range(10, 14):
-            write_proc(self.proc_root, {**worker, "pid": pid})
-        procs = scan_processes(self.proc_root)
-        config = Config(min_clones=4)
-        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
-
-        def send(token: int, sig: int) -> None:
-            self.fake_send_signal(token, sig)
-            if self.token_to_pid[token] == 10 and sig == signal.SIGTERM:
-                write_proc(self.proc_root, {**worker, "pid": 11, "cwd": self.root})
-
-        result = stop_finding(
-            finding, config, proc_root=self.proc_root, cgroup_root=self.cgroup_root,
-            pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
-            run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
-        )
-        self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
-        self.assertEqual(result.stopped, (10, 12, 13))
-        self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in (10, 12, 13)])
 
     def test_protection_is_checked_at_each_signal(self) -> None:
         last_sibling = {**self.specs[0], "pid": 12}
