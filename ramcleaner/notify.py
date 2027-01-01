@@ -89,7 +89,7 @@ def _spawn_dialog(argv: Sequence[str], timeout_s: float) -> subprocess.Completed
         raise OSError("no display")
     # GTK reports display startup failures on stderr with the same exit status as Cancel.
     proc = subprocess.Popen(
-        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", errors="replace"
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout_s)
@@ -97,6 +97,11 @@ def _spawn_dialog(argv: Sequence[str], timeout_s: float) -> subprocess.Completed
         _reap_process(proc, force_kill=True)
         raise
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+
+
+def _glib_markup(text: str) -> str:
+    # notify-send bodies and zenity --text pass through g_strcompress before rendering.
+    return html.escape(text, quote=False).replace("\\", "\\\\")
 
 
 def run_hide_dialog(
@@ -113,9 +118,9 @@ def run_hide_dialog(
         f"Hide {finding.owner_label} "
         f"({format_size(finding.rss_kb + finding.swap_kb)}) for:"
     )
-    escaped = html.escape(plain, quote=False)
     if dialog == "kdialog":
         # Wrap in <qt> so Qt parses the escaped text consistently and keeps labels literal.
+        escaped = html.escape(plain, quote=False)
         argv = [
             "kdialog",
             "--title",
@@ -131,7 +136,7 @@ def run_hide_dialog(
             "zenity",
             "--forms",
             "--title=ramCleaner",
-            f"--text={escaped}",
+            f"--text={_glib_markup(plain)}",
             "--add-combo=Hide for",
             "--combo-values=" + "|".join(_HIDE_CHOICES),
             f"--timeout={seconds}",
@@ -246,13 +251,12 @@ def run_details_dialog(
                 label = f"{label} — {reason}"
             argv.extend([str(index), label, "off"])
     else:
-        text = html.escape(joined_lines, quote=False)
         argv = [
             "zenity",
             "--list",
             "--checklist",
             "--title=ramCleaner",
-            f"--text={text}",
+            f"--text={_glib_markup(joined_lines)}",
             "--column=Stop",
             "--column=#",
             "--column=Owner",
@@ -348,8 +352,7 @@ def _format_notification(finding: Finding) -> tuple[str, str]:
     if note:
         text = f"{text}\n{note}"
     # Summary is plain text; Plasma renders the body as markup.
-    body = html.escape(text, quote=False)
-    return summary, body
+    return summary, _glib_markup(text)
 
 
 class NotifySend:
@@ -535,7 +538,7 @@ class NotifySend:
         return answers
 
     def inform(self, summary: str, body: str = "") -> None:
-        argv = [*_BASE_ARGV, "--", summary, html.escape(body, quote=False)]
+        argv = [*_BASE_ARGV, "--", summary, _glib_markup(body)]
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.PIPE, text=True)
         except OSError as exc:

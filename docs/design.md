@@ -273,6 +273,11 @@ These peers are for display only. They never become additional signal targets.
 
 ## Interfaces
 
+`report`, `clean`, `watch` and `ignored` validate the history path before opening the config or
+any state file. The active `config.toml`, history, `ignored.json`, `watch.lock` and the two
+`.corrupt` backup paths must be distinct. The check compares resolved paths (even for missing
+files) and device and inode pairs for existing files. A conflict names both paths and exits 2.
+
 - `ramcleaner report [--top N] [--sort {total,ram,swap,zswap}] [--owner PATTERN] [--growth-history] [--changes] [--details] [--rule {idle-clones,zombie,growth}] [--exit-findings] [--json]` — memory by owner, then the findings. Reads history
   without writing it; `--history-file` overrides the default state path. It also reads `ignored.json`
   beside `--history-file` without writing it and prints `hidden by watch until <local time>` or
@@ -334,7 +339,8 @@ These peers are for display only. They never become additional signal targets.
   `watch` is currently suppressing (`hidden by watch until <local time>; skipped` or `hidden by watch until reboot; skipped`),
   and omits it from the prompt loop; when no findings are left, it prints `Findings: none`.
   Refuses with exit 2 if run as root (real or effective uid 0), if stdin is not a tty, if `--history-file`
-  conflicts with another state file, or if `config.toml` is invalid or unreadable; exits 1 if the process scan fails (`cannot scan processes:`),
+  conflicts with the config or another state file, or if `config.toml` is invalid or unreadable.
+  Exits 1 if the process scan fails (`cannot scan processes:`),
   if `--skip-hidden` has findings to check and cannot read or validate `ignored.json`, if any approved
   stop leaves a survivor or reports an error, or if an `h` answer cannot save its hide, and 0 otherwise.
   Prints the same short-history note
@@ -386,8 +392,8 @@ These peers are for display only. They never become additional signal targets.
   future), and returns that write's status (`0` on success or when another ramCleaner run holds
   `watch.lock` (another `watch`, a `clean` stop or hide, or an `ignored` update), recording no
   scan, `1` when `watch.lock` cannot be opened or locked or `history.json` cannot be
-  written, `2` when `--history-file` conflicts with another state file); it skips finding detection
-  (`--rule` has no effect), other-user scanning, `ignored.json` reads and writes, session,
+  written, `2` when `--history-file` conflicts with the config or another state file). It skips
+  finding detection (`--rule` has no effect), other-user scanning, `ignored.json` reads and writes, session,
   pressure, or memory-usage checks, notifications, and stops so terminal-only `report` and `clean`
   reviews can collect history without waiting on desktop popups. Otherwise it checks all three
   rules by default; pass `--rule` once for each rule to check.
@@ -423,6 +429,10 @@ These peers are for display only. They never become additional signal targets.
   a boot-id entry. Cancelling or closing that dialog records nothing. "Details..." opens one
   `zenity --list --checklist` (or `kdialog --separate-output --checklist`) of every stoppable finding in the run. Other-user warnings appear in
   the dialog text only and are never rows. Ticked rows are stopped the same way as "Stop".
+  After escaping markup, ramCleaner doubles backslashes in `notify-send` bodies and `zenity`
+  `--text` values because GLib's `g_strcompress` decodes them. Notification titles, checklist
+  cells and `kdialog` arguments keep their original backslashes. Both dialog tools' stdout and
+  stderr are decoded as UTF-8 with invalid bytes replaced by `�`.
   The popup body and its checklist row always use counts for peers, even for ten or fewer.
   Service peers appear as `+N other processes in <unit>`. Terminal peers appear as
   `+N other processes in M tabs of <application cgroup> (closing the terminal closes its tabs)`.
@@ -438,10 +448,14 @@ These peers are for display only. They never become additional signal targets.
   "Hide..." and no "Stop", "Later", or "Details...". `other_users_notify = false` sends none.
   Those processes are never stopped.
   Hide and dismissal suppressions apply; closing the popup hides it for `ignore_for_hours`.
-  Watch writes every Hide and dismissal choice of the run to `ignored.json` before it runs any
-  approved stop, since each stop can wait up to `term_timeout`; a shutdown that ends the service
-  mid-stop keeps those suppressions. Stop approvals are never saved. If writing `history.json` or
-  `ignored.json` raises `OSError` (for example on a full, read-only, or over-quota home directory)
+  Watch saves each confirmed Hide immediately, even while other popups are open. Ticking that
+  finding in "Details..." later in the run withdraws its Hide. For a shared job key, the last
+  confirmed Hide on an unticked finding keeps its original expiry or boot ID. If none remains,
+  watch restores the entry from before the run, if any, subject to normal expiry and dismissal
+  rules. Watch saves these changes and dismissals to `ignored.json` before any approved stop,
+  so a shutdown mid-stop keeps the final choices. Stop approvals are never saved.
+  If writing `history.json` or `ignored.json` raises `OSError` (for example on a full, read-only,
+  or over-quota home directory)
   after `watch.lock` is taken, watch prints `cannot record history: <exc>` or
   `cannot save hides: <exc>`, continues with detection, notifications, and approved stops, and
   exits 1; under `watch --record-only`, a failed `history.json` write prints
@@ -468,7 +482,8 @@ These peers are for display only. They never become additional signal targets.
   run, and makes watch exit 1. An explicit Hide choice that is not persisted (that file unreadable,
   or every write of it during the run failing) prints `<owner>: hide not saved, will ask again`
   (`<3>` under the journal) per finding, and watch sends one desktop notice per run,
-  `ramCleaner could not save a hide`, naming those owners; dismissals and saved hides send none.
+  `ramCleaner could not save a hide`, naming those owners. Dismissals, saved hides and hides
+  withdrawn in "Details..." send no such notice or per-finding error.
   An unreadable `history.json` is warned about, then fails the append
   with `cannot record history:` and exit 1. `report`, `clean`, `check` and `ignored` never move a state file, except that `clean`'s `h` answer,
   `ignored --hide-key` and `ignored --clear` keep an unparsable `ignored.json` aside before they rewrite it.

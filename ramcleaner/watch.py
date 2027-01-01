@@ -23,7 +23,7 @@ from ramcleaner.actions import (
     run_approved_stop,
     stop_finding,
 )
-from ramcleaner.config import Config
+from ramcleaner.config import Config, _default_config_path
 from ramcleaner.detect import Finding, _command, _command_limit, detect, format_size
 from ramcleaner.history import (
     HistorySnapshot,
@@ -345,6 +345,7 @@ def _check_state_paths(history_path: Path) -> bool:
     state_dir = history_path.parent
     paths = (
         history_path,
+        _default_config_path(),
         state_dir / f"{history_path.name}.corrupt",
         state_dir / "watch.lock",
         state_dir / "ignored.json",
@@ -548,8 +549,8 @@ def run_watch(
             hides_loaded = False
         needs_save = any(_expired(val, stamp, boot_id) for val in ignored.values())
 
-        # Owner labels of explicit Hide choices that no successful write has persisted yet.
-        unsaved_hides: list[str] = []
+        # Track unsaved choices by finding, since siblings can share a job and owner.
+        unsaved_hides: dict[str, str] = {}
         # Hide table as the last successful write stored it.
         persisted_hides: dict[str, float | dict[str, str]] = {}
 
@@ -622,20 +623,21 @@ def run_watch(
                 return exit_code
 
         info = _journal_prefix(_LOG_INFO)
-        explicit_hide_keys: set[str] = set()
+        final_hides = ignored.copy()
+        hide_choices: list[tuple[Finding, float | dict[str, str] | None]] = []
 
         def record_hide(finding: Finding, choice: str) -> None:
             chosen_at = float(now())
-            explicit_hide_keys.add(finding.ignore_key)
             if choice == _UNTIL_REBOOT:
-                if boot_id is None:
-                    print(f"{info}{finding.owner_label}: no boot id, will ask again")
-                    return
-                ignored[finding.ignore_key] = {"boot_id": boot_id}
+                value = {"boot_id": boot_id} if boot_id is not None else None
             else:
-                ignored[finding.ignore_key] = chosen_at + _HIDE_HOURS[choice] * 3600
+                value = chosen_at + _HIDE_HOURS[choice] * 3600
+            hide_choices.append((finding, value))
+            if value is None:
+                return
+            ignored[finding.ignore_key] = value
             if not save_hides(chosen_at):
-                unsaved_hides.append(finding.owner_label)
+                unsaved_hides[finding.key] = finding.owner_label
 
         try:
             displayed = findings_for_approval(pending, config)
@@ -646,6 +648,22 @@ def run_watch(
             print(f"{_journal_prefix(_LOG_NOTICE)}interrupted while asking, will ask again")
             raise
         answered_at = float(now())
+        # Details can override a Hide already saved while other popups were open.
+        # Replay the remaining choices in confirmation order over the pre-run table.
+        explicit_hide_keys: set[str] = set()
+        for finding, value in hide_choices:
+            if answers.get(finding.key) == "stop":
+                unsaved_hides.pop(finding.key, None)
+                continue
+            explicit_hide_keys.add(finding.ignore_key)
+            if value is None:
+                print(f"{info}{finding.owner_label}: no boot id, will ask again")
+            else:
+                final_hides[finding.ignore_key] = value
+        if final_hides != ignored:
+            ignored = final_hides
+            needs_save = True
+
         # A retry or explicit Hide takes precedence even if a sibling is dismissed first.
         keys_blocking_default_hide = explicit_hide_keys | {
             finding.ignore_key
@@ -704,11 +722,11 @@ def run_watch(
         # Reported after the final write, which retries a failed one, so a hide it saved is not
         # claimed lost.
         if unsaved_hides:
-            for owner in unsaved_hides:
+            for owner in unsaved_hides.values():
                 print(f"{_journal_prefix(_LOG_ERR)}{owner}: hide not saved, will ask again")
             notifier.inform(
                 "ramCleaner could not save a hide",
-                f"{', '.join(dict.fromkeys(unsaved_hides))}: ignored.json cannot be read or "
+                f"{', '.join(dict.fromkeys(unsaved_hides.values()))}: ignored.json cannot be read or "
                 "written; they will be asked again. "
                 "See journalctl --user -u ramcleaner-watch.service",
             )

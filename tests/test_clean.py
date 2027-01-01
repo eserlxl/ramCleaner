@@ -1257,6 +1257,34 @@ class CleanHideTest(unittest.TestCase):
             ],
         )
 
+    def test_history_conflicts_rejected_before_opening_config_or_state(self) -> None:
+        config = self.root / "config" / "ramcleaner" / "config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text("min_clones = 5\n", encoding="utf-8")
+        self.state_dir.mkdir(parents=True)
+        roots = ["--proc-root", str(self.proc_root), "--cgroup-root", str(self.cgroup_root)]
+        for reserved in (config, self.ignored_file, self.state_dir / "watch.lock"):
+            link = self.state_dir / f"alias-{reserved.name}"
+            link.symlink_to(reserved)
+            for command in (
+                ["report"], ["clean"], ["watch"], ["watch", "--record-only"],
+                ["ignored"], ["ignored", "--clear"], ["ignored", "--clear-key", "job"],
+                ["ignored", "--hide-key", "job"],
+            ):
+                for path in (reserved, link):
+                    with (
+                        self.subTest(command=command, history=path),
+                        patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                        patch.object(Path, "open", side_effect=AssertionError("opened a file")),
+                        redirect_stderr(io.StringIO()) as err,
+                    ):
+                        self.assertEqual(main([*roots, *command, "--history-file", str(path)]), 2)
+                        self.assertIn("--history-file", err.getvalue())
+                        self.assertIn(str(path), err.getvalue())
+                        self.assertIn(str(reserved), err.getvalue())
+        self.assertEqual(config.read_bytes(), b"min_clones = 5\n")
+        self.assertFalse((self.state_dir / "watch.lock").exists())
+
     def test_state_writers_reject_history_alias_before_opening_lock(self) -> None:
         self.state_dir.mkdir(parents=True)
         self.ignored_file.write_bytes(b"{broken hides")

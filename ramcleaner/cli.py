@@ -1506,19 +1506,20 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
             return _check_setup(notify=notify)
         return _check_setup(proc_root=args.proc_root, notify=notify)
 
+    if args.history_file is None:
+        args.history_file = default_history_path()
+    history_path = Path(args.history_file)
+    if not _check_state_paths(history_path):
+        return 2
+    state_dir = history_path.parent
+    ignored_path = state_dir / "ignored.json"
+
     if args.command == "ignored":
         if args.hide_key is None and (args.hours is not None or args.until_reboot):
             parser.error("--hours and --until-reboot need --hide-key")
         clearing = args.clear or args.clear_key is not None
         if args.no_wait and not clearing and args.hide_key is None:
             parser.error("--no-wait needs --hide-key, --clear or --clear-key")
-        if args.history_file is None:
-            args.history_file = default_history_path()
-        history_path = Path(args.history_file)
-        state_dir = history_path.parent
-        ignored_path = state_dir / "ignored.json"
-        if (clearing or args.hide_key is not None) and not _check_state_paths(history_path):
-            return 2
         if args.hide_key is not None:
             return _hide_key(parser, args)
         if clearing:
@@ -1590,10 +1591,6 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
             return 2
-        if args.history_file is None:
-            args.history_file = default_history_path()
-        if args.command == "clean" and not _check_state_paths(Path(args.history_file)):
-            return 2
         try:
             config = load_config()
         except (ConfigError, OSError) as exc:
@@ -1663,7 +1660,6 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 or "growth" in args.rules
                 or args.changes
             )
-            ignored_path = Path(args.history_file).parent / "ignored.json"
             if args.exit_findings and findings:
                 try:
                     ignored = read_ignored(ignored_path)
@@ -1756,7 +1752,6 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         findings = _filter_findings_by_owner(findings, args.owners or ())
         ignored = {}
         if args.skip_hidden and findings:
-            ignored_path = Path(args.history_file).parent / "ignored.json"
             try:
                 ignored = read_ignored(ignored_path)
             except (OSError, ValueError) as exc:

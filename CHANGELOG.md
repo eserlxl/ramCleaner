@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a stop rule, the `Send SIGTERM to the N still running?` step of `clean` signals the processes the rule woke or shrank. Before, it skipped them as `no longer an idle clone` or `growth subsided` and exited 0 although they still ran.
 - A stop rule runs with its standard input connected to `/dev/null`, so it cannot read the answers typed for `clean`.
 - After a partial stop, `clean` and `watch` no longer advise a command that would find nothing; they say when the copies that remain are too few or too small to be found again.
+- Popup text and the `zenity` prompts show backslashes literally. Before, `my\x20app` lost its backslash, an octal escape could turn into markup, and some values kept the popup from appearing, so the command shown in an approval could differ from the one that runs.
+- Ticking a job in `Details...` takes back a hide chosen for it in the same run; before, it was stopped and stayed hidden. A byte that is not UTF-8 in a dialog's output no longer ends the run.
+- `report`, `clean`, `watch` and `ignored` refuse a `--history-file` that is the configuration file, `ignored.json` or `watch.lock`. Before, `watch` could replace `config.toml` with the history.
 - A stop rule does not run when every approved process has already exited.
 - A process that replaces its program through the same interpreter starts a new series for `growth` and `report --changes`; the new script no longer inherits the old one's readings. `history.json` records an 8-character digest per process for this (`stack_ids`); files from 0.4.1 still load.
 - A NUL character in `protected`, `protected_commands` or the `command` of `idle_group_limits` and `growth_limits` is an error. Such an entry was accepted before and never matched, so the process it named was not protected.

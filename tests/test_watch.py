@@ -5,10 +5,12 @@ import argparse
 import dataclasses
 import errno
 import fcntl
+import html
 import inspect
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -1693,6 +1695,87 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(run_case(interrupt=False), 0)
         self.assertEqual(load_ignored(self.ignored_file), expected)
 
+    def test_details_stop_retracts_hides_only_for_ticked_rows(self) -> None:
+        first = Finding("first", "growth", "worker", (41,), 1024, 0, "growing", job="shared")
+        sibling = dataclasses.replace(first, key="second", pids=(42,))
+        opener = dataclasses.replace(first, key="details", job="other", pids=(43,))
+        prior = {"shared": {"boot_id": "previously-read"}}
+        for second, selected, initial, expected in (
+            ("later", "1", {}, {}),
+            ("later", "1", prior, prior),  # Boot id unavailable during this scan.
+            ("", "1", {}, {"shared": 1100 + 24 * 3600}),
+            ("hide", "2", {}, {"shared": 1000 + 3600}),
+            ("hide", "1", {}, {"shared": {"boot_id": "boot-fixture"}}),
+            ("hide", "1|2", {}, {}),
+        ):
+            now = Mock(return_value=1000)
+            save_ignored(self.ignored_file, initial, 1000)
+            popups = [_FakePopen([], action) for action in ("hide", second, "details")]
+            choices = iter(("1 hour", "Until reboot"))
+
+            def dialog(argv, timeout_s, choices=choices, now=now, selected=selected):
+                if "--forms" in argv:
+                    return subprocess.CompletedProcess(argv, 0, next(choices), "")
+                now.return_value = 1100
+                return subprocess.CompletedProcess(argv, 0, selected, "")
+
+            def stop(finding, config, expected=expected, **kwargs):
+                self.assertEqual(load_ignored(self.ignored_file), expected)
+                return StopResult(finding.key, "SIGTERM", finding.pids, (), ())
+
+            notifier = NotifySend(dialog_runner=dialog)
+            stopper = Mock(side_effect=stop)
+            with (
+                self.subTest(second=second, selected=selected, initial=initial),
+                patch("ramcleaner.watch.detect", return_value=[first, sibling, opener]),
+                patch("ramcleaner.watch.read_boot_id", return_value=None if initial else "boot-fixture"),
+                patch("ramcleaner.notify.subprocess.Popen", side_effect=popups),
+                patch.object(notifier, "inform"),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                rc = run_watch(self._args(), Config(), notifier=notifier, stopper=stopper, now=now)
+                self.assertEqual(rc, 0)
+                self.assertEqual(
+                    [call.args[0].key for call in stopper.call_args_list],
+                    [(first, sibling)[int(row) - 1].key for row in selected.split("|")],
+                )
+                self.assertEqual(load_ignored(self.ignored_file), expected)
+                if second == "later":
+                    self.assertIn("worker: later, will ask again", out.getvalue())
+
+    def test_unsaved_hide_notice_omits_findings_stopped_in_details(self) -> None:
+        first = Finding("one", "growth", "worker", (41,), 1024, 0, "growing", job="shared")
+        second = dataclasses.replace(first, key="two", owner_label="helper", pids=(42,))
+        opener = dataclasses.replace(first, key="details", job="other", pids=(43,))
+        for selected in ("1", "1|2"):
+            dialog = Mock(side_effect=[
+                subprocess.CompletedProcess([], 0, choice, "")
+                for choice in ("1 hour", "6 hours", selected)
+            ])
+            notifier = NotifySend(dialog_runner=dialog)
+            stopper = _FakeStopper()
+            with (
+                self.subTest(selected=selected),
+                patch("ramcleaner.watch.detect", return_value=[first, second, opener]),
+                patch("ramcleaner.watch.save_ignored", side_effect=OSError("no space")),
+                patch("ramcleaner.notify.subprocess.Popen", side_effect=[
+                    _FakePopen([], action) for action in ("hide", "hide", "details")
+                ]),
+                patch.object(notifier, "inform") as inform,
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(run_watch(self._args(), Config(), notifier=notifier, stopper=stopper), 1)
+                self.assertEqual(len(stopper.calls), len(selected.split("|")))
+                self.assertNotIn("worker: hide not saved", out.getvalue())
+                notices = [body for (title, body), _ in inform.call_args_list if "could not save" in title]
+                if selected == "1":
+                    self.assertIn("helper: hide not saved", out.getvalue())
+                    self.assertEqual(len(notices), 1)
+                    self.assertTrue(notices[0].startswith("helper:"))
+                else:
+                    self.assertNotIn("hide not saved", out.getvalue())
+                    self.assertEqual(notices, [])
+
     def test_explicit_hide_survives_same_job_dismissal(self) -> None:
         # Two zombie parents share one job key. The heavier one is asked first.
         command = ("/bin/bash", ("script.sh",))
@@ -3361,6 +3444,26 @@ class WatchTest(unittest.TestCase):
                 self.assertIn("hide dialog unavailable, will ask again", stdout)
                 self.assertEqual(self.ignored_file.read_bytes(), original)
 
+    def test_record_only_rejects_history_underlying_the_config(self) -> None:
+        config = self.root / "config" / "ramcleaner" / "config.toml"
+        config.parent.mkdir(parents=True)
+        self.state_dir.mkdir(parents=True)
+        self.history_file.write_bytes(b"min_clones = 5\n")
+        args = self._args()
+        args.record_only = True
+        for make_link in (config.symlink_to, config.hardlink_to):
+            with self.subTest(link=make_link.__name__):
+                config.unlink(missing_ok=True)
+                make_link(self.history_file)
+                with (
+                    patch.object(Path, "open", side_effect=AssertionError("opened a file")),
+                    redirect_stderr(io.StringIO()) as err,
+                ):
+                    self.assertEqual(run_watch(args, Config()), 2)
+                self.assertIn(str(self.history_file), err.getvalue())
+                self.assertIn(str(config), err.getvalue())
+                self.assertFalse((self.state_dir / "watch.lock").exists())
+
     def test_history_aliases_rejected_before_state_io(self) -> None:
         args = self._args()
         notifier = _FakeNotifier("later")
@@ -4553,6 +4656,20 @@ class FormatTest(unittest.TestCase):
         )
 
 
+def _g_strcompress(text: str) -> str:
+    """Model GLib's backslash escapes, including octal bytes and unknown escapes."""
+    escapes = {b"b": b"\b", b"f": b"\f", b"n": b"\n", b"r": b"\r", b"t": b"\t", b"v": b"\v"}
+
+    def expand(match: re.Match[bytes]) -> bytes:
+        token = match[1]
+        if token[0] in b"01234567":
+            return bytes([int(token, 8) & 255])
+        return escapes.get(token, token)
+
+    data = re.sub(rb"\\([0-7]{1,3}|.)", expand, text.encode(), flags=re.DOTALL)
+    return data.decode(errors="replace")
+
+
 class NotifySendTest(unittest.TestCase):
     def _finding(self, key: str = "k1", pids: tuple[int, ...] = (10, 11)) -> Finding:
         return Finding(
@@ -4569,6 +4686,41 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(len(proc.communicate_timeouts), 1)
         _assert_positive_timeouts(self, proc.communicate_timeouts)
         self.assertLessEqual(proc.communicate_timeouts[0], 0.2)
+
+    def test_backslashes_survive_popup_and_dialog_rendering(self) -> None:
+        label = r"my\x20app <&> \074b\076 \200 \n \\"
+        reason = f"Stop rule: stop '{label}'"
+        finding = dataclasses.replace(self._finding(), owner_label=label, reason=reason)
+        other = dataclasses.replace(finding, rule="other-user", key="info")
+        with patch("ramcleaner.notify.subprocess.Popen", return_value=_FakePopen([], "later")) as popen:
+            NotifySend().ask([finding], 30)
+            NotifySend().inform(label, reason)
+        ask, inform = [call.args[0] for call in popen.call_args_list]
+        self.assertEqual(ask[-2], f"{label}: 768 MiB in 2 processes")
+        self.assertEqual(inform[-2], label)
+
+        runner = Mock(return_value=subprocess.CompletedProcess([], 1, "", ""))
+        for dialog in ("zenity", "kdialog"):
+            run_hide_dialog(finding, 30, runner, dialog)
+            run_details_dialog([finding, other], 30, runner, dialog)
+        hide, details, kde_hide, kde_details = [call.args[0] for call in runner.call_args_list]
+        self.assertEqual(details[-4], label)
+        self.assertEqual(details[-1], reason)
+        self.assertIn(html.escape(label, quote=False), kde_hide[4])
+        self.assertIn(html.escape(label, quote=False), kde_details[5])
+        self.assertEqual(kde_details[-2], f"{label} (768 MiB, PIDs: 10, 11) — {reason}")
+
+        prompt = f"Select processes to stop\n{label} 768 MiB (another user, information only)"
+        for name, argument, original in (
+            ("ask", ask[-1], f"{reason} (PIDs: 10, 11)"),
+            ("inform", inform[-1], reason),
+            ("hide", hide[3].removeprefix("--text="), f"Hide {label} (768 MiB) for:"),
+            ("details", details[4].removeprefix("--text="), prompt),
+        ):
+            with self.subTest(name=name):
+                markup = _g_strcompress(argument)
+                self.assertNotIn("<", markup)
+                self.assertEqual(html.unescape(markup), original)
 
     def test_rule_scope_precedes_approval(self) -> None:
         config = Config(stop_rules=((r"start\.mjs", "codex app-server daemon stop '<&>\x1b'"),))
@@ -4601,7 +4753,7 @@ class NotifySendTest(unittest.TestCase):
         self.assertEqual(len(stopper.calls), 1)
         argv = popup.call_args_list[0].args[0]
         self.assertIn("--action=stop=Stop", argv)
-        body = argv[-1]
+        body = _g_strcompress(argv[-1])
         row_reason = dialog.call_args.args[0][-1]
         self.assertIn(r"codex app-server daemon stop '&lt;&amp;&gt;\x1b'", body)
         self.assertIn(r"codex app-server daemon stop '<&>\x1b'", row_reason)
@@ -4639,7 +4791,7 @@ class NotifySendTest(unittest.TestCase):
                     NotifySend(dialog_runner=dialog).ask(displayed, 30)
 
                 self.assertEqual(
-                    popup.call_args.args[0][-1],
+                    _g_strcompress(popup.call_args.args[0][-1]),
                     f"{prefix}{popup_label} — {evidence} (PIDs: 4101)",
                 )
                 self.assertEqual(
@@ -5084,6 +5236,15 @@ class NotifySendTest(unittest.TestCase):
         self.assertIsInstance(completed.stdout, str)
         self.assertEqual(completed.stdout, "6 hours\n")
 
+    def test_spawn_dialog_replaces_invalid_utf8_on_both_streams(self) -> None:
+        with patch.dict(os.environ, {"DISPLAY": ":0"}, clear=True):
+            completed = notify_module._spawn_dialog(
+                [sys.executable, "-c", r"import os; os.write(1, b'1|\xff'); os.write(2, b'\xfe!')"],
+                10.0,
+            )
+        self.assertEqual(completed.stdout, "1|\ufffd")
+        self.assertEqual(completed.stderr, "\ufffd!")
+
     def test_spawn_dialog_without_a_display_raises(self) -> None:
         for environment in ({}, {"DISPLAY": "", "WAYLAND_DISPLAY": ""}):
             with (
@@ -5160,7 +5321,7 @@ class NotifySendTest(unittest.TestCase):
         environ["DISPLAY"] = ":0"
         created: list[_FakePopen] = []
 
-        def fake_popen(argv, *, stdout=None, stderr=None, text=None):
+        def fake_popen(argv, *, stdout, stderr, text=None, encoding=None, errors=None):
             proc = _FakePopen(argv, stdout_text="6 hours\n")
             created.append(proc)
             return proc
@@ -5206,7 +5367,7 @@ class NotifySendTest(unittest.TestCase):
     def test_hide_dialog_kills_zenity_when_the_ask_time_runs_out(self) -> None:
         created: list[_FakePopen] = []
 
-        def fake_popen(argv, *, stdout=None, stderr=None, text=None):
+        def fake_popen(argv, *, stdout, stderr, text=None, encoding=None, errors=None):
             self.assertIs(stderr, subprocess.PIPE)
             proc = _FakePopen(argv, expire_on_first_communicate=True)
             created.append(proc)
@@ -5877,7 +6038,7 @@ class NotifySendTest(unittest.TestCase):
     def test_interrupted_dialog_and_inform_kill_and_reap_child(self) -> None:
         created: list[_FakePopen] = []
 
-        def fake_popen(argv, *, stdout=None, stderr=None, text=None):
+        def fake_popen(argv, *, stdout, stderr=None, text=None, encoding=None, errors=None):
             proc = _FakePopen(argv)
             proc.communicate = unittest.mock.Mock(  # type: ignore[method-assign]
                 side_effect=[KeyboardInterrupt(), ("", "")]
@@ -6100,7 +6261,7 @@ class KdialogTest(unittest.TestCase):
         )
         timed_out_procs: list[_FakePopen] = []
 
-        def fake_timeout_spawn(argv, *, stdout=None, stderr=None, text=None):
+        def fake_timeout_spawn(argv, *, stdout, stderr, text=None, encoding=None, errors=None):
             proc = _FakePopen(argv, expire_on_first_communicate=True)
             timed_out_procs.append(proc)
             return proc
