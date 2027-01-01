@@ -88,11 +88,17 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    Workers without a controlling terminal share the value `0`.
    Clone counts and popup approvals distinguish the original argv bytes, even when different
    invalid UTF-8 sequences display as the same replacement character (`�`).
-   Workers that may run a relative script must also share a working directory, because the
-   script or its imports resolve there: for Python, a `-c` or `-m` switch or a relative script
-   operand; for any other executable, whose option grammar is unknown, any relative operand
-   (including every operand after `--`), or a relative node `--require=` or `--import=` path.
-   This applies even to `python -c 'pass'`. Four idle `node server.js` workers started from four
+   Workers whose launcher, script or imports may depend on the working directory must also
+   share that directory. For Python this includes `-c` (even `python -c 'pass'`), `-m` and a
+   relative script operand. A relative launcher path containing a slash counts for every program:
+   `.venv/bin/python /shared/worker.py` can select a different environment in each project.
+   For other executables, any relative operand counts, including those after `--`, and so does an
+   option with an attached `./` or `../` path (`-r./boot`, `--config=./app.toml`) or a relative
+   `-I` folder (`perl -Ilib`). When a program such as npm rewrites its argv into one string
+   (`npm run dev`), the words of that string are checked. For Node.js, values of
+   `--require`, `--import`, `--loader`, `--experimental-loader`, `--eval` and `--print` count as
+   operands whether joined with `=` or supplied separately. For `--import` and the two loader
+   options, a `file:///` URL counts as absolute. Four idle `node server.js` workers started from four
    project directories form four one-member groups. ramCleaner checks the directory's device and
    inode in both samples and skips a worker whose directory no longer matches at stop time.
    A process that directly parents a live worker with the same clone identity in the latest
@@ -100,7 +106,9 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    descendant gains CPU ticks between samples (from its own work or reaped children) or is in
    uninterruptible sleep (state `D`) in either sample.
    Each process in the chain must be live in both samples with the same PID, start ticks, and
-   parent PID. The whole chain must share one owner and controlling terminal in both samples.
+   parent PID. In each sample, a leader in state `Z` with more than one thread counts as live.
+   Its activity can exclude waiting ancestors, but the leader cannot be an idle clone.
+   The whole chain must share one owner and controlling terminal in both samples.
    Only the remaining workers count toward the thresholds and appear in the approval.
    An idle member must be in state `S` or `I` in both samples, with no change in either its own
    CPU ticks or its reaped children's CPU ticks. A group qualifies when at least `min_clones`

@@ -12,6 +12,7 @@ from ramcleaner.config import Config
 from ramcleaner.detect import (
     ProcessChange,
     _is_browser_child,
+    _may_run_relative_script,
     command_key,
     command_label,
     detect,
@@ -223,6 +224,10 @@ class DetectTest(DetectFixture):
             second[4200] = other
             self.assertEqual(self.findings(first=first, second=second), [finding])
 
+        # A live thread group still identifies its supervisor, but its Z leader cannot count.
+        first[4200] = second[4200] = replace(child, state="Z", threads=2)
+        self.assertEqual(self.findings(first=first, second=second), [])
+
     def test_idle_helper_with_cpu_active_child_is_excluded(self) -> None:
         helper = replace(
             self.procs[10], tty_nr=34817, start_ticks=(100000 - 8 * 3600) * 100,
@@ -252,6 +257,24 @@ class DetectTest(DetectFixture):
                 second[child.pid] = replace(active, **change)
                 finding, = self.findings(first=first, second=second)
                 self.assertEqual(finding.pids, (4100, 4101, 4102, 4103, 4104))
+
+    def test_active_threads_of_zombie_leader_spare_waiting_parent(self) -> None:
+        helper = replace(
+            self.procs[10], pid=30, ppid=10, comm="helper", cmdline=(), exe_id=None,
+            state="Z", threads=2,
+        )
+        active = replace(helper, cpu_ticks=helper.cpu_ticks + 1)
+        for before, after, expected in (
+            (replace(helper, state="S"), active, (11, 12, 13, 14)),
+            (helper, active, (11, 12, 13, 14)),
+            (helper, helper, (10, 11, 12, 13, 14)),
+            (helper, replace(active, threads=1), (10, 11, 12, 13, 14)),
+        ):
+            with self.subTest(state=before.state, threads=after.threads, ticks=after.cpu_ticks):
+                finding, = self.findings(
+                    first={**self.procs, 30: before}, second={**self.procs, 30: after},
+                )
+                self.assertEqual(finding.pids, expected)
 
     def test_io_blocked_descendant_spares_idle_helper(self) -> None:
         helper = replace(
@@ -448,17 +471,25 @@ class DetectTest(DetectFixture):
                 findings = self.findings(first=samples, second=samples, config=config)
                 self.assertEqual([finding.pids for finding in findings], expected)
 
-    def test_inline_python_uses_project_cwd(self) -> None:
+    def test_python_uses_project_cwd(self) -> None:
         root = self.cgroup_root.parent
         for project in ("a", "b"):
             (root / project).mkdir()
-        for projects, expected in (
-            (("a", "a", "b", "b"), []),
-            (("a",) * 4, [(10, 11, 12, 13)]),
+        split = ("a", "a", "b", "b")
+        group = [(10, 11, 12, 13)]
+        inline = ("python3", "-c", "import worker")
+        venv = (".venv/bin/python", "/shared/worker.py")
+        for cmdline, projects, expected in (
+            (inline, split, []),
+            (inline, ("a",) * 4, group),
+            (venv, split, []),
+            (venv, ("a",) * 4, group),
+            (("/usr/bin/python", "/shared/worker.py"), split, group),
+            (("python", "/shared/worker.py"), split, group),
         ):
-            with self.subTest(projects=projects):
+            with self.subTest(cmdline=cmdline, projects=projects):
                 proc_root, _ = build_tree(root, [
-                    {"pid": pid, "comm": "python3", "cmdline": ("python3", "-c", "import worker"),
+                    {"pid": pid, "comm": Path(cmdline[0]).name, "cmdline": cmdline,
                      "cwd": root / project, "rss_kb": 512 * 1024}
                     for pid, project in enumerate(projects, 10)
                 ])
@@ -470,25 +501,57 @@ class DetectTest(DetectFixture):
         root = self.cgroup_root.parent
         for project in ("a", "b"):
             (root / project).mkdir()
-        config = Config(min_clones=4, min_group_mb=0)
         split = ("a", "a", "b", "b")
         group = [(10, 11, 12, 13)]
+        url = "file:///shared/register.mjs"
         for preload, projects, expected in (
             (("--require=./preload.cjs",), split, []),
             (("--require", "./preload.cjs"), split, []),
             (("--import=./register.mjs",), split, []),
+            (("--loader=./register.mjs",), split, []),
+            (("--experimental-loader=./register.mjs",), split, []),
             (("--require=./preload.cjs",), ("a",) * 4, group),
+            (("--loader=./register.mjs",), ("a",) * 4, group),
+            (("--experimental-loader=./register.mjs",), ("a",) * 4, group),
             (("--require=/shared/preload.cjs",), split, group),
+            ((f"--import={url}",), split, group),
+            (("--import", url), split, group),
+            ((f"--loader={url}",), split, group),
+            (("--loader", url), split, group),
+            ((f"--experimental-loader={url}",), split, group),
+            (("--experimental-loader", url), split, group),
+            (("--loader", url, "./worker.mjs"), split, []),
+            ((url,), split, []),
         ):
             with self.subTest(preload=preload, projects=projects):
                 proc_root, _ = build_tree(root, [
-                    {"pid": pid, "comm": "node", "cwd": root / project,
+                    {"pid": pid, "comm": "node", "cwd": root / project, "rss_kb": 256 * 1024,
                      "cmdline": ("/usr/bin/node", *preload, "/shared/worker.cjs")}
                     for pid, project in enumerate(projects, 10)
                 ])
                 procs = scan_processes(proc_root)
-                findings = self.findings(first=procs, second=procs, config=config)
+                findings = self.findings(first=procs, second=procs)
                 self.assertEqual([finding.pids for finding in findings], expected)
+
+    def test_attached_relative_paths_and_rewritten_titles_use_project_cwd(self) -> None:
+        for command, relative in (
+            (("npm run dev", "", ""), True),
+            (("npm exec my-worker", ""), True),
+            (("/usr/bin/perl", "-Ilib", "/shared/w.pl"), True),
+            (("/usr/bin/perl", "-I/shared/lib", "/shared/w.pl"), False),
+            (("/usr/bin/ruby", "-r./boot", "/shared/w.rb"), True),
+            (("/usr/bin/java", "--class-path=../classes", "/shared/W.java"), True),
+            (("/usr/bin/node", "--eval=require('job')"), True),
+            (("/usr/bin/node", "--print=require('job')"), True),
+            (("python3.13t", "-mworker"), True),
+            (("python3.13t", "/shared/w.py"), False),
+            (("./node_modules/.bin/esbuild", "--ping"), True),
+            (("/usr/bin/tool", "--path=/a/./b", "--up=/a/../b", "--url=https://x/y"), False),
+            (("/usr/bin/rust-analyzer",), False),
+            ((" ", ""), False),
+        ):
+            with self.subTest(command=command):
+                self.assertIs(_may_run_relative_script(command), relative)
 
     def test_idle_clones_without_cmdline_use_comm(self) -> None:
         procs = {pid: replace(proc, cmdline=()) for pid, proc in self.procs.items()}

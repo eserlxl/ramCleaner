@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- idle-clones no longer merges the workers of different projects when only the launcher, an attached option or a rewritten title depends on the working directory: a relative launcher such as `.venv/bin/python`, `--loader=./x`, `-r./boot`, `perl -Ilib`, `node --eval=...` and `npm run dev` now need one shared directory.
+- A helper whose first thread has ended while its other threads still work is no longer taken for dead, so the parent that waits for it is not reported as idle.
+
 ## [0.4.1] - 2026-12-25
 
 ### Fixed

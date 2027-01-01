@@ -429,6 +429,9 @@ class ActionsTest(unittest.TestCase):
         for cmdline, peer_change, sibling_change in (
             (relative, {"cwd": alias, "comm": "renamed"}, {"cwd": self.root}),
             (relative, {"cwd": alias}, {"cwd": None}),
+            ((".venv/bin/python", "/shared/worker.py"), {}, {"cwd": self.root}),
+            (("node", "--loader=./x", "/shared/worker.js"), {}, {"cwd": self.root}),
+            (("nodejs", "--experimental-loader=./x", "/shared/worker.js"), {}, {"cwd": self.root}),
             (("", "--worker"), {"cwd": None}, {"comm": "job-b"}),
         ):
             with self.subTest(cmdline=cmdline, change=sibling_change):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import time
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -88,9 +89,14 @@ def _command(proc: Proc, *, lossless: bool = False) -> tuple[str, ...]:
 
 
 def _may_run_relative_script(command: tuple[str, ...]) -> bool:
+    if not any(command[1:]) and any(char.isspace() for char in command[0]):
+        command = tuple(command[0].split()) or command  # npm and npx rewrite argv into one string.
+    # Different projects' .venv/bin/python links can point to the same interpreter.
+    if "/" in command[0] and not os.path.isabs(command[0]):
+        return True
     args = iter(command[1:])
     executable = os.path.basename(command[0])
-    if executable.rstrip("0123456789.") in ("python", "pypy"):
+    if re.fullmatch(r"(python|pypy)[0-9.]*t?", executable):
         for arg in args:
             if arg == "--":
                 arg = next(args, "-")
@@ -115,10 +121,21 @@ def _may_run_relative_script(command: tuple[str, ...]) -> bool:
     for arg in args:
         if arg == "--":
             return any(operand and not os.path.isabs(operand) for operand in args)
-        if executable in ("node", "nodejs") and arg.startswith(("--require=", "--import=")):
-            arg = arg.partition("=")[2]
-        elif arg.startswith("-"):
-            continue
+        if arg.startswith("-"):
+            # An attached ./ path, as in -r./boot or --config=./app.toml, or perl's -Ilib.
+            if re.search(r"(?<![/.])\.{1,2}/", arg) or re.match(r"-I[^/]", arg):
+                return True
+            if executable not in ("node", "nodejs"):
+                continue
+            option, sep, value = arg.partition("=")
+            if option in ("--import", "--loader", "--experimental-loader"):
+                arg = value if sep else next(args, "")
+                if arg.startswith("file:///"):
+                    continue
+            elif option in ("--require", "--eval", "--print") and sep:
+                arg = value
+            else:
+                continue
         if arg and not os.path.isabs(arg):
             return True
     return False
@@ -316,19 +333,22 @@ def _idle_clone_findings(
     uptime_s: float,
     clk_tck: int,
 ) -> Iterator[Finding]:
+    def is_dead(proc: Proc) -> bool:
+        # A zombie leader can still have other threads doing work.
+        return proc.state in ("X", "x") or (proc.state == "Z" and proc.threads <= 1)
+
     clone_parents = set()
-    dead_states = ("Z", "X", "x")
     stable_contexts: dict[int, tuple[str, int]] = {}
     active_pids = set()
     candidates = []
     for proc in second.values():
-        if proc.state in dead_states:
+        if is_dead(proc):
             continue
         _, owner_cgroup = resolve_owner(proc.cgroup)
         previous = first.get(proc.pid)
         if (
             previous is not None
-            and previous.state not in dead_states
+            and not is_dead(previous)
             and previous.start_ticks == proc.start_ticks
             and previous.ppid == proc.ppid
             and previous.tty_nr == proc.tty_nr
