@@ -6,6 +6,8 @@ import fcntl
 import io
 import json
 import os
+import signal
+import subprocess
 import tempfile
 import threading
 import time
@@ -450,18 +452,43 @@ class CleanTest(unittest.TestCase):
             )
         self.assertEqual(rc, 1)
         mock_stop.assert_called_once()
-        self.assertIn("14", stdout.getvalue())
+        self.assertIn("Still running: 13, 14.", stdout.getvalue())
+
+    def test_partial_stop_checks_survivors_against_both_clone_limits(self) -> None:
+        # Four survivors hold 1600 MiB including swap. All five originally held 2000 MiB.
+        result = StopResult("idle-clones", "SIGTERM", (10,), (11, 12, 13, 14), ())
+        command = ("bun", "/opt/context-mode/start.mjs")
+        explanation = "The copies that remain are too few or too small for ramcleaner clean to find them again."
+        for config in (
+            Config(min_clones=5),
+            Config(min_group_mb=1601),
+            Config(idle_group_limits=((command, 1601), (("bun",), 1024))),
+        ):
+            with (
+                self.subTest(config=config),
+                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                patch("ramcleaner.cli.load_config", return_value=config),
+                patch("builtins.input", return_value="y"),
+                patch("ramcleaner.cli.stop_finding", return_value=result),
+                redirect_stdout(io.StringIO()) as out,
+                redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main(self._clean_argv()), 1)
+                self.assertIn("Still running: 11, 12, 13, 14.", out.getvalue())
+                self.assertIn(explanation, out.getvalue())
+                self.assertNotIn("--force", out.getvalue())
+                self.assertNotIn("SIGKILL", out.getvalue())
 
     def test_surviving_sigterm_names_force(self) -> None:
         hint = "To send SIGKILL, run ramcleaner clean --force in a terminal."
-        finding = Finding("codex", "idle-clones", "codex owner", (10, 14), 2 * 1024, 0, "idle")
+        config = Config(min_group_mb=1900, idle_group_limits=((("bun",), 1600),))
         for force in (False, True):
             with self.subTest(force=force):
-                result = StopResult(finding.key, "SIGTERM", (10,), (14,), ())
+                result = StopResult("idle-clones", "SIGTERM", (10,), (11, 12, 13, 14), ())
                 stdout = io.StringIO()
                 with (
                     patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
-                    patch("ramcleaner.cli.detect", return_value=[finding]),
+                    patch("ramcleaner.cli.load_config", return_value=config),
                     patch("builtins.input", side_effect=["y"]),
                     patch("ramcleaner.cli.stop_finding", return_value=result) as mock_stop,
                     redirect_stdout(stdout),
@@ -474,8 +501,8 @@ class CleanTest(unittest.TestCase):
                 if force:
                     self.assertNotIn(hint, stdout.getvalue())
                 else:
-                    summary = lines.index(hint) - 1
-                    self.assertIn("Still running: 14.", lines[summary])
+                    self.assertEqual(lines[-1], hint)
+                    self.assertIn("Still running: 11, 12, 13, 14.", lines[-2])
 
     def test_stop_waiting_for_busy_lock_prints_notice(self) -> None:
         notice = (
@@ -628,6 +655,68 @@ class CleanTest(unittest.TestCase):
                     rc = main(self._clean_argv())
                 self.assertEqual(rc, expected_rc)
                 self.assertIn(detail, stdout.getvalue())
+
+    def test_stop_rule_cannot_read_clean_answers(self) -> None:
+        config = Config(stop_rules=(("bun", "fixture-stop"),), term_timeout=0)
+        runner = Mock(return_value=subprocess.CompletedProcess(["fixture-stop"], 0))
+        stopper = partial(
+            stop_finding, pidfd_open=lambda pid: pid, pidfd_ready=lambda fd: False,
+            send_signal=Mock(side_effect=AssertionError("unexpected signal")), close=Mock(),
+            run=runner,
+        )
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("ramcleaner.cli.load_config", return_value=config),
+            patch("builtins.input", side_effect=["y", "n"]) as answers,
+            patch("ramcleaner.cli.stop_finding", stopper),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(main(self._clean_argv()), 1)
+        self.assertEqual(answers.call_count, 2)
+        runner.assert_called_once_with(
+            ["fixture-stop"], stdin=subprocess.DEVNULL, check=False, timeout=60,
+        )
+
+    def test_rule_follow_up_still_targets_awake_or_shrunken_survivors(self) -> None:
+        config = Config(stop_rules=(("bun", "fixture-stop"),), term_timeout=0, min_growth_mb=128)
+        worker = {"pid": 14, "comm": "bun", "cmdline": ("bun", "/opt/context-mode/start.mjs")}
+        history = self.root / "history.json"
+        history.write_text(json.dumps([
+            {"time": time.time() - 400 + index * 100, "boot_id": "boot-fixture",
+             "procs": {"14:100": size * 1024}, "exe_ids": {"14:100": exe_id(self.proc_root, 14)},
+             "zombies": []}
+            for index, size in enumerate((100, 200, 300, 400))
+        ]), encoding="utf-8")
+
+        def run_rule(argv, **kwargs):
+            write_proc(self.proc_root, {**worker, "state": "R", "cpu_ticks": 1, "rss_kb": 1024})
+            return subprocess.CompletedProcess(argv, 0)
+
+        for rule in ("idle-clones", "growth"):
+            with self.subTest(rule=rule):
+                write_proc(self.proc_root, {**worker, "rss_kb": 400 * 1024})
+                runner = Mock(side_effect=run_rule)
+                send = Mock()
+                stopper = partial(
+                    stop_finding, pidfd_open=lambda pid: pid,
+                    pidfd_ready=lambda fd, runner=runner: runner.called and fd != 14,
+                    send_signal=send, close=Mock(), run=runner,
+                )
+                with (
+                    patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                    patch("ramcleaner.cli.load_config", return_value=config),
+                    patch("builtins.input", side_effect=["y", "y"]),
+                    patch("ramcleaner.cli.stop_finding", stopper),
+                    redirect_stdout(io.StringIO()) as out,
+                    redirect_stderr(io.StringIO()),
+                ):
+                    rc = main([*self._clean_argv(), "--rule", rule, "--history-file", str(history)])
+                runner.assert_called_once()
+                self.assertEqual(rc, 1, out.getvalue())
+                send.assert_called_once_with(14, signal.SIGTERM)
+                self.assertIn("Method: SIGTERM. Still running: 14.", out.getvalue())
+                self.assertEqual("too few or too small" in out.getvalue(), rule == "idle-clones")
 
     def test_rule_follow_up_and_later_finding_preserve_stop_error(self) -> None:
         first = Finding("first", "idle-clones", "first owner", (10, 11), 1024, 0, "idle")

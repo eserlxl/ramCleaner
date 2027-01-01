@@ -2354,7 +2354,9 @@ class WatchTest(unittest.TestCase):
                     ])
                     self.assertEqual(watch.result(timeout=5), 0)
                     self.assertEqual(rc, 0)
-                    runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+                    runner.assert_called_once_with(
+                        ["fixture-stop"], stdin=subprocess.DEVNULL, check=False, timeout=60,
+                    )
                     skipped = ", ".join(f"{pid} (gone)" for pid in range(10, 15))
                     self.assertIn(f"Skipped: {skipped}.", out.getvalue())
 
@@ -2393,7 +2395,9 @@ class WatchTest(unittest.TestCase):
                 runner.assert_not_called()
             else:
                 self.assertEqual(rc, 0, out.getvalue())
-                runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+                runner.assert_called_once_with(
+                    ["fixture-stop"], stdin=subprocess.DEVNULL, check=False, timeout=60,
+                )
 
         other = self.root / "other" / "ramcleaner"
         reviewers = (
@@ -2442,7 +2446,9 @@ class WatchTest(unittest.TestCase):
 
         def timer_approval() -> None:
             self.assertEqual(approve(self.root / "timer" / "state").stopped, finding.pids)
-            runner.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+            runner.assert_called_once_with(
+                ["fixture-stop"], stdin=subprocess.DEVNULL, check=False, timeout=60,
+            )
 
         timer = context.Process(target=timer_approval)
         timer.start()
@@ -2500,7 +2506,7 @@ class WatchTest(unittest.TestCase):
                 if still_alive:
                     body_text = (
                         f"{stopped} Still running: 14. Skipped: 16 (protected). {memory} "
-                        "To send SIGKILL, run ramcleaner clean --force in a terminal."
+                        "The copies that remain are too few or too small for ramcleaner clean to find them again."
                     )
                 else:
                     body_text = f"{stopped} {memory}"
@@ -2517,23 +2523,31 @@ class WatchTest(unittest.TestCase):
             "Run ramcleaner clean in a terminal; after the rule it offers SIGTERM "
             "for the processes still running."
         )
+        too_few = "The copies that remain are too few or too small for ramcleaner clean to find them again."
+        # Each copy holds 320 MiB. Four meet the default limit but miss the override by 1 MiB.
+        four = (11, 12, 13, 14)
+        limit = Config(idle_group_limits=((("/usr/bin/bun",), 1281),))
         cases = (
-            ("SIGTERM", (14,), sigkill),
-            ("rule failed: fixture-stop (exit status 1)", (14,), rule),
-            ("SIGTERM", (), None),
-            ("rule: fixture-stop", (), None),
+            ("SIGTERM", four, Config(), sigkill),
+            ("rule failed: fixture-stop (exit status 1)", four, Config(), rule),
+            ("rule: fixture-stop", four, Config(min_clones=5), too_few),
+            ("SIGTERM", four, limit, too_few),
+            ("rule failed: fixture-stop (exit status 1)", four, limit, too_few),
+            ("SIGTERM", (), Config(), None),
+            ("rule: fixture-stop", (), Config(), None),
         )
-        for method, still_alive, expected in cases:
-            with self.subTest(method=method, still_alive=still_alive):
+        for method, still_alive, config, expected in cases:
+            with self.subTest(method=method, still_alive=still_alive, expected=expected):
                 self.ignored_file.unlink(missing_ok=True)
                 self.history_file.unlink(missing_ok=True)
                 notifier = _FakeNotifier("stop")
-                stopper = _FakeStopper(still_alive=still_alive, method=method)
+                stopped = tuple(pid for pid in range(10, 15) if pid not in still_alive)
+                stopper = _FakeStopper(still_alive=still_alive, stopped=stopped, method=method)
                 stdout = io.StringIO()
                 with redirect_stdout(stdout):
                     rc = run_watch(
                         self._args(),
-                        Config(),
+                        config,
                         notifier=notifier,
                         stopper=stopper,
                         now=lambda: 5000.0,
@@ -2548,8 +2562,12 @@ class WatchTest(unittest.TestCase):
                     self.assertNotIn(rule, body)
                     self.assertNotIn("ramcleaner clean", journal[0])
                 else:
+                    self.assertIn("Still running: 11, 12, 13, 14.", body)
                     self.assertTrue(body.endswith(f". {expected}"), body)
                     self.assertTrue(journal[0].endswith(body), journal[0])
+                    if expected == too_few:
+                        self.assertNotIn("Run ramcleaner clean", body)
+                        self.assertNotIn("SIGKILL", body)
 
     def test_stop_action_passes_args_cgroup_root_to_stopper(self) -> None:
         notifier = _FakeNotifier("stop")
@@ -2653,7 +2671,7 @@ class WatchTest(unittest.TestCase):
             f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
             "Still running: 14. At scan time, readings for stopped processes summed to "
             "1.0 GiB resident memory (RSS) and 256 MiB swap. "
-            "To send SIGKILL, run ramcleaner clean --force in a terminal.",
+            "The copies that remain are too few or too small for ramcleaner clean to find them again.",
             lines,
         )
 

@@ -139,9 +139,11 @@ class ActionsTest(unittest.TestCase):
         self,
         argv: list[str],
         *,
+        stdin: int | None = None,
         check: bool = False,
         timeout: int = 60,
     ) -> subprocess.CompletedProcess:
+        self.assertEqual(stdin, subprocess.DEVNULL)
         self.runs.append((argv, check, timeout))
         for pid in self.finding.pids:
             pid_dir = self.proc_root / str(pid)
@@ -257,7 +259,9 @@ class ActionsTest(unittest.TestCase):
             status.write_text(f"Pid:\t{pid}\nNSpid:\t{pid}\n", encoding="ascii")
             allowed = stop_finding(self.finding, config)
             self.assertEqual(allowed.stopped, self.finding.pids)
-            live.fake_run.assert_called_once_with(["fixture-stop"], check=False, timeout=60)
+            live.fake_run.assert_called_once_with(
+                ["fixture-stop"], stdin=subprocess.DEVNULL, check=False, timeout=60,
+            )
 
     def test_namespace_init_is_protected_in_scan_and_stop(self) -> None:
         for child, parent in ((30, 10), (31, 11)):
@@ -567,6 +571,37 @@ class ActionsTest(unittest.TestCase):
             result.skipped, tuple((pid, "no longer an idle clone") for pid in (10, 11, 12)),
         )
         self.assertEqual(result.stopped, (13,))
+        self._assert_stop_partition(result)
+
+    def test_rule_follow_up_allows_activity_but_rechecks_the_approved_workers(self) -> None:
+        worker = {**self.specs[0], "comm": "python3", "cmdline": ("python3", "worker.py")}
+        changes = {
+            10: {"start_ticks": 200},
+            11: {"uid": os.getuid() + 1},
+            12: {"comm": "gnome-shell"},
+            13: {"cgroup": "/other.slice/app.slice/worker-10.service"},
+            14: {"cwd": self.root},
+            15: {"tty_nr": 42},
+            16: {},
+        }
+        for pid in changes:
+            write_proc(self.proc_root, {**worker, "pid": pid})
+        procs = scan_processes(self.proc_root)
+        config = Config(stop_rules=(("worker", "fixture-stop"),), term_timeout=0)
+        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        for pid, change in changes.items():
+            write_proc(self.proc_root, {**worker, "pid": pid, "cpu_ticks": 1, **change})
+
+        self.ignore_sigterm.add(16)
+        result = self.stop(finding, config, use_stop_rules=False, force=True)
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [(16, signal.SIGTERM), (16, signal.SIGKILL)])
+        self.assertEqual(result.stopped, (16,))
+        self.assertEqual(result.skipped, (
+            (10, "pid reused"), (11, "not permitted"), (12, "protected"),
+            (13, "no longer an idle clone"), (14, "no longer an idle clone"),
+            (15, "no longer an idle clone"),
+        ))
         self._assert_stop_partition(result)
 
     def test_protection_is_checked_at_each_signal(self) -> None:
@@ -1442,6 +1477,7 @@ class ActionsTest(unittest.TestCase):
         def run(
             argv: list[str],
             *,
+            stdin: int,
             check: bool = False,
             timeout: int = 60,
         ) -> subprocess.CompletedProcess:
@@ -1554,6 +1590,7 @@ class ActionsTest(unittest.TestCase):
         def run(
             argv: list[str],
             *,
+            stdin: int,
             check: bool = False,
             timeout: int = 60,
         ) -> subprocess.CompletedProcess:
@@ -1610,6 +1647,7 @@ class ActionsTest(unittest.TestCase):
         def run(
             argv: list[str],
             *,
+            stdin: int,
             check: bool = False,
             timeout: int = 60,
         ) -> subprocess.CompletedProcess:

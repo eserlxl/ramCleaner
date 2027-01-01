@@ -1857,7 +1857,9 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                                 on_wait=_print_stop_wait,
                             )
                             print(format_stop_result(result, finding))
-                    next_step = stop_next_step(result, force=args.force, offers_follow_up=True)
+                    next_step = stop_next_step(
+                        result, finding, config, force=args.force, offers_follow_up=True,
+                    )
                     if next_step is not None:
                         print(next_step)
                     if result.still_alive or result.errors:

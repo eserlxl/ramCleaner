@@ -602,7 +602,7 @@ class IdleCloneDocsTest(unittest.TestCase):
         guide = (REPO_ROOT / "docs" / "configuration.md").read_text(encoding="utf-8")
         rows = [line for line in guide.splitlines() if line.startswith("| `min_clones`")]
         self.assertEqual(len(rows), 1, "expected one min_clones table row")
-        # detect.py keys idle clones on tty_nr and, for a relative script, cwd_id.
+        # detect.py keys idle clones on tty_nr and cwd_id.
         for phrase in ("terminal", "working directory"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rows[0])

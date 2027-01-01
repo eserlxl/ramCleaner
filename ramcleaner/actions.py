@@ -353,6 +353,11 @@ def stop_finding(
     sleep: Callable[[float], None] = time.sleep,
     monotonic: Callable[[], float] = time.monotonic,
 ) -> StopResult:
+    """Stop the approved targets. Only clean's follow-up sets use_stop_rules=False.
+
+    The rule may have woken a worker or freed memory, so only the first step
+    requires continued idleness or growth. Both steps recheck the target.
+    """
     root = Path(proc_root)
     cgroup_root = Path(cgroup_root)
     # A live stop needs identity and protection data from the caller's namespace.
@@ -433,7 +438,7 @@ def stop_finding(
             return reason, ()
         if finding.rule == "idle-clones":
             if sig in (None, signal.SIGTERM) and (
-                not remained_idle(scanned, current)
+                (use_stop_rules and not remained_idle(scanned, current))
                 or current.tty_nr != scanned.tty_nr
                 or _command(current, lossless=True) != _command(scanned, lossless=True)
             ):
@@ -517,7 +522,10 @@ def stop_finding(
                 skipped.append((pid, reason))
                 continue
             assert current is not None
-            if finding.rule == "growth" and not is_growing(current, finding.samples, config):
+            if (
+                use_stop_rules and finding.rule == "growth"
+                and not is_growing(current, finding.samples, config)
+            ):
                 close(pidfds.pop(pid))
                 skipped.append((pid, "growth subsided"))
                 continue
@@ -570,7 +578,9 @@ def stop_finding(
         if matched_command is not None:
             method = f"rule: {matched_command}"
             try:
-                completed = run(shlex.split(matched_command), check=False, timeout=60)
+                completed = run(
+                    shlex.split(matched_command), stdin=subprocess.DEVNULL, check=False, timeout=60,
+                )
                 if completed.returncode != 0:
                     method = f"rule failed: {matched_command} (exit status {completed.returncode})"
             except (OSError, ValueError, subprocess.SubprocessError) as exc:

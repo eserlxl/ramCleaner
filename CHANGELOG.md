@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A helper whose first thread has ended while its other threads still work is no longer taken for dead, so the parent that waits for it is not reported as idle.
 - Every rule compares a target's owner with the scan before a stop rule and before each signal. A growth target or zombie parent that moved to another application is skipped as `owner changed`.
 - `clean --force` checks the working directory of an idle copy again before SIGKILL, so a worker that moved to another project after SIGTERM is not killed.
+- After a stop rule, the `Send SIGTERM to the N still running?` step of `clean` signals the processes the rule woke or shrank. Before, it skipped them as `no longer an idle clone` or `growth subsided` and exited 0 although they still ran.
+- A stop rule runs with its standard input connected to `/dev/null`, so it cannot read the answers typed for `clean`.
+- After a partial stop, `clean` and `watch` no longer advise a command that would find nothing; they say when the copies that remain are too few or too small to be found again.
 - A stop rule does not run when every approved process has already exited.
 - A process that replaces its program through the same interpreter starts a new series for `growth` and `report --changes`; the new script no longer inherits the old one's readings. `history.json` records an 8-character digest per process for this (`stack_ids`); files from 0.4.1 still load.
 - A NUL character in `protected`, `protected_commands` or the `command` of `idle_group_limits` and `growth_limits` is an error. Such an entry was accepted before and never matched, so the process it named was not protected.

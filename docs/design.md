@@ -201,14 +201,15 @@ These peers are for display only. They never become additional signal targets.
 
 - A **stop rule** in the config maps a regex pattern (matched with `re.search` against
   `" ".join(cmdline)`) to a graceful command, for example the Codex daemon's
-  `codex app-server daemon stop`. Rules run first (split with `shlex.split`, never a shell,
-  60 s timeout) without sending a signal. Rule survivors never get `SIGKILL`, even under
-  `--force`. In `clean` only, when a rule (succeeded or failed) leaves pids running, one extra
-  prompt `Send SIGTERM to the N still running? [y/N] ` (under `--force`: `Send SIGTERM, then SIGKILL
-  after <term_timeout> s, to the N still running? [y/N] `) offers the SIGTERM path below for exactly
-  those survivors (`stop_finding(..., use_stop_rules=False)` on the finding with `pids` replaced),
-  with the same pidfd re-verification and `SIGKILL` only under `--force`; anything but `y`/`yes`
-  sends nothing. `watch` never falls back from a rule.
+  `codex app-server daemon stop`. Both kinds of rule run first (split with `shlex.split`, never a
+  shell, 60 s timeout) with standard input connected to `/dev/null`. At this step ramCleaner
+  sends no signals, even under `--force`. In `clean` only, when a successful or failed rule
+  leaves PIDs running, one extra prompt `Send SIGTERM to the N still running? [y/N] `
+  (under `--force`, `Send SIGTERM, then SIGKILL after <term_timeout> s, to the N still running? [y/N] `)
+  offers the SIGTERM path below for exactly those survivors. `clean` calls
+  `stop_finding(..., use_stop_rules=False)` with the surviving `pids`, repeats pidfd verification
+  and sends `SIGKILL` only under `--force`. Anything but `y`/`yes` sends nothing. `watch` never
+  falls back from a rule.
 - An **owner stop rule** (`owner_stop_rules`) maps an owner name to a graceful command such as
   `systemctl --user stop indexer.service` or `flatpak kill org.example.App`. Owner rules are
   tried after regex rules. All targets must share one resolved owner cgroup path. Every component
@@ -253,16 +254,22 @@ These peers are for display only. They never become additional signal targets.
   last check and the action. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
   skipped.
-- For every idle clone, the working directory's device and inode must still match the scan
-  before a stop rule, before `SIGTERM` and before `SIGKILL`. Before a stop rule or `SIGTERM`,
-  ramCleaner also checks the controlling terminal, command, sleeping state and both CPU counters.
-  A worker may wake up and use CPU handling `SIGTERM`. A failed clone check skips the worker
-  as `no longer an idle clone`.
+- For idle clones, ramCleaner checks the controlling terminal and command before a stop rule
+  and before `SIGTERM`. The working directory's device and inode must match the scan before a
+  rule and before each signal. A failed clone check skips the worker as `no longer an idle clone`.
+- Only the first step of an approved stop requires an idle clone to remain asleep with unchanged
+  CPU counters or a growth target to still meet its growth limit. A rule can wake workers or
+  release memory. The approved `SIGTERM` follow-up and any `SIGKILL` escalation still check
+  identity, UID, protection, owner and, for idle clones, the working directory.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
   sums the resident set size (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
   `StopResult.stopped`. Several processes can count the same shared page in their RSS, so this sum
   can exceed the RAM freed. When no target exited, including a reap-only `SIGCHLD` result, the
   summary omits the memory sentence.
+- After a partial idle-clone stop, `clean` and `watch` compare the survivors' count and scan-time
+  RSS + swap with `min_clones` and the command's effective `min_group_mb`. Below either limit
+  they list the surviving PIDs and explain that the copies are too few or too small for another `clean` scan
+  to find them. These limits never restrict `clean`'s follow-up within the same approval.
 
 ## Interfaces
 

@@ -106,6 +106,8 @@ Every component **above** the owner must be a `.slice` or the caller's own `user
 
 For both kinds of stop rule, ramCleaner verifies the targets after approval and skips the command if a member cannot be verified. Just before running the command, it polls the open pidfds and excludes exited members as `gone`. At least one target must remain and the remaining targets must still select the approved command.
 
+Both kinds of command run with standard input connected to `/dev/null`, so they cannot consume answers typed for `clean`. Choose a command that can run without reading a reply.
+
 ## Example: stopping the Codex `app-server` daemon cleanly
 
 When the Codex `app-server` daemon leaves idle `context-mode` MCP helper processes (`bun .../context-mode/.../start.mjs`) running in a terminal tab, stopping the daemon cleanly with its own stop command closes the helpers without sending raw signals to individual child PIDs:

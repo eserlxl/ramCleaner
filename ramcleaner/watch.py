@@ -24,7 +24,7 @@ from ramcleaner.actions import (
     stop_finding,
 )
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding, detect, format_size
+from ramcleaner.detect import Finding, _command, _command_limit, detect, format_size
 from ramcleaner.history import (
     HistorySnapshot,
     append_scan,
@@ -83,10 +83,20 @@ def format_stop_result(result: StopResult, finding: Finding | None = None) -> st
     return " ".join(parts)
 
 
-def stop_next_step(result: StopResult, *, force: bool, offers_follow_up: bool) -> str | None:
-    """Name the terminal command that can finish a stop that left processes running."""
+def stop_next_step(
+    result: StopResult, finding: Finding, config: Config, *, force: bool, offers_follow_up: bool,
+) -> str | None:
+    """Suggest a next step only if the survivors could qualify on their own."""
     if not result.still_alive:
         return None
+    if finding.rule == "idle-clones":
+        alive = set(result.still_alive)
+        survivors = [proc for proc in finding.procs if proc.pid in alive]
+        total_kb = sum(proc.rss_kb + proc.swap_kb for proc in survivors)
+        if len(survivors) < config.min_clones or total_kb < _command_limit(
+            config.idle_group_limits, _command(survivors[0]), config.min_group_mb,
+        ) * 1024:
+            return "The copies that remain are too few or too small for ramcleaner clean to find them again."
     if result.method.startswith("rule"):
         # clean already asks whether to send SIGTERM after a rule; watch cannot.
         if offers_follow_up:
@@ -723,7 +733,7 @@ def run_watch(
             failed = bool(result.still_alive or result.errors)
             level = _LOG_ERR if failed or result.method.startswith("rule failed") else _LOG_INFO
             body = format_stop_result(result, finding)
-            next_step = stop_next_step(result, force=False, offers_follow_up=False)
+            next_step = stop_next_step(result, finding, config, force=False, offers_follow_up=False)
             if next_step is not None:
                 body = f"{body} {next_step}"
             print(f"{_journal_prefix(level)}{finding.owner_label}: {body}")
