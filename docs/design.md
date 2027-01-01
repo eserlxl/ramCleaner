@@ -22,7 +22,8 @@ All input is read from `/proc` and `/sys/fs/cgroup`. The roots are parameters (`
 
 Per process: pid, ppid, state (`/proc/PID/stat`), comm, cmdline, uid, `VmRSS`, `VmSwap`
 (`/proc/PID/status`), cumulative CPU ticks for the process (`utime + stime`) and its reaped children
-(`cutime + cstime`), start time, and the cgroup path (`/proc/PID/cgroup`, the v2 `0::` line).
+(`cutime + cstime`), start time, a digest of the initial stack address (`startstack`, field 28 of
+`/proc/PID/stat`) when readable, and the cgroup path (`/proc/PID/cgroup`, the v2 `0::` line).
 Processes that vanish mid-scan are skipped, never an error.
 
 Per cgroup: the `anon` line of `memory.stat`, `memory.swap.current`, and `memory.zswap.current` (0
@@ -146,6 +147,12 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    persistence use only history entries whose boot ID matches the one read from
    `/proc/sys/kernel/random/boot_id`. If that ID is unavailable, only the idle-clones rule can
    produce findings.
+   Growth and `--changes` walk back through readings for the same PID and start ticks. A missing
+   or changed executable identity ends the series. So does a stack digest that differs from the
+   newest known one. This can detect an `exec` through the same interpreter even when the executable
+   file stays the same. Rewriting the process title leaves the stack digest unchanged. A zero or
+   unreadable `startstack` and older records without a digest count as unknown. Those readings
+   stay in the series without hiding a difference between known digests.
    Hide decisions follow the job, not the process: idle-clones, zombie and growth
    suppression keys are `<rule>:(<executable>, (<arguments>...))`, built from the full executable
    path (`cmdline[0]`, or `comm` when `cmdline` is empty or its first word is blank) and the full
@@ -265,8 +272,8 @@ Stopping is per finding and only after approval.
   descending then PID ascending (`  <pid>  <rss> RSS  <swap> swap  <state>  <escaped command>`).
   `--growth-history` prints the RSS + swap samples used by each growth finding. `--changes` scans all live
   user processes (including protected processes and browser children, skipping only processes with no `exe_id`)
-  against same-boot history within `history_hours` up to now using the same `exe_id`-validated sample series
-  as `growth` (so `exec` resets the baseline), keeps every process with at least one matched recorded sample
+  against same-boot history within `history_hours` up to now using the same sample series as `growth`.
+  It keeps every process with at least one matched recorded sample
   and `delta_kb > 0` (tolerating dips, single-scan baselines, and sub-`min_growth_mb` increases), sorts by
   `(-delta_kb, -current_kb, pid)`, filters by `--owner` before slicing to `--top`, and prints a
   `Changes (last <history_hours> h):` section (or `...: none`) before `Findings:` in text mode. Changes are

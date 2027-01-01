@@ -38,9 +38,15 @@ class Proc:
     innermost_pid: int | None = None
     tty_nr: int = 0
     child_cpu_ticks: int = 0  # cutime + cstime for reaped children
+    stack_id: str | None = None
 
 
 def _parse_stat(text: str) -> tuple[int, str, str, int, int, int, int, int]:
+    # Stop and reap checks unpack eight fields with start_ticks last.
+    return _parse_stat_with_stack(text)[:-1]
+
+
+def _parse_stat_with_stack(text: str) -> tuple[int, str, str, int, int, int, int, int, int]:
     # comm may contain spaces or parentheses, so split on first '(' and last ')'.
     lparen = text.index("(")
     rparen = text.rindex(")")
@@ -53,7 +59,11 @@ def _parse_stat(text: str) -> tuple[int, str, str, int, int, int, int, int]:
     cpu_ticks = int(rest[11]) + int(rest[12])
     child_cpu_ticks = int(rest[13]) + int(rest[14])
     start_ticks = int(rest[19])
-    return pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks
+    try:
+        startstack = int(rest[25])  # Field 28 is zero when access is denied.
+    except (IndexError, ValueError):
+        startstack = 0
+    return pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks, startstack
 
 
 def _parse_status(text: str) -> tuple[int | None, int, int, int | None, int]:
@@ -169,8 +179,9 @@ def scan_processes(
                 "stat", encoding="utf-8", errors="surrogateescape", newline="", opener=opener,
             ) as stat:
                 (
-                    pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks,
-                ) = _parse_stat(stat.read())
+                    pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks,
+                    start_ticks, startstack,
+                ) = _parse_stat_with_stack(stat.read())
             with open("cmdline", "rb", opener=opener) as cmdline_file:
                 cmdline, cmdline_bytes = _parse_cmdline(cmdline_file.read())
         except OSError as exc:
@@ -187,6 +198,10 @@ def scan_processes(
         comm, comm_bytes = _parse_comm(comm)
         if exe_id is None:
             exe_id = _fallback_exe_id(comm_bytes, cmdline_bytes, state)
+        # Keep the stack address itself out of history.
+        stack_id = None
+        if startstack > 0:
+            stack_id = hashlib.blake2b(str(startstack).encode("ascii"), digest_size=4).hexdigest()
         procs[pid] = Proc(
             pid=pid,
             ppid=ppid,
@@ -205,6 +220,7 @@ def scan_processes(
             innermost_pid=innermost_pid,
             threads=threads,
             exe_id=exe_id,
+            stack_id=stack_id,
             cwd_id=cwd_id,
         )
     return (procs, others) if all_users else procs

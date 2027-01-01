@@ -422,6 +422,10 @@ def _record_scan(
             f"{proc.pid}:{proc.start_ticks}": proc.exe_id
             for proc in procs.values() if proc.exe_id is not None
         },
+        "stack_ids": {
+            f"{proc.pid}:{proc.start_ticks}": proc.stack_id
+            for proc in procs.values() if proc.stack_id is not None
+        },
         "zombies": sorted(zombie_parents),
         "zombie_parents": {
             child: f"{parent.pid}:{parent.start_ticks}"

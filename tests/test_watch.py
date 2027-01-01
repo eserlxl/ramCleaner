@@ -904,6 +904,53 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["zombies"], ["30:200"])
         self.assertEqual(history[0]["zombie_parents"], {})
 
+    def test_same_interpreter_exec_and_title_rewrite(self) -> None:
+        job = {
+            "pid": 42, "comm": "python3", "cmdline": ("python3", "old.py"),
+            "startstack": 140737488340000,
+        }
+        args = self._args()
+        args.record_only = True
+        for stamp, mb in enumerate((100, 200, 300, 612), 1):
+            write_proc(self.proc_root, {**job, "rss_kb": mb * 1024})
+            self.assertEqual(run_watch(args, Config(), now=lambda stamp=stamp: stamp), 0)
+
+        for change, expected in (
+            ({"cmdline": ("python3", "new.py"), "startstack": 140737488342000}, []),
+            ({"startstack": 140737488342000}, []),
+            ({"comm": "pool ) worker", "cmdline": ("pool worker: busy", "")}, [42]),
+            ({"startstack": 0}, [42]),
+        ):
+            with self.subTest(change=change):
+                write_proc(self.proc_root, {**job, **change, "rss_kb": 700 * 1024})
+                with (
+                    patch("ramcleaner.cli.time.time", return_value=5),
+                    redirect_stdout(io.StringIO()) as out,
+                ):
+                    rc = main([
+                        "report", "--rule", "growth", "--changes", "--json",
+                        "--proc-root", str(self.proc_root), "--cgroup-root", str(self.cgroup_root),
+                        "--history-file", str(self.history_file),
+                    ])
+                self.assertEqual(rc, 0)
+                report = json.loads(out.getvalue())
+                findings = [f["pids"][0] for f in report["findings"]]
+                changes = [c["pid"] for c in report["changes"]]
+                self.assertEqual((findings, changes), (expected, expected))
+
+    def test_history_records_only_readable_stack_ids(self) -> None:
+        write_proc(self.proc_root, {"pid": 10, "comm": "a ) b", "startstack": 140737488340000})
+        write_proc(self.proc_root, {"pid": 11, "startstack": "bad"})
+        stat = self.proc_root / "12/stat"
+        stat.write_text(" ".join(stat.read_text(encoding="utf-8").split()[:22]), encoding="utf-8")
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(self._args(), Config(), notifier=_FakeNotifier("later"))
+        self.assertEqual(rc, 0)
+        entry, = load_history(self.history_file)
+        self.assertLessEqual({"10:100", "11:100", "12:100", "13:100"}, entry["procs"].keys())
+        self.assertEqual(set(entry.get("stack_ids", {})), {"10:100"})
+        self.assertNotIn("140737488340000", self.history_file.read_text(encoding="utf-8"))
+
     def test_watch_reads_history_once(self) -> None:
         self.state_dir.mkdir(parents=True)
         kept = self.state_dir / "history.json.corrupt"

@@ -1024,6 +1024,24 @@ class DetectTest(DetectFixture):
         unknown = replace(proc, exe_id=None)
         self.assertEqual(self.findings(second={10: unknown}, history=fresh), [])
 
+    def test_growth_keeps_legacy_scans_until_a_known_stack_change(self) -> None:
+        proc_root = self.cgroup_root.parent / "proc"
+        write_proc(proc_root, {"pid": 10, "startstack": 8192, "rss_kb": 700 * 1024})
+        live = {10: scan_processes(proc_root)[10]}
+        path = proc_root.parent / "history.json"
+        legacy = self.growth_history()
+        write_json_atomic(path, legacy)
+        loaded = load_history(path)
+        self.assertEqual(loaded, legacy)
+        finding, = self.findings(second=live, history=loaded)
+        samples = tuple((e["time"], e["procs"]["10:100"]) for e in legacy)
+        self.assertEqual(finding.samples, (*samples, (1000000, 700 * 1024)))
+
+        # Unknown readings still count, but cannot hide a known change farther back.
+        prior = {**legacy[0], "time": 999500, "stack_ids": {"10:100": "a" * 8}}
+        self.assertEqual(self.findings(second=live, history=[prior, *legacy]), [finding])
+        self.assertEqual(self.findings(second=live, history=[prior, *legacy[1:]]), [])
+
     def test_growth_finding_carries_its_samples(self) -> None:
         proc = replace(self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024)
         recorded = self.growth_history()
@@ -1665,6 +1683,17 @@ class MemoryChangesTest(DetectFixture):
             ),
             [],
         )
+
+    def test_changes_respect_recorded_exec_when_live_stack_is_unknown(self) -> None:
+        history = self.growth_history((50, 100, 130, 150))
+        history[0]["stack_ids"] = {"10:100": "a" * 8}
+        history[2]["stack_ids"] = {"10:100": "b" * 8}
+        change, = memory_changes(
+            {10: self.procs[10]}, Config(), history, self.NOW, boot_id="boot-fixture",
+        )
+        self.assertEqual(change.start_kb, 100 * 1024)
+        self.assertEqual(change.first_time, history[1]["time"])
+        self.assertEqual(change.scans, 4)
 
     def test_dip_tolerance_keeps_non_monotonic_net_increases(self) -> None:
         proc = replace(self.procs[10], rss_kb=200 * 1024, swap_kb=0)

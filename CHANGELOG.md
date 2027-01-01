@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every rule compares a target's owner with the scan before a stop rule and before each signal. A growth target or zombie parent that moved to another application is skipped as `owner changed`.
 - `clean --force` checks the working directory of a relative script again before SIGKILL, so a worker that moved to another project after SIGTERM is not killed.
 - A stop rule does not run when every approved process has already exited.
+- A process that replaces its program through the same interpreter starts a new series for `growth` and `report --changes`; the new script no longer inherits the old one's readings. `history.json` records an 8-character digest per process for this (`stack_ids`); files from 0.4.1 still load.
 
 ### Changed
 

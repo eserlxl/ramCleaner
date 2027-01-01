@@ -510,12 +510,18 @@ def _recorded_samples(proc: Proc, recent: Sequence[dict]) -> list[tuple[float, i
     if proc.exe_id is None:
         return []
     identity = f"{proc.pid}:{proc.start_ticks}"
+    stack_id = proc.stack_id
     recorded: list[tuple[float, int]] = []
     for entry in reversed(recent):
         if identity not in entry["procs"]:
             continue
-        # An exec or an unidentified sample ends this executable's run.
         if entry.get("exe_ids", {}).get(identity) != proc.exe_id:
+            break
+        # An exec can reuse the interpreter. Compare the newest known stack across gaps.
+        previous_stack = entry.get("stack_ids", {}).get(identity)
+        if stack_id is None:
+            stack_id = previous_stack
+        elif previous_stack is not None and previous_stack != stack_id:
             break
         recorded.append((entry["time"], entry["procs"][identity]))
     recorded.reverse()
