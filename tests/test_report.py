@@ -416,6 +416,44 @@ class ReportTest(unittest.TestCase):
             for script in ("export.py", "index.py", r"daily\x1b.py")
         ])
 
+    def test_growth_reports_only_continuing_increases_but_changes_keeps_the_window(self) -> None:
+        sizes = {
+            10: [100] + [700] * 94,
+            11: [100, *range(1000, 970, -1)],
+            12: [310, *range(306, 1007, 100)],
+            13: [100, 300, 500, 700, 900],
+        }
+        root, cgroups = build_tree(self.root, [
+            {"pid": pid, "rss_kb": series[-1] * 1024} for pid, series in sizes.items()
+        ])
+        now = 1_700_000_000
+        entries = []
+        executable = exe_id(root, 10)  # All four fixture processes use the same executable.
+        for offset in range(len(sizes[10]) - 1, 0, -1):
+            procs = {f"{pid}:100": series[-offset - 1] * 1024
+                     for pid, series in sizes.items() if offset < len(series)}
+            entries.append({
+                "time": now - offset * 900, "boot_id": "boot-fixture", "zombies": [],
+                "procs": procs, "exe_ids": dict.fromkeys(procs, executable),
+            })
+        self.history.parent.mkdir(parents=True)
+        self.history.write_text(json.dumps(entries), encoding="utf-8")
+        with patch("ramcleaner.cli.time.time", return_value=now), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main([
+                "report", "--rule", "growth", "--changes", "--json",
+                "--proc-root", str(root), "--cgroup-root", str(cgroups),
+            ]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(
+            {item["pids"][0]: [sample["kb"] // 1024 for sample in item["samples"]]
+             for item in report["findings"]},
+            {12: sizes[12][1:], 13: sizes[13]},
+        )
+        self.assertEqual(
+            {item["pid"]: (item["delta_kb"], item["scans"]) for item in report["changes"]},
+            {pid: ((series[-1] - series[0]) * 1024, len(series)) for pid, series in sizes.items()},
+        )
+
     def test_report_growth_history_prints_samples(self) -> None:
         proc_root, cgroup_root = build_tree(
             self.root,
@@ -430,6 +468,7 @@ class ReportTest(unittest.TestCase):
             for index, size in enumerate((100, 200, 300, 612))
         ]
         entries = [
+            {**recorded[0], "time": now - 500, "procs": {"10:100": 200 * 1024}},
             {"time": now - 250, "procs": {"11:100": 9 * 1024}, "zombies": [],
              "boot_id": "boot-fixture"},
             recorded[3], recorded[0], recorded[2], recorded[1],
@@ -953,7 +992,7 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(rows[0].startswith("foo"))
         self.assertNotIn("VmRSS", rows[0])
         self.assertTrue(rows[1].startswith("bar"))
-        self.assertTrue(rows[1].endswith("  (VmRSS: cgroup memory unreadable)"))
+        self.assertTrue(rows[1].endswith("  (process sum: cgroup memory unreadable)"))
 
     def test_report_marks_ram_estimate_and_vmrss_in_mixed_hierarchy(self) -> None:
         parent = (
@@ -995,7 +1034,7 @@ class ReportTest(unittest.TestCase):
                 ),
                 (
                     "org.kde.konsole tab 20 bash (pid 20) 500 MiB RAM 250 MiB swap "
-                    "(VmRSS: cgroup memory unreadable)"
+                    "(process sum: cgroup memory unreadable)"
                 ),
                 "org.kde.konsole tab 21 agent (pid 21) 300 MiB RAM 150 MiB swap 60 MiB in zswap",
             ],
@@ -1269,7 +1308,7 @@ class ReportTest(unittest.TestCase):
                 lines = stdout.getvalue().splitlines()
                 self.assertEqual(
                     " ".join(lines[1].split()),
-                    "shared.service mine (pid 10) 1 MiB RAM 0 KiB swap (VmRSS: mixed-user cgroup)",
+                    "shared.service mine (pid 10) 1 MiB RAM 0 KiB swap (process sum: mixed-user cgroup)",
                 )
                 if other_mb == 900:
                     self.assertEqual(lines[2], "Other users (information only):")

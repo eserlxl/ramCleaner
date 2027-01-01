@@ -264,7 +264,7 @@ class ProcscanTest(unittest.TestCase):
                     pid_dir: Path = pid_dir,
                     replacement: Path = replacement,
                     proc_root: Path = proc_root,
-                ) -> tuple[int | None, int, int, int | None, int]:
+                ) -> tuple[int | None, int, int, bool, int | None, int]:
                     pid_dir.rename(proc_root / "retired")
                     replacement.rename(pid_dir)
                     return _parse_status(text)
@@ -275,6 +275,27 @@ class ProcscanTest(unittest.TestCase):
                 after = scan_processes(proc_root, uid=1000)
                 self.assertNotEqual(before, after)
                 self.assertIn(during, (before, after, {}))
+
+    def test_rss_anon_including_zero_takes_precedence_over_vmrss(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _ = build_tree(tmp, [
+                {"pid": 10, "uid": 1000, "rss_kb": 900, "rss_anon_kb": 100, "swap_kb": 7},
+                {"pid": 11, "uid": 1000, "rss_kb": None, "rss_anon_kb": 0},
+                {"pid": 12, "uid": 1000, "rss_kb": 800},
+                {"pid": 13, "uid": 1001, "rss_kb": 700, "rss_anon_kb": 200, "swap_kb": 3},
+            ])
+            # Field order must not turn a zero anonymous reading into a fallback.
+            with (root / "11/status").open("a", encoding="utf-8") as status:
+                status.write("VmRSS:\t900 kB\n")
+            own, others = scan_processes(root, uid=1000, all_users=True)
+            self.assertEqual((own[10].rss_kb, own[10].swap_kb), (100, 7))
+            self.assertEqual(own[11].rss_kb, 0)
+            self.assertEqual(own[12].rss_kb, 800)
+            self.assertEqual((others[13].rss_kb, others[13].swap_kb), (200, 3))
+
+            status = root / "10/status"
+            status.write_bytes(status.read_bytes().replace(b"900 kB", b"invalid"))
+            self.assertEqual(scan_processes(root, uid=1000)[10].rss_kb, 100)
 
     def test_uid_filter_and_kernel_thread_without_vmrss(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

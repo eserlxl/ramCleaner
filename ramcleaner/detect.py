@@ -179,19 +179,32 @@ def remained_idle(previous: Proc, current: Proc) -> bool:
     )
 
 
-def is_growing(proc: Proc, samples: Sequence[tuple[float, int]], config: Config) -> bool:
-    """Use the process's current RSS + swap as the next size after the supplied samples."""
-    if len(samples) < GROWTH_MIN_RECORDED_SCANS:
-        return False
+def growth_samples(
+    proc: Proc, samples: Sequence[tuple[float, int]], config: Config,
+) -> Sequence[tuple[float, int]]:
+    """Return the recorded suffix supporting continued growth through the live reading."""
+    live_kb = proc.rss_kb + proc.swap_kb
+    newer = live_kb
+    for index in range(len(samples) - 1, -1, -1):
+        size = samples[index][1]
+        if newer * 100 < size * 99:
+            samples = samples[index + 1:]
+            break
+        newer = size
+    if len(samples) < GROWTH_MIN_RECORDED_SCANS or _is_browser_child(proc):
+        return ()
     sizes = [size for _, size in samples]
-    sizes.append(proc.rss_kb + proc.swap_kb)
+    sizes.append(live_kb)
     min_growth_mb = _command_limit(config.growth_limits, _command(proc), config.min_growth_mb)
-    return (
-        # A single fresh sample can be a transient spike.
-        min(sizes[-2], sizes[-1]) - sizes[0] >= max(min_growth_mb * 1024, 1)
-        and all(after * 100 >= before * 99 for before, after in pairwise(sizes))
-        and not _is_browser_child(proc)
-    )
+    # A single fresh sample can be a transient spike.
+    if min(sizes[-2], live_kb) - sizes[0] < max(min_growth_mb * 1024, 1):
+        return ()
+    increase = live_kb - sizes[0]
+    if 4 * (live_kb - sizes[len(sizes) // 2]) < increase:
+        return ()
+    if any(4 * (after - before) > 3 * increase for before, after in pairwise(sizes)):
+        return ()
+    return samples
 
 
 def detect(
@@ -506,6 +519,9 @@ def _recorded_samples(proc: Proc, recent: Sequence[dict]) -> list[tuple[float, i
             continue
         if entry.get("exe_ids", {}).get(identity) != proc.exe_id:
             break
+        # Unmarked readings (including 0.4.1 history) used VmRSS.
+        if entry.get("rss_anon", False) is not proc.rss_is_anon:
+            break
         # An exec can reuse the interpreter. Compare the newest known stack across gaps.
         previous_stack = entry.get("stack_ids", {}).get(identity)
         if stack_id is None:
@@ -526,8 +542,8 @@ def _growth_findings(
 ) -> Iterator[Finding]:
     recent = _recent_history(history, config, now)
     for proc in eligible.values():
-        recorded = _recorded_samples(proc, recent)
-        if is_growing(proc, recorded, config):
+        recorded = growth_samples(proc, _recorded_samples(proc, recent), config)
+        if recorded:
             live_kb = proc.rss_kb + proc.swap_kb
             owner, _ = resolve_owner(proc.cgroup)
             yield Finding(

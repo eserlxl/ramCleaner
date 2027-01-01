@@ -39,6 +39,7 @@ class Proc:
     tty_nr: int = 0
     child_cpu_ticks: int = 0  # cutime + cstime for reaped children
     stack_id: str | None = None
+    rss_is_anon: bool = False
 
 
 def _parse_stat(text: str) -> tuple[int, str, str, int, int, int, int, int]:
@@ -66,9 +67,10 @@ def _parse_stat_with_stack(text: str) -> tuple[int, str, str, int, int, int, int
     return pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks, startstack
 
 
-def _parse_status(text: str) -> tuple[int | None, int, int, int | None, int]:
+def _parse_status(text: str) -> tuple[int | None, int, int, bool, int | None, int]:
     uid: int | None = None
-    rss_kb = 0
+    vmrss = "0"
+    anon_kb = None
     swap_kb = 0
     innermost_pid = None
     threads = 1
@@ -80,7 +82,9 @@ def _parse_status(text: str) -> tuple[int | None, int, int, int | None, int]:
         elif line.startswith("VmRSS:"):
             parts = line.split()
             if len(parts) >= 2:
-                rss_kb = int(parts[1])
+                vmrss = parts[1]
+        elif line.startswith("RssAnon:"):
+            anon_kb = int(line.split()[1])
         elif line.startswith("VmSwap:"):
             parts = line.split()
             if len(parts) >= 2:
@@ -91,7 +95,8 @@ def _parse_status(text: str) -> tuple[int | None, int, int, int | None, int]:
             parts = line.split()
             if len(parts) >= 2:
                 threads = int(parts[1])
-    return uid, rss_kb, swap_kb, innermost_pid, threads
+    rss_kb = int(vmrss) if anon_kb is None else anon_kb
+    return uid, rss_kb, swap_kb, anon_kb is not None, innermost_pid, threads
 
 
 def _parse_cmdline(raw: bytes) -> tuple[tuple[str, ...], tuple[bytes, ...]]:
@@ -157,7 +162,9 @@ def scan_processes(
             pid_fd = os.open(entry, os.O_PATH | os.O_DIRECTORY)
             opener = partial(os.open, dir_fd=pid_fd)
             with open("status", encoding="utf-8", errors="replace", opener=opener) as status:
-                real_uid, rss_kb, swap_kb, innermost_pid, threads = _parse_status(status.read())
+                real_uid, rss_kb, swap_kb, rss_is_anon, innermost_pid, threads = _parse_status(
+                    status.read()
+                )
             if real_uid is None or (real_uid != target_uid and not all_users):
                 continue
 
@@ -168,7 +175,7 @@ def scan_processes(
                 pid = int(entry.name)
                 others[pid] = Proc(
                     pid=pid, uid=real_uid, cgroup=cgroup_path, innermost_pid=innermost_pid,
-                    rss_kb=rss_kb, swap_kb=swap_kb,
+                    rss_kb=rss_kb, swap_kb=swap_kb, rss_is_anon=rss_is_anon,
                     ppid=0, state="", comm="", cmdline=(), cpu_ticks=0, start_ticks=0,
                 )
                 continue
@@ -213,6 +220,7 @@ def scan_processes(
             uid=real_uid,
             rss_kb=rss_kb,
             swap_kb=swap_kb,
+            rss_is_anon=rss_is_anon,
             cpu_ticks=cpu_ticks,
             child_cpu_ticks=child_cpu_ticks,
             start_ticks=start_ticks,

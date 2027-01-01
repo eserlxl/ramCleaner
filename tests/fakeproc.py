@@ -91,6 +91,11 @@ def write_proc(proc_root: str | Path, spec: Mapping[str, Any]) -> Path:
         ]
         if rss_kb is not None:
             status_lines.append(f"VmRSS:\t{int(rss_kb)} kB")
+        for key, field in (
+            ("rss_anon_kb", "RssAnon"), ("rss_file_kb", "RssFile"), ("rss_shmem_kb", "RssShmem"),
+        ):
+            if key in spec:
+                status_lines.append(f"{field}:\t{int(spec[key])} kB")
         if swap_kb is not None:
             status_lines.append(f"VmSwap:\t{int(swap_kb)} kB")
         (pid_dir / "status").write_text("\n".join(status_lines) + "\n", encoding="utf-8")

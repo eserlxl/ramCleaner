@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 from ramcleaner.config import Config
-from ramcleaner.detect import Finding, _command, is_growing, is_protected, remained_idle
+from ramcleaner.detect import Finding, _command, is_protected, remained_idle
 from ramcleaner.history import default_history_path
 from ramcleaner.owner import _escape_unprintable, resolve_owner
 from ramcleaner.procscan import (
@@ -181,9 +181,9 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
             raise
         cgroup = _UNKNOWN_CGROUP
     try:
-        parsed_uid, rss_kb, swap_kb, innermost_pid, threads = _parse_status(status_text)
+        parsed_uid, rss_kb, swap_kb, rss_is_anon, innermost_pid, threads = _parse_status(status_text)
     except (ValueError, IndexError):
-        parsed_uid, rss_kb, swap_kb, innermost_pid, threads = None, 0, 0, None, -1
+        parsed_uid, rss_kb, swap_kb, rss_is_anon, innermost_pid, threads = None, 0, 0, False, None, -1
     uid = -1 if parsed_uid is None or parsed_uid < 0 else parsed_uid
     comm, comm_bytes = _parse_comm(comm)
     if scanned_exe_id is None:
@@ -204,6 +204,7 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
         uid=uid,
         rss_kb=rss_kb,
         swap_kb=swap_kb,
+        rss_is_anon=rss_is_anon,
         cpu_ticks=cpu_ticks,
         child_cpu_ticks=child_cpu_ticks,
         start_ticks=start_ticks,
@@ -436,6 +437,13 @@ def stop_finding(
         ):
             reason = "no longer an idle clone" if finding.rule == "idle-clones" else "owner changed"
             return reason, ()
+        # A target that grew further still deserves the approved stop, and one that shrinks while it
+        # handles a stop rule or SIGTERM must not escape the next step.
+        if finding.rule == "growth" and use_stop_rules and sig in (None, signal.SIGTERM) and (
+            current.rss_is_anon != scanned.rss_is_anon
+            or (current.rss_kb + current.swap_kb) * 100 < (scanned.rss_kb + scanned.swap_kb) * 99
+        ):
+            return "growth subsided", ()
         if finding.rule == "idle-clones":
             if sig in (None, signal.SIGTERM) and (
                 (use_stop_rules and not remained_idle(scanned, current))
@@ -522,13 +530,6 @@ def stop_finding(
                 skipped.append((pid, reason))
                 continue
             assert current is not None
-            if (
-                use_stop_rules and finding.rule == "growth"
-                and not is_growing(current, finding.samples, config)
-            ):
-                close(pidfds.pop(pid))
-                skipped.append((pid, "growth subsided"))
-                continue
             targets.append(current)
 
         if not targets:

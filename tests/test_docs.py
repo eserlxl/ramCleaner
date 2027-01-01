@@ -229,8 +229,8 @@ class ReportDocsTest(unittest.TestCase):
         # Every suffix _format_row can append to an owner row.
         for suffix in (
             "`<n> in zswap`",
-            "`(VmRSS: cgroup memory unreadable)`",
-            "`(VmRSS: mixed-user cgroup)`",
+            "`(process sum: cgroup memory unreadable)`",
+            "`(process sum: mixed-user cgroup)`",
             "`(RAM estimate, upper bound includes unmeasured descendants)`",
         ):
             with self.subTest(suffix=suffix):
@@ -773,7 +773,7 @@ class ChangelogDocsTest(unittest.TestCase):
                 self.assertIn(f"`{reason}`", section)
         for current in (
             "PIDs: ",
-            "(VmRSS: mixed-user cgroup)",
+            "(process sum: mixed-user cgroup)",
             "invalid --history-file",
         ):
             with self.subTest(current=current):

@@ -197,6 +197,17 @@ class DetectTest(DetectFixture):
                    for pid, proc in self.procs.items()}
         self.assertEqual(self.findings(second=changed)[0].key, finding.key)
 
+    def test_idle_clones_exclude_shared_memory(self) -> None:
+        root, self.cgroup_root = build_tree(self.cgroup_root.parent / "shared", [
+            {"pid": pid, "cmdline": ("worker",), "rss_kb": 260 * 1024,
+             "rss_anon_kb": 4 * 1024, "rss_shmem_kb": 256 * 1024}
+            for pid in range(40, 44)
+        ])
+        workers = scan_processes(root)
+        self.assertEqual(self.findings(first=workers, second=workers), [])
+        finding, = self.findings(first=workers, second=workers, config=Config(min_group_mb=16))
+        self.assertEqual(finding.rss_kb, 16 * 1024)
+
     def test_prefork_supervisor_is_excluded_from_idle_clones(self) -> None:
         supervisor = replace(self.procs[10], pid=4100, rss_kb=192 * 1024, swap_kb=64 * 1024)
         first = {4100: supervisor}
@@ -927,7 +938,7 @@ class DetectTest(DetectFixture):
             self.procs[10], rss_kb=548 * 1024, swap_kb=64 * 1024,
             cgroup="/app.slice/app-org.example.worker-2.scope",
         )
-        for sizes in ((100, 200, 300, 612), (100, 200, 200, 612), (100, 200, 198, 612)):
+        for sizes in ((100, 200, 300, 612), (100, 300, 300, 612), (100, 300, 297, 612)):
             with self.subTest(sizes=sizes):
                 finding, = self.findings(second={10: proc}, history=self.growth_history(sizes))
                 self.assertEqual(finding.rule, "growth")
@@ -939,19 +950,47 @@ class DetectTest(DetectFixture):
                     finding.reason, "RSS + swap grew by 512 MiB across 5 scans in 6 min",
                 )
 
+    def test_growth_needs_four_recordings_after_the_last_large_drop(self) -> None:
+        sizes = (400, 300, 500, 700, 600, 900, 1200, 1500)
+        proc = replace(self.procs[10], rss_kb=1800 * 1024, swap_kb=0)
+        history = self.growth_history(sizes)
+        self.assertEqual(self.findings(second={10: proc}, history=history[:-1]), [])
+        finding, = self.findings(second={10: proc}, history=history)
+        self.assertEqual([kb for _, kb in finding.samples],
+                         [mb * 1024 for mb in (600, 900, 1200, 1500, 1800)])
+        self.assertEqual(finding.reason, "RSS + swap grew by 1.2 GiB across 5 scans in 6 min")
+
+    def test_growth_step_and_second_half_boundaries(self) -> None:
+        proc = replace(self.procs[10], rss_kb=900 * 1024, swap_kb=0)
+        for sizes, expected in (
+            ((100, 200, 300, 900), True),   # One step contributes exactly 75%.
+            ((100, 200, 299, 900), False),
+            ((100, 400, 700, 800), True),   # Exactly 25% after the midpoint.
+            ((100, 400, 701, 800), False),
+            ((100, 200, 400, 800, 850), False),  # Six samples, midpoint at index 3.
+        ):
+            with self.subTest(sizes=sizes):
+                findings = self.findings(second={10: proc}, history=self.growth_history(sizes))
+                self.assertEqual(bool(findings), expected)
+
     def test_small_growth_and_binary_unit_boundaries(self) -> None:
         for gain_kb, expected in (
-            (1, "1 KiB"), (1023, "1023 KiB"), (1024, "1 MiB"),
+            (1, None), (2, "2 KiB"), (1023, "1023 KiB"), (1024, "1 MiB"),
             (1024**2 - 1, "1023 MiB"), (1024**2, "1.0 GiB"),
         ):
             with self.subTest(gain_kb=gain_kb):
                 history = self.growth_history((1, 1, 1, 1))
+                history[-2]["procs"]["10:100"] += gain_kb // 2
                 history[-1]["procs"]["10:100"] += gain_kb
                 proc = replace(self.procs[10], rss_kb=1024, swap_kb=gain_kb)
-                finding, = self.findings(
+                findings = self.findings(
                     second={10: proc}, history=history, config=Config(min_growth_mb=0),
                 )
-                self.assertIn(f"grew by {expected} across", finding.reason)
+                if expected is None:
+                    self.assertEqual(findings, [])  # A 1 KiB gain needs a step larger than 75%.
+                else:
+                    finding, = findings
+                    self.assertIn(f"grew by {expected} across", finding.reason)
 
     def test_unreadable_exe_uses_command_identity(self) -> None:
         worker = {"comm": "worker", "cmdline": ("/bin/worker",), "exe": None, "rss_kb": 700 * 1024}
@@ -1110,7 +1149,7 @@ class DetectTest(DetectFixture):
         cases = (
             (history[:3], proc),
             (self.growth_history((100, 300, 200, 612)), proc),
-            (self.growth_history((100, 200, 197, 612)), proc),
+            (self.growth_history((100, 300, 296, 612)), proc),
             (history, replace(proc, rss_kb=547 * 1024)),
             (history, replace(proc, start_ticks=101)),
             ([{**entry, "time": entry["time"] - 86400} for entry in history], proc),
@@ -1127,9 +1166,10 @@ class DetectTest(DetectFixture):
                           history=self.growth_history((500, 500, 500, 500))),
             [],
         )
+        history = self.growth_history((500, 500, 500, 500))
+        history[-1]["procs"]["10:100"] += 512
         finding, = self.findings(
-            second={10: replace(flat, rss_kb=501 * 1024)}, config=config,
-            history=self.growth_history((500, 500, 501, 501)),
+            second={10: replace(flat, rss_kb=501 * 1024)}, config=config, history=history,
         )
         self.assertEqual(finding.rule, "growth")
         self.assertIn("1 MiB", finding.reason)
@@ -1486,12 +1526,12 @@ class GrowthLimitsTest(DetectFixture):
             self.growth_rules(Config(growth_limits=((("bun",), 1024),)), blank), [],
         )
 
-    def test_zero_limit_still_needs_one_kilobyte(self) -> None:
+    def test_zero_limit_still_needs_continued_growth(self) -> None:
         config = Config(growth_limits=((("/usr/bin/bun",), 0),))
         flat = replace(self.grower(), rss_kb=500 * 1024, swap_kb=0)
         self.assertEqual(self.growth_rules(config, flat, (500, 500, 500, 500)), [])
         self.assertEqual(
-            self.growth_rules(config, replace(flat, rss_kb=501 * 1024), (500, 500, 501, 501)),
+            self.growth_rules(config, replace(flat, rss_kb=502 * 1024), (500, 500, 501, 501)),
             ["growth"],
         )
 

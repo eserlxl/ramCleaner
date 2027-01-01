@@ -429,6 +429,8 @@ def _record_scan(
             f"{proc.pid}:{proc.start_ticks}": proc.rss_kb + proc.swap_kb
             for proc in procs.values()
         },
+        # The kernel reports RssAnon for every process with memory or for none.
+        "rss_anon": any(proc.rss_is_anon for proc in procs.values()),
         "exe_ids": {
             f"{proc.pid}:{proc.start_ticks}": proc.exe_id
             for proc in procs.values() if proc.exe_id is not None

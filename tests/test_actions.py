@@ -1010,6 +1010,58 @@ class ActionsTest(unittest.TestCase):
         )
         return finding
 
+    def test_growth_target_that_grew_further_is_stopped(self) -> None:
+        proc = replace(self.procs[10], rss_kb=900 * 1024, swap_kb=0)
+        finding = Finding(
+            "k", "growth", "worker", (10,), proc.rss_kb, 0, "", procs=(proc,),
+            samples=tuple((i, mb * 1024) for i, mb in enumerate((100, 300, 500, 700, 900))),
+        )
+        write_proc(self.proc_root, {**self.specs[0], "rss_kb": 3000 * 1024, "swap_kb": 0})
+        self.assertEqual(self.stop(finding).stopped, (10,))
+        self.assertEqual(self.signals, [(10, signal.SIGTERM)])
+
+    def test_growth_recheck_rejects_shrinking_or_missing_anonymous_rss(self) -> None:
+        worker = {**self.specs[0], "rss_kb": 1000 * 1024, "swap_kb": 0}
+        write_proc(self.proc_root, {**worker, "rss_anon_kb": 900 * 1024})
+        proc = scan_processes(self.proc_root)[10]
+        finding = Finding(
+            "k", "growth", "worker", (10,), proc.rss_kb, 0, "", procs=(proc,),
+            samples=tuple((i, mb * 1024) for i, mb in enumerate((100, 300, 500, 700, 900))),
+        )
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        for current in ({"rss_anon_kb": 880 * 1024}, {}):
+            with self.subTest(current=current):
+                write_proc(self.proc_root, {**worker, **current})
+                result = self.stop(finding, config)
+                self.assertEqual(result.skipped, ((10, "growth subsided"),))
+                self.assertEqual(self.runs, [])
+                self.assertEqual(self.signals, [])
+                self._assert_stop_partition(result)
+
+        # A 1% drop is still allowed, even if file-backed memory has spiked.
+        write_proc(self.proc_root, {**worker, "rss_kb": 3100 * 1024, "rss_anon_kb": 891 * 1024})
+        self.assertEqual(self.stop(finding).stopped, (10,))
+        self.assertEqual(self.signals, [(10, signal.SIGTERM)])
+
+    def test_growth_can_subside_only_before_the_first_signal(self) -> None:
+        config = Config(min_growth_mb=64, term_timeout=0)
+        finding = self._growth_finding(config)
+        original = self.procs[10]
+        smaller = replace(original, rss_kb=100 * 1024)
+        for reads, expected, skipped in (
+            ([original, smaller, smaller], [], ((10, "growth subsided"),)),
+            ([original, original, smaller], [(10, signal.SIGTERM), (10, signal.SIGKILL)], ()),
+        ):
+            with self.subTest(expected=expected):
+                self._reset_stop_tracking()
+                self.ignore_sigterm.add(10)
+                write_proc(self.proc_root, self.specs[0])
+                with patch("ramcleaner.actions._read_proc", side_effect=reads):
+                    result = self.stop(finding, config, force=True)
+                self.assertEqual(self.signals, expected)
+                self.assertEqual(result.skipped, skipped)
+                self._assert_stop_partition(result)
+
     def test_resolved_idle_and_growth_findings_skip_stop(self) -> None:
         first, second = self.specs
         write_proc(self.proc_root, {**first, "cpu_ticks": 1})
@@ -1035,18 +1087,16 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.runs, [])
         self._assert_stop_partition(result)
 
-        # Cross the command's growth threshold by 1 kB, or shrink by over 1% while above it.
-        for limit_mb, swap_kb in ((255, 63 * 1024 - 1), (128, 60 * 1024)):
-            with self.subTest(limit_mb=limit_mb):
-                config = replace(rule_config, growth_limits=((("/usr/bin/bun",), limit_mb),))
-                finding = self._growth_finding(config)
-                write_proc(self.proc_root, {**first, "swap_kb": swap_kb})
-                result = self.stop(finding, config)
+        # Shrink by over 1% while still above the command's growth threshold.
+        config = replace(rule_config, growth_limits=((("/usr/bin/bun",), 128),))
+        finding = self._growth_finding(config)
+        write_proc(self.proc_root, {**first, "swap_kb": 60 * 1024})
+        result = self.stop(finding, config)
 
-                self.assertEqual(result.skipped, ((10, "growth subsided"),))
-                self.assertEqual(self.signals, [])
-                self.assertEqual(self.runs, [])
-                self._assert_stop_partition(result)
+        self.assertEqual(result.skipped, ((10, "growth subsided"),))
+        self.assertEqual(self.signals, [])
+        self.assertEqual(self.runs, [])
+        self._assert_stop_partition(result)
 
     def test_unreaped_exit_is_gone_not_pid_reused(self) -> None:
         write_proc(self.proc_root, {**self.specs[0], "state": "Z", "cmdline": ()})

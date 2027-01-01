@@ -368,9 +368,8 @@ def _format_row(usage: OwnerUsage) -> str:
         zswap = format_size(usage.zswap_bytes // 1024)
         row += f"  {zswap:>10} in zswap"
     if usage.cgroup_bytes is None:
-        # The header promises anonymous memory; VmRSS also counts file-backed pages.
         reason = "mixed-user cgroup" if usage.mixed_users else "cgroup memory unreadable"
-        row += f"  (VmRSS: {reason})"
+        row += f"  (process sum: {reason})"
     elif usage.ram_is_upper_bound:
         row += "  (RAM estimate, upper bound includes unmeasured descendants)"
     return row
@@ -486,7 +485,7 @@ def _command_limit_snippet(finding: Finding, config: Config) -> str | None:
     if finding.rule == "growth":
         if len(finding.samples) < 2:
             return None
-        # The quantity is_growing compares: the smaller of the last two sizes minus the first.
+        # The quantity growth_samples compares: the smaller of the last two sizes minus the first.
         size_kb = min(finding.samples[-2][1], finding.samples[-1][1]) - finding.samples[0][1]
         key, entry, configured = "growth_limits", _growth_limit_entry, config.growth_limits
     elif finding.rule == "idle-clones":

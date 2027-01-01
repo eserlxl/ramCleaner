@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Popup text and the `zenity` prompts show backslashes literally. Before, `my\x20app` lost its backslash, an octal escape could turn into markup, and some values kept the popup from appearing, so the command shown in an approval could differ from the one that runs.
 - Ticking a job in `Details...` takes back a hide chosen for it in the same run; before, it was stopped and stayed hidden. A byte that is not UTF-8 in a dialog's output no longer ends the run.
 - `report`, `clean`, `watch` and `ignored` refuse a `--history-file` that is the configuration file, `ignored.json` or `watch.lock`. Before, `watch` could replace `config.toml` with the history.
+- `growth` reports only growth that continues: at least a quarter of the increase must fall in the second half of the samples, no single step may account for more than three quarters of it, and a drop of more than 1% starts the count again from the lower reading. Before, a process that loaded its data once and then stayed flat was offered for stopping, and one small dip hid a real leak for up to a day.
+- An approved `growth` stop is skipped only when the process shrank by more than 1% since the scan; one that grew further is still stopped.
 - A stop rule does not run when every approved process has already exited.
 - A process that replaces its program through the same interpreter starts a new series for `growth` and `report --changes`; the new script no longer inherits the old one's readings. `history.json` records an 8-character digest per process for this (`stack_ids`); files from 0.4.1 still load.
 - A NUL character in `protected`, `protected_commands` or the `command` of `idle_group_limits` and `growth_limits` is an error. Such an entry was accepted before and never matched, so the process it named was not protected.
@@ -28,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Process memory is the anonymous part (`RssAnon`) without file-backed and shared pages, which stopping one process may not free and which were counted once per process. Idle groups and growth can therefore show smaller figures. Kernels without `RssAnon` still use `VmRSS`. JSON keys are unchanged; `history.json` records gain `rss_anon`. After the upgrade, `growth` needs four new `watch` recordings and `--changes` one.
+- Owner rows that use process figures instead of cgroup counters end with `(process sum: mixed-user cgroup)` or `(process sum: cgroup memory unreadable)`; the label was `VmRSS`.
 - `owner_stop_rules` match only when all targets have one owner cgroup path and that owner is not nested in another service, scope or container. Before, a rule could stop the host's unit for a process of a same-named unit in a rootless container. Where no rule matches, the normal signals are offered.
 - A service nested in an application's cgroup is its own owner, so a rule for the application no longer applies to it.
 

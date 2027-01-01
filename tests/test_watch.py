@@ -906,6 +906,66 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(history[0]["zombies"], ["30:200"])
         self.assertEqual(history[0]["zombie_parents"], {})
 
+    def test_file_and_shared_growth_leave_history_and_changes_flat(self) -> None:
+        args = self._args()
+        args.record_only = True
+        for stamp, mb in enumerate((100, 300, 500, 700, 900), 1):
+            for pid, field in ((41, "rss_file_kb"), (42, "rss_shmem_kb")):
+                write_proc(self.proc_root, {
+                    "pid": pid, "rss_kb": (mb + 4) * 1024, field: mb * 1024,
+                    "rss_anon_kb": 4 * 1024, "swap_kb": 2 * 1024,
+                })
+            if stamp < 5:
+                self.assertEqual(run_watch(args, Config(), now=lambda stamp=stamp: stamp), 0)
+
+        with patch("ramcleaner.cli.time.time", return_value=5), redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(main([
+                "report", "--rule", "growth", "--changes", "--json",
+                "--proc-root", str(self.proc_root), "--cgroup-root", str(self.cgroup_root),
+            ]), 0)
+        report = json.loads(out.getvalue())
+        self.assertEqual(report["findings"], [])
+        self.assertEqual(report["changes"], [])
+        for entry in load_history(self.history_file):
+            for pid in (41, 42):
+                self.assertEqual(entry["procs"][f"{pid}:100"], 6 * 1024)
+
+    def test_growth_after_upgrade_waits_for_comparable_scans(self) -> None:
+        self.state_dir.mkdir(parents=True)
+        legacy = [
+            {"time": stamp, "boot_id": "boot-fixture", "zombies": [],
+             "exe_ids": {"10:100": exe_id(self.proc_root, 10)}, "procs": {"10:100": mb * 1024}}
+            for stamp, mb in enumerate((100, 300, 500, 700), 1)
+        ]
+        self.history_file.write_text(json.dumps(legacy), encoding="utf-8")
+        args = self._args()
+        args.rules = ["growth"]
+        fresh = (900, 1100, 1300, 1500, 1700)
+        for stamp, mb in enumerate(fresh, 5):
+            write_proc(self.proc_root, {
+                "pid": 10, "rss_kb": (mb + 50) * 1024, "rss_anon_kb": mb * 1024,
+            })
+            notifier = _FakeNotifier("later")
+            with redirect_stdout(io.StringIO()):
+                rc = run_watch(args, Config(), notifier=notifier, now=lambda stamp=stamp: stamp)
+            self.assertEqual(rc, 0)
+            if stamp < 9:
+                self.assertEqual(notifier.asked, [])
+        finding, = notifier.asked[0]
+        self.assertEqual(finding.samples, tuple((t, mb * 1024) for t, mb in enumerate(fresh, 5)))
+        history = load_history(self.history_file)
+        self.assertEqual(history[:4], legacy)
+        change, = detect_module.memory_changes(
+            scan_processes(self.proc_root), Config(), history[:-1], 9, boot_id="boot-fixture",
+        )
+        self.assertEqual((change.start_kb, change.scans), (900 * 1024, 5))
+
+        # A later fallback to VmRSS must not bridge the anonymous readings to 0.4.1.
+        write_proc(self.proc_root, {"pid": 10, "rss_kb": 1900 * 1024})
+        self.assertEqual(detect_module.memory_changes(
+            scan_processes(self.proc_root), Config(), history, 10, boot_id="boot-fixture",
+        ), [])
+
     def test_same_interpreter_exec_and_title_rewrite(self) -> None:
         job = {
             "pid": 42, "comm": "python3", "cmdline": ("python3", "old.py"),
@@ -2841,6 +2901,24 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(notifier.asked, [[first, second]])
         self.assertEqual(len(stopper.calls), 1)
         self.assertIs(stopper.calls[0][0], second)
+
+    def test_other_user_threshold_and_stop_summary_use_anonymous_rss(self) -> None:
+        write_proc(self.proc_root, {
+            "pid": 80, "uid": 0, "cgroup": "/system.slice/other.service",
+            "rss_kb": 700 * 1024, "rss_anon_kb": 10 * 1024,
+        })
+        for pid in range(10, 15):
+            write_proc(self.proc_root, {
+                "pid": pid, "cmdline": ("worker",), "rss_kb": 700 * 1024,
+                "rss_anon_kb": 200 * 1024, "swap_kb": 10 * 1024,
+            })
+        notifier = _FakeNotifier("stop")
+        stopper = _FakeStopper(stopped=tuple(range(10, 15)))
+        with redirect_stdout(io.StringIO()):
+            rc = run_watch(self._args(), Config(), notifier=notifier, stopper=stopper)
+        self.assertEqual(rc, 0)
+        self.assertEqual([f.rule for f in notifier.asked[0]], ["idle-clones"])
+        self.assertIn("1000 MiB resident memory (RSS) and 50 MiB swap", notifier.informed[0][1])
 
     def test_stop_inform_summary_uses_process_count(self) -> None:
         cases = (

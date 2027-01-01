@@ -295,7 +295,7 @@ def _without_nested(usage: OwnerUsage, nested: list[OwnerUsage]) -> OwnerUsage:
         or usage.cgroup_zswap_bytes is None
     ):
         return usage
-    # VmRSS includes file-backed pages. Only deduct known anonymous memory.
+    # A process sum can include VmRSS fallbacks. Only deduct known anonymous memory.
     nested_anon = sum(u.cgroup_bytes for u in nested if u.cgroup_bytes is not None)
     return replace(
         usage,

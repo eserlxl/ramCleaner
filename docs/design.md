@@ -20,11 +20,15 @@ context-mode MCP servers (`bun .../start.mjs`, about 0.6 GB each). Plasma System
 All input is read from `/proc` and `/sys/fs/cgroup`. The roots are parameters (`proc_root`,
 `cgroup_root`) so tests run against fixture trees.
 
-Per process: pid, ppid, state (`/proc/PID/stat`), comm, cmdline, uid, `VmRSS`, `VmSwap`
+Per process: pid, ppid, state (`/proc/PID/stat`), comm, cmdline, uid, `RssAnon`, `VmSwap`
 (`/proc/PID/status`), cumulative CPU ticks for the process (`utime + stime`) and its reaped children
 (`cutime + cstime`), start time, a digest of the initial stack address (`startstack`, field 28 of
 `/proc/PID/stat`) when readable, and the cgroup path (`/proc/PID/cgroup`, the v2 `0::` line).
 Processes that vanish mid-scan are skipped, never an error.
+
+The process figure labelled RSS (`rss_kb`) uses anonymous resident memory (`RssAnon`), even
+when zero. This excludes file-backed pages (`RssFile`) and shared memory (`RssShmem`).
+Only a missing `RssAnon` line selects `VmRSS`, which includes both. Swap always uses `VmSwap`.
 
 Per cgroup: the `anon` line of `memory.stat`, `memory.swap.current`, and `memory.zswap.current` (0
 when absent on kernels without zswap). RAM means anonymous memory; reclaimable page cache is
@@ -32,23 +36,21 @@ excluded, and zswap is the compressed share of swap still held in RAM, reported 
 and swap. Those counters include every descendant cgroup. Exclusive charges are computed bottom-up,
 deepest owner first, so each readable ancestor subtracts the exclusive RAM, swap, and zswap of nested
 owners once. When an owner cgroup's `memory.stat` or `memory.swap.current` cannot be read, its row
-falls back to the summed `VmRSS` and `VmSwap` of processes in that owner's own bucket. That bucket
-excludes deeper owner buckets. Because `VmRSS` includes file-backed pages, a readable ancestor
-deducts only nested anonymous memory it could read (`cgroup_bytes`) from its RAM counter, leaving
-an unreadable nested owner's `VmRSS` undeducted while still subtracting its `VmSwap` (and readable
-descendants' anonymous memory, swap, and zswap) once from the closest readable ancestor, whether
-the unreadable owner is a grandchild or an intermediate child above a readable grandchild. When a
-nested owner charged to a readable ancestor is unreadable, that ancestor's RAM is marked as an
+falls back to the summed RSS and swap of processes in that owner's own bucket. That bucket
+excludes deeper owner buckets. The closest readable ancestor deducts only measured nested cgroup
+RAM (`cgroup_bytes`). It still subtracts the unreadable owner's swap and the measured RAM, swap
+and zswap of any readable descendants once, even across several levels. When a nested owner
+charged to a readable ancestor is unreadable, that ancestor's RAM is marked as an
 upper bound (`ram_is_upper_bound`, shown in the report as
 `(RAM estimate, upper bound includes unmeasured descendants)`). The report appends
-`VmRSS: cgroup memory unreadable` only on the unreadable row, and zswap on that row is 0.
+`process sum: cgroup memory unreadable` only on the unreadable row, and zswap on that row is 0.
 When a process of another uid sits in an owner's cgroup or below it (a root `sudo <cmd>` started
 from a terminal tab lands in that tab's scope), the owner's inclusive counters would charge that
 process to the user. The scan then skips the cgroup counters of that owner and of every owner above
-it (`mixed_users`), falls back to the same `VmRSS` and `VmSwap` sum over the owner's own bucket, and
-the report appends `VmRSS: mixed-user cgroup` on each such row.
+it (`mixed_users`), falls back to the same RSS and swap sum over the owner's own bucket, and
+the report appends `process sum: mixed-user cgroup` on each such row.
 
-The invoking user's processes are grouped, detected, and the only ones that can be stopped. Processes of every other uid, including root services, are information only: `ramcleaner report` groups them by owner and lists each owner at or above `other_users_min_mb` (default 512 MiB of `VmRSS + VmSwap`) under `Other users (information only):`. They never become findings and are never stopped. When `other_users_notify` is true (the default), `ramcleaner watch` sends an information notification for each such owner, keyed `other-user:<owner_cgroup>`, with Hide... and no Stop or Later action. `other_users_notify = false` sends none. Watch never stops those processes.
+The invoking user's processes are grouped, detected, and the only ones that can be stopped. Processes of every other uid, including root services, are information only: `ramcleaner report` groups them by owner and lists each owner at or above `other_users_min_mb` (default 512 MiB of RSS + swap) under `Other users (information only):`. They never become findings and are never stopped. When `other_users_notify` is true (the default), `ramcleaner watch` sends an information notification for each such owner, keyed `other-user:<owner_cgroup>`, with Hide... and no Stop or Later action. `other_users_notify = false` sends none. Watch never stops those processes.
 
 ## Owner attribution
 
@@ -127,11 +129,14 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    and inode of the parent's executable, a change to either restarts the two-scan count. Stopped
    or traced parents (states `T`/`t`) and zombies with live threads in their thread group are
    excluded.
-3. **Growth.** A process whose RSS + swap grew by at least `min_growth_mb` (default 512) over the
-   `history_hours` window (default 24 h, at least 4 recorded scans plus the current sample) with no
-   step shrinking by more than 1 % of the previous size. The growth must already reach
-   `min_growth_mb` in the last recorded scan. The reason names the span from the first recorded
-   sample to the current scan (`across 5 scans in 2 h`). Chromium and Electron child processes (a
+3. **Growth.** Within `history_hours` (default 24 h), each drop in RSS + swap of more than 1 %
+   of the previous size resets the baseline to the lower reading. From the latest baseline,
+   at least 4 recorded scans plus the live sample are required. Both the last recording and the
+   live reading must have gained at least `min_growth_mb` (default 512 MiB) over the baseline.
+   No step may account for more than 75 % of the net increase from baseline to live. At least
+   25 % must come after the sample at zero-based index `n // 2`, where `n` includes the live sample.
+   The finding carries only these samples, and its reason gives their increase, count and span
+   (`across 5 scans in 2 h`). Chromium and Electron child processes (a
    `--type=` argument set to `renderer`, `gpu-process`, `utility`, `zygote`, `crashpad-handler`,
    `broker`, or `ppapi`) and Firefox content processes (`-contentproc`) are excluded. History lives in
    `$XDG_STATE_HOME/ramcleaner/history.json` (default `~/.local/state/ramcleaner/`), pruned to the
@@ -146,6 +151,11 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    file stays the same. Rewriting the process title leaves the stack digest unchanged. A zero or
    unreadable `startstack` and older records without a digest count as unknown. Those readings
    stay in the series without hiding a difference between known digests.
+   A switch between `VmRSS` and `RssAnon` also ends the series. Each watch entry records
+   in `rss_anon` whether the scan measured `RssAnon`. Entries without it, including those from
+   0.4.1, remain usable for `VmRSS` comparisons. Old scans still count toward the history
+   totals and zombie checks. On upgrade, a process using `RssAnon` needs one new recording for
+   `--changes` and four for growth, plus the live reading.
    Hide decisions follow the job, not the process: idle-clones, zombie and growth
    suppression keys are `<rule>:(<executable>, (<arguments>...))`, built from the full executable
    path (`cmdline[0]`, or `comm` when `cmdline` is empty or its first word is blank) and the full
@@ -258,13 +268,13 @@ These peers are for display only. They never become additional signal targets.
   and before `SIGTERM`. The working directory's device and inode must match the scan before a
   rule and before each signal. A failed clone check skips the worker as `no longer an idle clone`.
 - Only the first step of an approved stop requires an idle clone to remain asleep with unchanged
-  CPU counters or a growth target to still meet its growth limit. A rule can wake workers or
+  CPU counters, or a growth target not to have shrunk by more than 1 % since the scan. A growth
+  target that grew further is still stopped. A rule can wake workers or
   release memory. The approved `SIGTERM` follow-up and any `SIGKILL` escalation still check
   identity, UID, protection, owner and, for idle clones, the working directory.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
-  sums the resident set size (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
-  `StopResult.stopped`. Several processes can count the same shared page in their RSS, so this sum
-  can exceed the RAM freed. When no target exited, including a reap-only `SIGCHLD` result, the
+  sums RSS (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
+  `StopResult.stopped`. Actual memory freed can differ from the scan-time sum. When no target exited, including a reap-only `SIGCHLD` result, the
   summary omits the memory sentence.
 - After a partial idle-clone stop, `clean` and `watch` compare the survivors' count and scan-time
   RSS + swap with `min_clones` and the command's effective `min_group_mb`. Below either limit
@@ -291,11 +301,11 @@ files) and device and inode pairs for existing files. A conflict names both path
   substring match against owner label or resolved owner cgroup path (OR across repeated flags). Owner
   grouping still runs across all processes before filtering and slicing `--top`, preserving exclusive
   nested cgroup deductions and finding owners ranked below `--top`. Under each matched owner row, `report`
-  prints `  cgroup: <escaped cgroup>` and each process in that owner's bucket sorted by `VmRSS + VmSwap`
+  prints `  cgroup: <escaped cgroup>` and each process in that owner's bucket sorted by RSS + swap
   descending then PID ascending (`  <pid>  <rss> RSS  <swap> swap  <state>  <escaped command>`).
   `--growth-history` prints the RSS + swap samples used by each growth finding. `--changes` scans all live
   user processes (including protected processes and browser children, skipping only processes with no `exe_id`)
-  against same-boot history within `history_hours` up to now using the same sample series as `growth`.
+  against the first comparable same-boot reading within `history_hours`, even across drops or plateaus.
   It keeps every process with at least one matched recorded sample
   and `delta_kb > 0` (tolerating dips, single-scan baselines, and sub-`min_growth_mb` increases), sorts by
   `(-delta_kb, -current_kb, pid)`, filters by `--owner` before slicing to `--top`, and prints a
