@@ -956,7 +956,7 @@ class CleanTest(unittest.TestCase):
             findings.append(Finding(
                 key=f"growth:{pid}", rule="growth", owner_label="org.kde.konsole tab 20",
                 pids=(pid,), rss_kb=proc.rss_kb, swap_kb=0,
-                reason="RSS + swap grew by 600 MiB", procs=(proc,),
+                reason="RAM + swap grew by 600 MiB", procs=(proc,),
             ))
 
         stdout = io.StringIO()
@@ -975,8 +975,8 @@ class CleanTest(unittest.TestCase):
         ):
             self.assertEqual(main([*self._clean_argv(), "--rule", "growth"]), 0)
         self.assertCountEqual(rows_at_input, [
-            "growth  org.kde.konsole tab 20  1 pid  700 MiB RSS  0 KiB swap  "
-            f"python3 {script} — RSS + swap grew by 600 MiB  PIDs: {pid}"
+            "growth  org.kde.konsole tab 20  1 pid  700 MiB RAM  0 KiB swap  "
+            f"python3 {script} — RAM + swap grew by 600 MiB  PIDs: {pid}"
             for pid, script in scripts.items()
         ])
 
@@ -1028,7 +1028,7 @@ class CleanTest(unittest.TestCase):
         sample_lines.append(f"  now  {format_size(712 * 1024)}")
         lines = stdout.getvalue().splitlines()
         self.assertTrue(lines[0].startswith("growth "))
-        self.assertIn("648 MiB RSS  64 MiB swap", lines[0])
+        self.assertIn("648 MiB RAM  64 MiB swap", lines[0])
         self.assertTrue(lines[1].startswith("  10  712 MiB  "))
         self.assertEqual(lines[2], "  stop: SIGTERM")
         self.assertEqual(lines[3], "  key: growth:('grower', ())")
@@ -2090,7 +2090,7 @@ class CleanRuleFilterTest(unittest.TestCase):
         self.assertIn("1 process stopped: 20", output)
         self.assertIn(
             "1 process stopped: 20. Method: SIGTERM. At scan time, readings for stopped processes "
-            "summed to 1000 KiB resident memory (RSS) and 0 KiB swap.",
+            "summed to 1000 KiB RAM and 0 KiB swap.",
             output.splitlines(),
         )
 

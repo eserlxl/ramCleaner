@@ -947,7 +947,7 @@ class DetectTest(DetectFixture):
                 self.assertEqual(finding.pids, (10,))
                 self.assertEqual(finding.procs, (proc,))
                 self.assertEqual(
-                    finding.reason, "RSS + swap grew by 512 MiB across 5 scans in 6 min",
+                    finding.reason, "RAM + swap grew by 512 MiB across 5 scans in 6 min",
                 )
 
     def test_growth_needs_four_recordings_after_the_last_large_drop(self) -> None:
@@ -958,7 +958,7 @@ class DetectTest(DetectFixture):
         finding, = self.findings(second={10: proc}, history=history)
         self.assertEqual([kb for _, kb in finding.samples],
                          [mb * 1024 for mb in (600, 900, 1200, 1500, 1800)])
-        self.assertEqual(finding.reason, "RSS + swap grew by 1.2 GiB across 5 scans in 6 min")
+        self.assertEqual(finding.reason, "RAM + swap grew by 1.2 GiB across 5 scans in 6 min")
 
     def test_growth_step_and_second_half_boundaries(self) -> None:
         proc = replace(self.procs[10], rss_kb=900 * 1024, swap_kb=0)
@@ -1333,7 +1333,7 @@ class DetectTest(DetectFixture):
                 )
 
     def test_findings_sort_by_combined_memory(self) -> None:
-        # The clones hold 1280 MiB RSS + 320 MiB swap: the parent trails them on RSS
+        # The clones hold 1280 MiB RAM + 320 MiB swap: the parent trails them on RAM
         # alone and leads only once its swap counts.
         parent = replace(self.procs[10], pid=20, comm="daemon",
                          rss_kb=1200 * 1024, swap_kb=500 * 1024)

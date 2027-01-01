@@ -69,7 +69,7 @@ PY
 start_trial_sleepers python3 - ramcleaner-trial-a
 ```
 
-The shell saves each sleeper's PID (`$!`) at launch. `for_trial_jobs` runs its command for each saved PID that still belongs to a live job in this shell. Repeat `for_trial_jobs ps -o pid=,stat=,rss= -p` until all four rows show state `S` and an RSS of at least 8192 KiB each. Then run the scan.
+The shell saves each sleeper's PID (`$!`) at launch. `for_trial_jobs` runs its command for each saved PID that still belongs to a live job in this shell. Repeat `for_trial_jobs ps -o pid=,stat=,rss= -p` until all four rows show state `S` and an RAM of at least 8192 KiB each. Then run the scan.
 
 ```sh
 ./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
@@ -103,7 +103,7 @@ start_trial_sleepers python3 - ramcleaner-trial-a
 start_trial_sleepers python3 - ramcleaner-trial-b
 ```
 
-The eight buffers total 64 MiB, plus memory for the Python interpreters. Wait until `for_trial_jobs ps -o pid=,stat=,rss= -p` shows eight rows in state `S` with at least 8192 KiB RSS each, then run the next scan.
+The eight buffers total 64 MiB, plus memory for the Python interpreters. Wait until `for_trial_jobs ps -o pid=,stat=,rss= -p` shows eight rows in state `S` with at least 8192 KiB RAM each, then run the next scan.
 
 ```sh
 ./bin/ramcleaner watch --history-file "$XDG_STATE_HOME/ramcleaner/history.json"
@@ -119,7 +119,7 @@ When a step does not match this guide, record:
 - Whether a notification appeared, which action was clicked, the Hide duration if any, any `Warning:` line (`notify-send` unavailable or failed, the configured `dialog` tool (`zenity` by default, or `kdialog`) unavailable or failed), and any `another watch is running` line.
 - The `ignored` listing before `--clear`.
 - After **Stop**, record the follow-up text (`<n> processes stopped: <pids>.`, `Method: <method>.`, and any `Still running: <pids>.` or `Skipped: ...` sentence, followed by `To send SIGKILL, run ramcleaner clean --force in a terminal.` when processes survived, or by a note that the copies that remain are too few or too small to be found again) and whether the four PIDs were still alive. If the notification has closed, read the foreground `watch` output in the trial terminal. For a service run, look in the journal.
-- For a missing idle-clones finding, record the arguments, state, RSS, cgroup, controlling terminal, and working directory of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
+- For a missing idle-clones finding, record the arguments, state, RAM, cgroup, controlling terminal, and working directory of its four PIDs and whether `watch` used the throwaway config with the matching `idle_group_limits` entry.
 - The `notifications:` line printed by `check` in Step 5, verbatim, or the fact that it printed none.
 - Each `notify:` line printed by `check --notify` in Steps 6 and 8, verbatim, next to the answer you gave.
 - The dialog tool used (`zenity` or `kdialog`) and whether its Hide menu and Details checklist opened.

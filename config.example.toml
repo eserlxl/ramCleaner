@@ -5,7 +5,7 @@
 # Minimum age in hours for a sleeping process to count as an idle clone.
 # min_age_hours = 6
 
-# Minimum combined RSS and swap in MiB for an idle-clone group.
+# Minimum combined RAM and swap in MiB for an idle-clone group.
 # min_group_mb = 1024
 
 # Per-command min_group_mb for idle-clone groups whose argv starts with command; first match wins.
@@ -15,7 +15,7 @@
 # Hours of history kept for growth detection.
 # history_hours = 24
 
-# Minimum RSS and swap growth in MiB for a growth finding.
+# Minimum RAM and swap growth in MiB for a growth finding.
 # min_growth_mb = 512
 # Per-command min_growth_mb for processes whose argv starts with command; first match wins.
 # growth_limits = []
@@ -33,7 +33,7 @@
 # Dialog tool for watch Hide... and Details... prompts ("zenity" or "kdialog").
 # dialog = "zenity"
 
-# Minimum RSS and swap in MiB before another user's owner is reported.
+# Minimum RAM and swap in MiB before another user's owner is reported.
 # other_users_min_mb = 512
 
 # Send an information notification for other users' owners.

@@ -26,7 +26,7 @@ Per process: pid, ppid, state (`/proc/PID/stat`), comm, cmdline, uid, `RssAnon`,
 `/proc/PID/stat`) when readable, and the cgroup path (`/proc/PID/cgroup`, the v2 `0::` line).
 Processes that vanish mid-scan are skipped, never an error.
 
-The process figure labelled RSS (`rss_kb`) uses anonymous resident memory (`RssAnon`), even
+The `RAM` figure of a process (`rss_kb`) uses anonymous resident memory (`RssAnon`), even
 when zero. This excludes file-backed pages (`RssFile`) and shared memory (`RssShmem`).
 Only a missing `RssAnon` line selects `VmRSS`, which includes both. Swap always uses `VmSwap`.
 
@@ -36,7 +36,7 @@ excluded, and zswap is the compressed share of swap still held in RAM, reported 
 and swap. Those counters include every descendant cgroup. Exclusive charges are computed bottom-up,
 deepest owner first, so each readable ancestor subtracts the exclusive RAM, swap, and zswap of nested
 owners once. When an owner cgroup's `memory.stat` or `memory.swap.current` cannot be read, its row
-falls back to the summed RSS and swap of processes in that owner's own bucket. That bucket
+falls back to the summed RAM and swap of processes in that owner's own bucket. That bucket
 excludes deeper owner buckets. The closest readable ancestor deducts only measured nested cgroup
 RAM (`cgroup_bytes`). It still subtracts the unreadable owner's swap and the measured RAM, swap
 and zswap of any readable descendants once, even across several levels. When a nested owner
@@ -47,10 +47,10 @@ upper bound (`ram_is_upper_bound`, shown in the report as
 When a process of another uid sits in an owner's cgroup or below it (a root `sudo <cmd>` started
 from a terminal tab lands in that tab's scope), the owner's inclusive counters would charge that
 process to the user. The scan then skips the cgroup counters of that owner and of every owner above
-it (`mixed_users`), falls back to the same RSS and swap sum over the owner's own bucket, and
+it (`mixed_users`), falls back to the same RAM and swap sum over the owner's own bucket, and
 the report appends `process sum: mixed-user cgroup` on each such row.
 
-The invoking user's processes are grouped, detected, and the only ones that can be stopped. Processes of every other uid, including root services, are information only: `ramcleaner report` groups them by owner and lists each owner at or above `other_users_min_mb` (default 512 MiB of RSS + swap) under `Other users (information only):`. They never become findings and are never stopped. When `other_users_notify` is true (the default), `ramcleaner watch` sends an information notification for each such owner, keyed `other-user:<owner_cgroup>`, with Hide... and no Stop or Later action. `other_users_notify = false` sends none. Watch never stops those processes.
+The invoking user's processes are grouped, detected, and the only ones that can be stopped. Processes of every other uid, including root services, are information only: `ramcleaner report` groups them by owner and lists each owner at or above `other_users_min_mb` (default 512 MiB of RAM + swap) under `Other users (information only):`. They never become findings and are never stopped. When `other_users_notify` is true (the default), `ramcleaner watch` sends an information notification for each such owner, keyed `other-user:<owner_cgroup>`, with Hide... and no Stop or Later action. `other_users_notify = false` sends none. Watch never stops those processes.
 
 ## Owner attribution
 
@@ -83,7 +83,7 @@ Idle-clone detection compares CPU ticks across two samples taken `--interval` se
 (default 2.0). When `--rule` selects only `growth`, `zombie`, or both, `report`, `clean`, and `watch`
 take one live sample and compare it with recorded watch history.
 Every rule yields findings
-with an id, the processes involved, their RSS and swap, and a one-line reason.
+with an id, the processes involved, their RAM and swap, and a one-line reason.
 
 1. **Idle clones.** Group processes by owner cgroup, controlling terminal (`tty_nr` in
    `/proc/PID/stat`), full executable path (`cmdline[0]`, or `comm` when `cmdline` is empty
@@ -110,7 +110,7 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    An idle member must be in state `S` or `I` in both samples, with no change in either its own
    CPU ticks or its reaped children's CPU ticks. A group qualifies when at least `min_clones`
    idle members (default 4) are older than `min_age_hours` (default 6 h) and their combined
-   RSS + swap totals at least `min_group_mb` (default 1024). A group whose executable and
+   RAM + swap totals at least `min_group_mb` (default 1024). A group whose executable and
    argument list start with the `command` of an `idle_group_limits` entry uses the first such
    entry's `min_group_mb` in place of the global one. Only the idle members are proposed
    for stopping. The reason names a short command: the executable basename plus the basename
@@ -129,7 +129,7 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    and inode of the parent's executable, a change to either restarts the two-scan count. Stopped
    or traced parents (states `T`/`t`) and zombies with live threads in their thread group are
    excluded.
-3. **Growth.** Within `history_hours` (default 24 h), each drop in RSS + swap of more than 1 %
+3. **Growth.** Within `history_hours` (default 24 h), each drop in RAM + swap of more than 1 %
    of the previous size resets the baseline to the lower reading. From the latest baseline,
    at least 4 recorded scans plus the live sample are required. Both the last recording and the
    live reading must have gained at least `min_growth_mb` (default 512 MiB) over the baseline.
@@ -273,11 +273,11 @@ These peers are for display only. They never become additional signal targets.
   release memory. The approved `SIGTERM` follow-up and any `SIGKILL` escalation still check
   identity, UID, protection, owner and, for idle clones, the working directory.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
-  sums RSS (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
+  sums RAM (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
   `StopResult.stopped`. Actual memory freed can differ from the scan-time sum. When no target exited, including a reap-only `SIGCHLD` result, the
   summary omits the memory sentence.
 - After a partial idle-clone stop, `clean` and `watch` compare the survivors' count and scan-time
-  RSS + swap with `min_clones` and the command's effective `min_group_mb`. Below either limit
+  RAM + swap with `min_clones` and the command's effective `min_group_mb`. Below either limit
   they list the surviving PIDs and explain that the copies are too few or too small for another `clean` scan
   to find them. These limits never restrict `clean`'s follow-up within the same approval.
 
@@ -301,9 +301,9 @@ files) and device and inode pairs for existing files. A conflict names both path
   substring match against owner label or resolved owner cgroup path (OR across repeated flags). Owner
   grouping still runs across all processes before filtering and slicing `--top`, preserving exclusive
   nested cgroup deductions and finding owners ranked below `--top`. Under each matched owner row, `report`
-  prints `  cgroup: <escaped cgroup>` and each process in that owner's bucket sorted by RSS + swap
-  descending then PID ascending (`  <pid>  <rss> RSS  <swap> swap  <state>  <escaped command>`).
-  `--growth-history` prints the RSS + swap samples used by each growth finding. `--changes` scans all live
+  prints `  cgroup: <escaped cgroup>` and each process in that owner's bucket sorted by RAM + swap
+  descending then PID ascending (`  <pid>  <rss> RAM  <swap> swap  <state>  <escaped command>`).
+  `--growth-history` prints the RAM + swap samples used by each growth finding. `--changes` scans all live
   user processes (including protected processes and browser children, skipping only processes with no `exe_id`)
   against the first comparable same-boot reading within `history_hours`, even across drops or plateaus.
   It keeps every process with at least one matched recorded sample
@@ -312,7 +312,7 @@ files) and device and inode pairs for existing files. A conflict names both path
   `Changes (last <history_hours> h):` section (or `...: none`) before `Findings:` in text mode. Changes are
   information only: they are never stopped and never trigger `--exit-findings` status 3, though unreadable
   or malformed history counts as a state error (exit 1) under `--exit-findings` when `--changes` is set.
-  `--details` prints the pid, RSS + swap size and command of each finding's processes. The
+  `--details` prints the pid, RAM + swap size and command of each finding's processes. The
   `also in` lines list service and terminal tab peers by PID and name. Above ten peers per
   finding, counts replace the lists, including the number of distinct tabs for a terminal.
   Next come the `stop:`, `key:` and `protect:`

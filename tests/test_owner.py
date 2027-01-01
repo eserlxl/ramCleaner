@@ -206,7 +206,7 @@ class OwnerTest(unittest.TestCase):
                         "swap_kb": 200000,
                         "cgroup": yakuake_tab_cg,
                     },
-                    # Second group with larger per-process RSS than kate's cgroup,
+                    # Second group with larger per-process RAM than kate's cgroup,
                     # used to verify cgroup values win over per-process sums when sorting.
                     {
                         "pid": 300,

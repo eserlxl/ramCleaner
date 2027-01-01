@@ -49,7 +49,7 @@ def format_finding(finding: Finding) -> str:
     return (
         f"{finding.rule}  {finding.owner_label}  {len(finding.pids)} "
         f"{'pid' if len(finding.pids) == 1 else 'pids'}  "
-        f"{format_size(finding.rss_kb)} RSS  {format_size(finding.swap_kb)} swap  "
+        f"{format_size(finding.rss_kb)} RAM  {format_size(finding.swap_kb)} swap  "
         f"{finding.reason}"
     )
 
@@ -78,7 +78,7 @@ def format_stop_result(result: StopResult, finding: Finding | None = None) -> st
             swap_kb = sum(proc.swap_kb for proc in stopped_procs)
             parts.append(
                 "At scan time, readings for stopped processes summed to "
-                f"{format_size(rss_kb)} resident memory (RSS) and {format_size(swap_kb)} swap."
+                f"{format_size(rss_kb)} RAM and {format_size(swap_kb)} swap."
             )
     return " ".join(parts)
 

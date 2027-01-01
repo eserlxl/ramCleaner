@@ -211,7 +211,7 @@ class ReportTest(unittest.TestCase):
         owner = next(line for line in lines if line.startswith("workers.scope "))
         finding = next(line for line in lines if line.startswith("idle-clones "))
         self.assertIn("32 MiB RAM", owner)
-        self.assertIn("4 pids  1.2 GiB RSS", finding)
+        self.assertIn("4 pids  1.2 GiB RAM", finding)
 
     def test_closed_report_pipe_exits_quietly(self) -> None:
         proc_root, cgroup_root = build_tree(self.root, [])
@@ -411,8 +411,8 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(rc, 0)
         rows = [line for line in stdout.getvalue().splitlines() if line.startswith("growth ")]
         self.assertCountEqual(rows, [
-            "growth  org.kde.konsole tab 20  1 pid  700 MiB RSS  0 KiB swap  "
-            f"python3 {script} — RSS + swap grew by 600 MiB across 5 scans in 4 h"
+            "growth  org.kde.konsole tab 20  1 pid  700 MiB RAM  0 KiB swap  "
+            f"python3 {script} — RAM + swap grew by 600 MiB across 5 scans in 4 h"
             for script in ("export.py", "index.py", r"daily\x1b.py")
         ])
 
@@ -4109,7 +4109,7 @@ class GrowthLimitSnippetTest(unittest.TestCase):
         self.assertIn("does not reap zombie 30", after)
 
         faster = self._growth_report("faster", (100, 400, 800, 1200, 1212), "--details")
-        self.assertIn("RSS + swap grew by 1.1 GiB", faster)
+        self.assertIn("RAM + swap grew by 1.1 GiB", faster)
         self.assertEqual(
             self._limit_lines(faster),
             [
@@ -4463,7 +4463,7 @@ class OwnerFilterReportTest(unittest.TestCase):
         detailed = run("--details")
         for output in (plain, detailed):
             self.assertNotIn("  cgroup:", output)
-            self.assertNotIn("  305  100 MiB RSS", output)
+            self.assertNotIn("  305  100 MiB RAM", output)
             self.assertIn("org.kde.kate", output)
             self.assertIn("org.mozilla.firefox", output)
             self.assertIn("antigravity-ide", output)
@@ -4477,9 +4477,9 @@ class OwnerFilterReportTest(unittest.TestCase):
         # Match case-insensitively by label or resolved cgroup path, even when ranked beyond --top.
         expected_ide_tail = [
             f"  cgroup: {ide_cg}",
-            "  305  100 MiB RSS  400 MiB swap  D  helper",
-            r"  310  400 MiB RSS  100 MiB swap  S  /usr/bin/node /opt/app/worker.js --tag=ev\x1b[2J\x9b",
-            "  320  50 MiB RSS  0 KiB swap  R  runner --flag",
+            "  305  100 MiB RAM  400 MiB swap  D  helper",
+            r"  310  400 MiB RAM  100 MiB swap  S  /usr/bin/node /opt/app/worker.js --tag=ev\x1b[2J\x9b",
+            "  320  50 MiB RAM  0 KiB swap  R  runner --flag",
             "Findings: none",
         ]
         by_label = run("--top", "1", "--owner", "ANTIGRAVITY-IDE")
@@ -4508,7 +4508,7 @@ class OwnerFilterReportTest(unittest.TestCase):
         self.assertEqual(
             combined_lines[bad_at + 1 : bad_at + 5],
             [
-                f"  {pid}  300 MiB RSS  0 KiB swap  S  /usr/bin/bgworker --idle"
+                f"  {pid}  300 MiB RAM  0 KiB swap  S  /usr/bin/bgworker --idle"
                 for pid in range(401, 405)
             ],
         )
@@ -4590,7 +4590,7 @@ class OwnerFilterReportTest(unittest.TestCase):
             "my-svc supervisor (pid 10) 200 MiB RAM 50 MiB swap 20 MiB in zswap",
         )
         self.assertEqual(lines[2], f"  cgroup: {parent}")
-        self.assertEqual(lines[3], "  10  10 MiB RSS  0 KiB swap  S  /usr/bin/supervisor")
+        self.assertEqual(lines[3], "  10  10 MiB RAM  0 KiB swap  S  /usr/bin/supervisor")
         self.assertEqual(lines[4], "Findings: none")
         self.assertEqual(len(lines), 5)
 
@@ -4607,7 +4607,7 @@ class OwnerFilterReportTest(unittest.TestCase):
             "worker.scope worker (pid 20) 800 MiB RAM 150 MiB swap 60 MiB in zswap",
         )
         self.assertEqual(child_lines[2], f"  cgroup: {child}")
-        self.assertEqual(child_lines[3], "  20  20 MiB RSS  0 KiB swap  S  /usr/bin/worker --pool")
+        self.assertEqual(child_lines[3], "  20  20 MiB RAM  0 KiB swap  S  /usr/bin/worker --pool")
         self.assertEqual(child_lines[4], "Findings: none")
         self.assertEqual(len(child_lines), 5)
 
@@ -5138,7 +5138,7 @@ class ReportJsonTest(unittest.TestCase):
                 "unit_peers": [],
                 "rss_kb": 548 * 1024,
                 "swap_kb": 64 * 1024,
-                "reason": "RSS + swap grew by 512 MiB across 5 scans in 6 min",
+                "reason": "RAM + swap grew by 512 MiB across 5 scans in 6 min",
                 "hidden_until": None,
                 "stop": {"method": "sigterm"},
                 "protect": 'protected_commands = [["/usr/bin/grower", "--serve"]]',

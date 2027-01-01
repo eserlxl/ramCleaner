@@ -227,17 +227,17 @@ def _build_parser() -> argparse.ArgumentParser:
     report_p.add_argument(
         "--growth-history",
         action="store_true",
-        help="Print the RSS + swap samples behind each growth finding.",
+        help="Print the RAM + swap samples behind each growth finding.",
     )
     report_p.add_argument(
         "--changes",
         action="store_true",
-        help="Print live user processes whose RSS + swap grew over the history window (information only).",
+        help="Print live user processes whose RAM + swap grew over the history window (information only).",
     )
     report_p.add_argument(
         "--details",
         action="store_true",
-        help="Print the pid, RSS + swap size and command of each finding's processes, "
+        help="Print the pid, RAM + swap size and command of each finding's processes, "
         "and hide keys for findings and other-user rows.",
     )
     _add_rule_option(report_p)
@@ -681,7 +681,7 @@ def _print_owner_procs(usage: OwnerUsage) -> None:
         swap = format_size(proc.swap_kb)
         state = _escape_unprintable(proc.state)
         cmd = _escape_unprintable(_format_proc_command(proc))
-        print(f"  {proc.pid}  {rss} RSS  {swap} swap  {state}  {cmd}")
+        print(f"  {proc.pid}  {rss} RAM  {swap} swap  {state}  {cmd}")
 
 
 def _print_unit_peers(finding: Finding) -> None:

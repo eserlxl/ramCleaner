@@ -1406,8 +1406,8 @@ class WatchTest(unittest.TestCase):
             findings_lines[:2],
             [
                 (
-                    "growth  org.kde.konsole tab 7  1 pid  896 MiB RSS  0 KiB swap  "
-                    "python3 export.py — RSS + swap grew by 768 MiB across 5 scans in 20 min"
+                    "growth  org.kde.konsole tab 7  1 pid  896 MiB RAM  0 KiB swap  "
+                    "python3 export.py — RAM + swap grew by 768 MiB across 5 scans in 20 min"
                 ),
                 "  42  896 MiB  /usr/bin/python3 /jobs/export.py",
             ],
@@ -2641,10 +2641,10 @@ class WatchTest(unittest.TestCase):
                 self.assertIn("org.kde.yakuake tab 850422", summary)
                 self.assertNotIn("still_alive", body)
                 stopped = "4 processes stopped: 10, 11, 12, 13. Method: SIGTERM."
-                # Each of the four stopped pids had 256 MiB RSS and 64 MiB swap at scan time.
+                # Each of the four stopped pids had 256 MiB RAM and 64 MiB swap at scan time.
                 memory = (
                     "At scan time, readings for stopped processes summed to "
-                    "1.0 GiB resident memory (RSS) and 256 MiB swap."
+                    "1.0 GiB RAM and 256 MiB swap."
                 )
                 if still_alive:
                     body_text = (
@@ -2813,7 +2813,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn(
             f"<3>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
             "Still running: 14. At scan time, readings for stopped processes summed to "
-            "1.0 GiB resident memory (RSS) and 256 MiB swap. "
+            "1.0 GiB RAM and 256 MiB swap. "
             "The copies that remain are too few or too small for ramcleaner clean to find them again.",
             lines,
         )
@@ -2823,7 +2823,7 @@ class WatchTest(unittest.TestCase):
         self.assertIn(
             f"<6>{owner}: 4 processes stopped: 10, 11, 12, 13. Method: SIGTERM. "
             "At scan time, readings for stopped processes summed to "
-            "1.0 GiB resident memory (RSS) and 256 MiB swap.",
+            "1.0 GiB RAM and 256 MiB swap.",
             text.splitlines(),
         )
 
@@ -2918,7 +2918,7 @@ class WatchTest(unittest.TestCase):
             rc = run_watch(self._args(), Config(), notifier=notifier, stopper=stopper)
         self.assertEqual(rc, 0)
         self.assertEqual([f.rule for f in notifier.asked[0]], ["idle-clones"])
-        self.assertIn("1000 MiB resident memory (RSS) and 50 MiB swap", notifier.informed[0][1])
+        self.assertIn("1000 MiB RAM and 50 MiB swap", notifier.informed[0][1])
 
     def test_stop_inform_summary_uses_process_count(self) -> None:
         cases = (
@@ -4594,9 +4594,9 @@ class FormatTest(unittest.TestCase):
     def test_format_finding_and_notification_size(self) -> None:
         small = self._finding(1023 * 1024)
         large = self._finding(1024 * 1024)
-        self.assertIn("1023 MiB RSS", format_finding(small))
+        self.assertIn("1023 MiB RAM", format_finding(small))
         self.assertIn("0 KiB swap", format_finding(small))
-        self.assertIn("1.0 GiB RSS", format_finding(large))
+        self.assertIn("1.0 GiB RAM", format_finding(large))
         self.assertEqual(format_size(1023 * 1024), "1023 MiB")
         self.assertEqual(format_size(1024 * 1024), "1.0 GiB")
         small_summary, _ = _format_notification(small)
@@ -4698,7 +4698,7 @@ class FormatTest(unittest.TestCase):
             format_stop_result(result, self._sized_finding()),
             "2 processes stopped: 10, 11. Method: SIGTERM. Still running: 12. "
             "At scan time, readings for stopped processes summed to "
-            "2.5 GiB resident memory (RSS) and 1.1 GiB swap.",
+            "2.5 GiB RAM and 1.1 GiB swap.",
         )
 
     def test_stop_summary_labels_scan_time_memory(self) -> None:
@@ -4707,7 +4707,7 @@ class FormatTest(unittest.TestCase):
             format_stop_result(result, self._sized_finding()),
             "1 process stopped: 10. Method: SIGTERM. Still running: 11. Skipped: 12 (protected). "
             "At scan time, readings for stopped processes summed to "
-            "1.0 GiB resident memory (RSS) and 512 MiB swap.",
+            "1.0 GiB RAM and 512 MiB swap.",
         )
 
     def test_format_stop_result_no_memory_line_when_nothing_stopped(self) -> None:
@@ -4840,7 +4840,7 @@ class NotifySendTest(unittest.TestCase):
             self.assertNotIn("\x1b", text)
 
     def test_growth_approval_names_scanned_command(self) -> None:
-        evidence = "RSS + swap grew by 512 MiB across 5 scans in 6 h"
+        evidence = "RAM + swap grew by 512 MiB across 5 scans in 6 h"
         config = Config(stop_rules=((r"export\.py$", "daemon stop"),))
         warning = (
             "Stop rule: daemon stop\n"
@@ -5551,7 +5551,7 @@ class NotifySendTest(unittest.TestCase):
         first = dataclasses.replace(
             self._finding("growth-10", (10,)),
             rule="growth",
-            reason="RSS + swap grew by 256 MiB across 5 scans in 6 h",
+            reason="RAM + swap grew by 256 MiB across 5 scans in 6 h",
         )
         second = dataclasses.replace(first, key="growth-11", pids=(11,))
         runner = Mock(return_value=subprocess.CompletedProcess([], 0, "2\n", ""))

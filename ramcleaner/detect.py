@@ -553,7 +553,7 @@ def _growth_findings(
                 pids=(proc.pid,),
                 rss_kb=proc.rss_kb,
                 swap_kb=proc.swap_kb,
-                reason=f"RSS + swap grew by {format_size(live_kb - recorded[0][1])} "
+                reason=f"RAM + swap grew by {format_size(live_kb - recorded[0][1])} "
                        f"across {len(recorded) + 1} scans in {format_age(now - recorded[0][0])}",
                 procs=(proc,),
                 samples=(*recorded, (now, live_kb)),

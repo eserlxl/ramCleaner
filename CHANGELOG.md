@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Process memory is the anonymous part (`RssAnon`) without file-backed and shared pages, which stopping one process may not free and which were counted once per process. Idle groups and growth can therefore show smaller figures. Kernels without `RssAnon` still use `VmRSS`. JSON keys are unchanged; `history.json` records gain `rss_anon`. After the upgrade, `growth` needs four new `watch` recordings and `--changes` one.
+- Finding lines, `report --owner` process lines, growth reasons and the stop summary say `RAM` where they said `RSS`.
 - Owner rows that use process figures instead of cgroup counters end with `(process sum: mixed-user cgroup)` or `(process sum: cgroup memory unreadable)`; the label was `VmRSS`.
 - `owner_stop_rules` match only when all targets have one owner cgroup path and that owner is not nested in another service, scope or container. Before, a rule could stop the host's unit for a process of a same-named unit in a rootless container. Where no rule matches, the normal signals are offered.
 - A service nested in an application's cgroup is its own owner, so a rule for the application no longer applies to it.
