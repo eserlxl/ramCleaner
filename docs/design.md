@@ -56,7 +56,7 @@ The owner of a process is derived from its cgroup path, not its parent:
 - `app[-<launcher>]-<appid>-<n>.scope` and `app[-<launcher>]-<appid>@<id>.service` → the application `<appid>`
   (for example `org.kde.yakuake`), dropping any launcher prefix (such as `gnome-` or `flatpak-`) and with
   any `\x2d` escape decoded.
-- a `tab(<pid>).scope` (Konsole/Yakuake) below such a scope is its own owner, "`<appid>` tab
+- a `tab(<pid>).scope` (Konsole/Yakuake) below such an application is its own owner, "`<appid>` tab
   `<pid>`": each tab runs unrelated work, and a daemon started from a tab stays in it.
 - a `vte-spawn-<uuid>.scope` (GNOME Terminal, Console, Ptyxis) directly below `app[-<launcher>]-<appid>.slice`
   is its own owner, "`<appid>` tab `<uuid>`", dropping any launcher prefix and with any `\x2d` escape
@@ -66,8 +66,9 @@ The owner of a process is derived from its cgroup path, not its parent:
 - elsewhere, `<name>.service` and any plain child cgroup below it → that unit, labelled
   `<name>.service`.
 
-In both cases, a service's delegated child cgroups remain part of its memory, while walking up
-stops at a nested `.service`, `.scope` or `.slice`, which is its own owner.
+Under an ordinary service, a nested `.service`, `.scope` or `.slice` is its own owner. A nested
+`.service` also owns its subtree below an application scope, application service or terminal tab.
+Plain subdirectories keep their enclosing owner. A terminal's `main.scope` belongs to the application.
 
 Each report row names both the owner and the process that is really responsible (the root of the
 heaviest process subtree inside that cgroup, followed down to the child holding most of it), so the
@@ -193,12 +194,14 @@ Stopping is per finding and only after approval.
   sends nothing. `watch` never falls back from a rule.
 - An **owner stop rule** (`owner_stop_rules`) maps an owner name to a graceful command such as
   `systemctl --user stop indexer.service` or `flatpak kill org.example.App`. Owner rules are
-  tried after every regex stop rule and match only when every verified target's owner equals the
-  name exactly, as the owner label or the last component of the owner cgroup from
-  `resolve_owner`. A terminal tab is its own owner, so a rule naming the terminal app never stops
-  work inside its tabs. `match_stop_rule` applies both kinds, so the preview, `report --details`,
-  `report --json`, `clean`, `watch` and the run-time preview and unverified-member checks treat
-  them alike.
+  tried after regex rules. All targets must share one resolved owner cgroup path. Every component
+  above the owner must be a `.slice` or the caller's `user@UID.service`. The name must match the
+  owner label or the last component of that path exactly. A tab nested under a terminal scope
+  cannot match an owner rule, even by its own name. `match_stop_rule` applies the same checks
+  in `report --details`, `report --json`, `clean` and `watch` for preview and execution.
+- Just before running either kind of stop rule, ramCleaner polls the verified targets' open
+  pidfds. It skips exited members as `gone`. If none remain or the remaining members no longer
+  select the previewed command, ramCleaner runs no command and sends no signals.
 - For a `zombie` finding without a stop rule, ramCleaner sends `SIGCHLD` to the parent through
   its pidfd. It checks each child every 0.2 s for up to 2 s. Reaping is confirmed when the
   child's `/proc/PID` directory disappears or its `stat` shows the same PID with a different
@@ -211,11 +214,15 @@ Stopping is per finding and only after approval.
   After a stop rule or `SIGTERM`, ramCleaner polls each target's open pidfd every 0.2 s for up to
   `term_timeout` (default 10 s). The pidfd becomes readable when the last thread exits. A target
   with a nonready pidfd counts as still alive even if its leader is a zombie or its `/proc/PID`
-  data becomes unreadable. With an explicit `--force`, post-grace re-check each `SIGTERM` survivor
-  and send SIGKILL only when `start_ticks` and cmdline still match the scan and the process is not
-  protected, then poll up to 2 s more. `PermissionError` on SIGCHLD, SIGTERM or SIGKILL skips that
+  data becomes unreadable. With `--force`, ramCleaner rechecks each `SIGTERM` survivor after the
+  grace period, sends `SIGKILL` only to those that pass the checks below and polls up to 2 s more.
+  `PermissionError` on SIGCHLD, SIGTERM or SIGKILL skips that
   pid as not permitted and continues with the remaining pids; that pid is neither stopped nor still
   alive.
+- For every finding, ramCleaner compares each target's resolved owner cgroup path with the scan
+  before a stop rule and before each signal. Moving between plain subdirectories of one owner
+  is allowed. A move to another owner, even one with the same label, skips the target as
+  `owner changed` for growth and zombie findings or `no longer an idle clone` for idle clones.
 - Before sending any signal, a pidfd is opened for each pid and its `/proc/PID` entry is
   re-checked: same start time (`start_ticks`) and same cmdline as in the scan, caller UID match
   from `/proc/PID/status`, and not protected. Signals (`SIGCHLD`, `SIGTERM` and `--force` `SIGKILL`)
@@ -224,12 +231,15 @@ Stopping is per finding and only after approval.
   `start_ticks` or cmdline mismatch is skipped as pid reuse, a UID mismatch or unreadable/missing
   `Uid:` line in `/proc/PID/status` is skipped as not permitted, and a protected process is skipped
   as protected. If the process details cannot be read and the pidfd is still nonready, the
-  target is skipped as `protection unverified`. A residual exec window remains between that re-read and
-  SIGKILL in which the same task can exec. A pid that vanished, was reused, is owned by another UID
+  target is skipped as `protection unverified`. A task can still exec, move or exit between the
+  last check and the action. A pid that vanished, was reused, is owned by another UID
   (or has an unverified `Uid:`), or is protected before the first signal has its pidfd closed and is
-  skipped. For idle clones, ramCleaner rechecks each worker's controlling terminal and both CPU
-  counters before running a stop rule and immediately before sending `SIGTERM`. If the terminal or
-  either counter has changed since the scan, ramCleaner skips the worker as `no longer an idle clone`.
+  skipped.
+- For idle clones, ramCleaner checks the controlling terminal, command, sleeping state and both
+  CPU counters before a stop rule or `SIGTERM`. A worker may wake up and use CPU handling `SIGTERM`.
+  For commands that may run a relative script, the working directory's device and inode must
+  still match the scan at the first action and again before `SIGKILL`. A failed clone check
+  skips the worker as `no longer an idle clone`.
 - The stop summary (`watch`'s journal line and follow-up notification body, and `clean`'s output)
   sums the resident set size (`rss_kb`) and swap (`swap_kb`) recorded at scan time for pids in
   `StopResult.stopped`. Several processes can count the same shared page in their RSS, so this sum

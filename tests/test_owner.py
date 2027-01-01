@@ -91,6 +91,22 @@ class OwnerTest(unittest.TestCase):
         self.assertEqual(resolve_owner(worker + "/a"), expected)
         self.assertEqual(resolve_owner(worker + "/b"), expected)
 
+    def test_service_below_an_application_owns_its_subtree(self) -> None:
+        for app in ("/app.slice/app-editor-1.scope", "/app.slice/app-editor@1.service"):
+            tab = f"{app}/tab(42).scope"
+            with self.subTest(app=app):
+                self.assertEqual(resolve_owner(f"{app}/main.scope"), (Owner(app="editor"), app))
+                self.assertEqual(resolve_owner(f"{app}/pool"), (Owner(app="editor"), app))
+                self.assertEqual(
+                    resolve_owner(f"{tab}/pool"), (Owner(app="editor", tab="42"), tab),
+                )
+            for parent in (app, tab):
+                service = rf"{parent}/my\x2dworker.service"
+                with self.subTest(service=service):
+                    expected = (Owner(unit="my-worker"), service)
+                    self.assertEqual(resolve_owner(service), expected)
+                    self.assertEqual(resolve_owner(f"{service}/pool"), expected)
+
     def test_delegated_scope_and_vte_children_keep_owner(self) -> None:
         base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
         tab = f"{base}/app-gnome-org.gnome.Terminal.slice/vte-spawn-0e9b3c1a.scope"

@@ -390,6 +390,57 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.stopped, (10, 12))
         self.assertEqual(result.still_alive, ())
 
+    def test_growth_stop_requires_the_scanned_owner_path(self) -> None:
+        config = Config(min_growth_mb=64)
+        finding = self._growth_finding(config)
+        worker = self.specs[0]
+        # The label and unit name still match in the other slice.
+        moved = {**worker, "cgroup": "/other.slice/app.slice/worker-10.service"}
+        for rules in (
+            {},
+            {"stop_rules": (("bun", "fixture-stop"),)},
+            {"owner_stop_rules": (("worker-10", "fixture-stop"),)},
+        ):
+            with self.subTest(rules=rules):
+                write_proc(self.proc_root, moved)
+                self.signals.clear()
+                self.runs.clear()
+                result = self.stop(finding, replace(config, **rules))
+                self.assertEqual(result.skipped, ((10, "owner changed"),))
+                self.assertEqual(self.signals, [])
+                self.assertEqual(self.runs, [])
+                self._assert_stop_partition(result)
+
+        write_proc(self.proc_root, {**worker, "cgroup": worker["cgroup"] + "/pool"})
+        self.assertEqual(self.stop(finding, config).stopped, (10,))
+        self.assertEqual(self.signals, [(10, signal.SIGTERM)])
+
+    def test_zombie_parent_owner_rechecked_between_signals(self) -> None:
+        stages = (signal.SIGCHLD, signal.SIGTERM, signal.SIGKILL)
+        for index, stage in enumerate(stages):
+            with self.subTest(before=stage):
+                self._reset_stop_tracking()
+                finding = self._zombie_finding()
+                self.ignore_sigterm.add(20)
+                moved = {**asdict(finding.procs[0]), "cgroup": "/other.slice/daemon.service"}
+
+                def send(token: int, sig: int, index: int = index, moved: dict = moved) -> None:
+                    self.fake_send_signal(token, sig)
+                    if len(self.signals) == index:
+                        write_proc(self.proc_root, moved)
+
+                if index == 0:
+                    write_proc(self.proc_root, moved)
+                result = stop_finding(
+                    finding, Config(term_timeout=0), force=True,
+                    proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+                    pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+                    run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+                )
+                self.assertEqual(self.signals, [(20, sig) for sig in stages[:index]])
+                self.assertEqual(result.skipped, ((20, "owner changed"),))
+                self._assert_stop_partition(result)
+
     def test_clone_terminal_change_blocks_sigterm(self) -> None:
         worker = {**self.specs[0], "tty_nr": 34817}
         for pid in range(10, 14):
@@ -487,6 +538,40 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(result.skipped, ((11, "no longer an idle clone"),))
         self.assertEqual(result.stopped, (10, 12, 13))
         self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in (10, 12, 13)])
+
+    def test_force_rechecks_relative_script_cwd_and_owner_but_allows_activity(self) -> None:
+        worker = {**self.specs[0], "comm": "python3", "cmdline": ("python3", "worker.py")}
+        changes = {
+            10: {"cwd": self.root},
+            11: {"cwd": None},
+            12: {"cgroup": "/other.slice/app.slice/worker-10.service"},
+            13: {"cgroup": worker["cgroup"] + "/pool", "state": "R", "cpu_ticks": 1},
+        }
+        for pid in changes:
+            write_proc(self.proc_root, {**worker, "pid": pid})
+        procs = scan_processes(self.proc_root)
+        config = Config(term_timeout=0)
+        finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
+        self.ignore_sigterm.update(finding.pids)
+
+        def send(token: int, sig: int) -> None:
+            self.fake_send_signal(token, sig)
+            if sig == signal.SIGTERM:
+                pid = self.token_to_pid[token]
+                write_proc(self.proc_root, {**worker, "pid": pid, **changes[pid]})
+
+        result = stop_finding(
+            finding, config, force=True, proc_root=self.proc_root, cgroup_root=self.cgroup_root,
+            pidfd_open=self.fake_pidfd_open, send_signal=send, close=self.fake_close,
+            run=self.fake_run, sleep=self.fake_sleep, monotonic=self.fake_monotonic,
+        )
+        terms = [(pid, signal.SIGTERM) for pid in changes]
+        self.assertEqual(self.signals, terms + [(13, signal.SIGKILL)])
+        self.assertEqual(
+            result.skipped, tuple((pid, "no longer an idle clone") for pid in (10, 11, 12)),
+        )
+        self.assertEqual(result.stopped, (13,))
+        self._assert_stop_partition(result)
 
     def test_relative_node_preload_cwd_rechecked(self) -> None:
         worker = {
@@ -1283,6 +1368,47 @@ class ActionsTest(unittest.TestCase):
         procs = scan_processes(self.proc_root)
         finding, = detect(procs, procs, config, 100000.0, 100, [], cgroup_root=self.cgroup_root)
         return finding
+
+    def test_stop_rule_skipped_when_all_verified_pidfds_are_ready(self) -> None:
+        config = Config(stop_rules=(("bun", "fixture-stop"),))
+        with patch("ramcleaner.actions._pidfd_ready", return_value=True):
+            result = self.stop(config=config, force=True)
+        self.assertEqual(self.runs, [])
+        self.assertEqual(self.signals, [])
+        self.assertEqual(
+            result, StopResult(self.finding.key, "skipped", (), (), ((10, "gone"), (11, "gone"))),
+        )
+        self._assert_stop_partition(result)
+
+    def test_stop_rule_must_still_match_after_pidfd_poll(self) -> None:
+        config = Config(
+            min_clones=2, min_group_mb=1,
+            stop_rules=(("^worker ", "stop-A"), ("--serve", "stop-B")),
+        )
+        finding = self._detect_worker_clones(config)
+
+        def ready(token: int) -> bool:
+            # PID 10 exits while PID 11 is being verified.
+            if self.token_to_pid[token] == 10 and len(self.opened_tokens) == 2:
+                return True
+            return self.fake_pidfd_ready(token)
+
+        with patch("ramcleaner.actions._pidfd_ready", ready):
+            blocked = self.stop(finding, config)
+            self.assertEqual(self.runs, [])
+            self.assertEqual(self.signals, [])
+            self.assertEqual(
+                blocked.skipped, ((10, "gone"), (11, "stop rule changed since preview")),
+            )
+            self._assert_stop_partition(blocked)
+
+            self._reset_stop_tracking()
+            same_rule = replace(config, stop_rules=(("--serve", "stop-B"),))
+            allowed = self.stop(finding, same_rule)
+        self.assertEqual(allowed, StopResult(finding.key, "rule: stop-B", (11,), (), ((10, "gone"),)))
+        self.assertEqual(self.runs, [(["stop-B"], False, 60)])
+        self.assertEqual(self.signals, [])
+        self._assert_stop_partition(allowed)
 
     def test_vanished_member_cannot_switch_approved_stop_rule(self) -> None:
         config = Config(
@@ -2807,7 +2933,7 @@ class OwnerStopRulesTest(unittest.TestCase):
     stop = ActionsTest.stop
     _reset_stop_tracking = ActionsTest._reset_stop_tracking
 
-    USER = "/user.slice/user-1000.slice/user@1000.service"
+    USER = f"/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
     UNIT_CG = f"{USER}/background.slice/indexer.service"
     FLATPAK_CG = f"{USER}/app.slice/app-flatpak-org.example.App-123.scope"
     TERMINAL_CG = f"{USER}/app.slice/app-org.kde.konsole-1.scope"
@@ -2834,6 +2960,42 @@ class OwnerStopRulesTest(unittest.TestCase):
             procs=tuple(procs[pid] for pid in pids),
         )
         return self.finding
+
+    def test_owner_rule_requires_one_path_with_only_slices_and_own_manager_above(self) -> None:
+        config = Config(owner_stop_rules=(
+            ("indexer.service", "stop-indexer"),
+            ("org.example.App", "stop-app"),
+            ("org.kde.konsole tab 42", "stop-tab"),
+        ))
+        for paths in (
+            (self.UNIT_CG, f"{self.USER}/app.slice/indexer.service"),
+            (self.FLATPAK_CG, self.FLATPAK_CG.replace("123.scope", "456.scope")),
+            (f"{self.FLATPAK_CG}/indexer.service",),
+            (f"{self.USER}/outer.service/app.slice/indexer.service",),
+            (f"{self.USER}/outer.scope/app.slice/indexer.service",),
+            (f"{self.USER}/delegated/app.slice/indexer.service",),
+            (f"/user.slice/user@{os.getuid() + 1}.service/app.slice/indexer.service",),
+            (self.TAB_CG,),
+        ):
+            with self.subTest(paths=paths):
+                finding = self._owner_finding(*(
+                    {"pid": pid, "cgroup": path} for pid, path in enumerate(paths, 30)
+                ))
+                self.assertIsNone(match_stop_rule(finding.procs, config))
+                self.assertIsNone(stop_rule_preview(finding, config))
+                result = self.stop(finding, config)
+                self.assertEqual(result.stopped, finding.pids)
+                self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in finding.pids])
+                self.assertEqual(self.runs, [])
+
+        finding = self._owner_finding(
+            {"pid": 30, "cgroup": "/background.slice/indexer.service/a"},
+            {"pid": 31, "cgroup": "/background.slice/indexer.service/b"},
+        )
+        self.assertEqual(match_stop_rule(finding.procs, config), "stop-indexer")
+        self.assertEqual(self.stop(finding, config).stopped, finding.pids)
+        self.assertEqual(self.runs, [(["stop-indexer"], False, 60)])
+        self.assertEqual(self.signals, [])
 
     def test_owner_stop_rules_match_unit_and_app_without_matching_tabs(self) -> None:
         indexer = ({"pid": 30, "comm": "node", "cmdline": ("/usr/bin/node", "/opt/indexer/main.js"),

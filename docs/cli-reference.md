@@ -152,19 +152,22 @@ Answering `d` or `details` prints one line per process in the finding (`  <pid> 
 
 Optional sentences such as `Still running: 14.` and `Skipped: 15 (not permitted).` precede the memory sentence. Only targets that exited contribute their resident set size (RSS) and swap readings from the scan. Shared pages can contribute to several RSS readings, so the amount of RAM freed can differ from the sum. If no target exited, as when a parent reaps zombies after `SIGCHLD` and keeps running, the summary omits the memory sentence.
 
+Before a stop rule and before each signal, ramCleaner compares the target's resolved owner cgroup path with the path recorded at scan time. Moves between plain subdirectories of that owner are allowed. Just before running a rule, ramCleaner polls the open pidfds. It runs the command only if at least one target remains and the remaining targets still select the approved command.
+
 Each pid in `Skipped:` carries one of these reasons:
 
-- `gone`: the process exited before it was signalled.
-- `not permitted`: it belongs to another user, or the kernel refused the pidfd or signal.
+- `gone`: the process exited before the signal or stop command.
+- `not permitted`: the caller's UID could not be matched, or the kernel refused the pidfd or signal.
+- `owner changed`: a growth target or zombie parent moved to a different owner since the scan.
 - `pid reused`: its start time, command line or executable changed since the scan.
 - `protected`: a protection rule now matches it, or its cgroup carries `user.oomd_omit` or `user.oomd_avoid`.
 - `protection unverified`: its cgroup, executable or protection state could not be read, so it was not risked.
-- `no longer an idle clone`: an idle-clones member used CPU, changed terminal, command, owner or working directory since the scan.
+- `no longer an idle clone`: before the first action, the worker was no longer sleeping, used CPU, or changed its terminal or command. This reason also covers an owner change or a changed or unreadable working directory for a relative script, including before `SIGKILL`.
 - `parent cannot reap`: a zombie finding's parent is itself a zombie, dead, stopped or traced.
 - `no reapable zombie children`: none of the finding's zombies is still an unreaped child of that parent.
 - `growth subsided`: a growth finding's memory no longer meets the growth thresholds at approval time (a prompt left open or a notification answered late).
-- `rule skipped for unverified member`: a stop rule matched, but another member was skipped or failed, so the rule (which receives no PID list) did not run for the rest.
-- `stop rule changed since preview`: the stop rule that now matches differs from the one shown before approval.
+- `rule skipped for unverified member`: another member failed verification for a reason other than `gone`, so the rule (which receives no PID list) did not run for the rest.
+- `stop rule changed since preview`: the remaining targets would use a different stop method or command from the one shown before approval.
 - `alternate scan roots`: the scan used a `/proc` or cgroup root other than the live one.
 - `not in scan`: the pid has no scanned identity to verify.
 
@@ -185,7 +188,7 @@ If another ramCleaner run holds a stop lock when an approval (or the rule follow
 
 When a stop without a rule leaves processes running and `clean` ran without `--force`, `clean` prints one more line after the final summary: `To send SIGKILL, run ramcleaner clean --force in a terminal.` A complete stop, a run under `--force`, or a rule stop (which gets the follow-up prompt below instead) prints nothing new; when that follow-up SIGTERM is accepted and still leaves processes running without `--force`, the line follows its summary, and the exit status is unchanged. The line is a hint only; `SIGKILL` is still sent only under `--force`.
 
-When the stop used a configured `stop_rules` or `owner_stop_rules` command (`Method: rule: ...` or `Method: rule failed: ...`) and processes are still running, `clean` asks once more: `Send SIGTERM to the N still running? [y/N] `, or under `--force` `Send SIGTERM, then SIGKILL after <term_timeout> s, to the N still running? [y/N] `. Only `y` or `yes` (case-insensitive) sends `SIGTERM` to exactly those surviving pids, skipping the stop rule and re-verifying each pid through its pidfd (start time, cmdline, caller UID and protection) as for any stop; with `--force`, survivors of that `SIGTERM` get `SIGKILL` after the grace period. `clean` prints a second summary line for that follow-up, and its exit status comes from the follow-up: `0` when nothing is left running and neither stop reported an error (a rule command that exits non-zero is not one by itself), `1` otherwise. Any other answer or `EOF` sends nothing, and the exit status is `1` as for any partial stop. `watch` never offers this follow-up; when processes survive its stop, the journal line and the follow-up notification body end with the terminal step instead: `Run ramcleaner clean in a terminal; after the rule it offers SIGTERM for the processes still running.` after a rule, or `To send SIGKILL, run ramcleaner clean --force in a terminal.` after `SIGTERM`.
+When the stop used a configured `stop_rules` or `owner_stop_rules` command (`Method: rule: ...` or `Method: rule failed: ...`) and processes are still running, `clean` asks once more: `Send SIGTERM to the N still running? [y/N] `, or under `--force` `Send SIGTERM, then SIGKILL after <term_timeout> s, to the N still running? [y/N] `. Only `y` or `yes` (case-insensitive) approves `SIGTERM` for those surviving pids. `clean` skips the rule and repeats the usual checks, including the owner path, before signalling each survivor through its pidfd. With `--force`, `clean` rechecks survivors after the grace period and sends `SIGKILL` only to those that still pass. `clean` prints a second summary line for that follow-up, and its exit status comes from the follow-up: `0` when nothing is left running and neither stop reported an error (a rule command that exits non-zero is not one by itself), `1` otherwise. Any other answer or `EOF` sends nothing, and the exit status is `1` as for any partial stop. `watch` never offers this follow-up; when processes survive its stop, the journal line and the follow-up notification body end with the terminal step instead: `Run ramcleaner clean in a terminal; after the rule it offers SIGTERM for the processes still running.` after a rule, or `To send SIGKILL, run ramcleaner clean --force in a terminal.` after `SIGTERM`.
 
 `clean` reads `--history-file` without modifying it. When fewer than 4 recorded scans from the current boot fall within `history_hours` of now, `clean` prints the same advisory note to `stderr` after the findings.
 

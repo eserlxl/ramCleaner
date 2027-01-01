@@ -289,21 +289,23 @@ def _wait_for_exit(
         sleep(0.2)
 
 
-def _owner_names(proc: Proc) -> tuple[str, str]:
-    owner, owner_cg = resolve_owner(proc.cgroup)
-    return owner.label, owner_cg.rsplit("/", 1)[-1]
-
-
 def match_stop_rule(targets: Sequence[Proc], config: Config) -> str | None:
     for pattern, command in config.stop_rules:
         if any(re.search(pattern, " ".join(proc.cmdline)) for proc in targets):
             return command
     if not targets or not config.owner_stop_rules:
         return None
-    # An owner rule stops a whole unit or app, so every target must belong to it.
-    names = [_owner_names(proc) for proc in targets]
-    for owner, command in config.owner_stop_rules:
-        if all(owner in proc_names for proc_names in names):
+    # Equal labels can name distinct app instances or units under another manager.
+    owner, owner_cg = resolve_owner(targets[0].cgroup)
+    if any(resolve_owner(proc.cgroup)[1] != owner_cg for proc in targets[1:]):
+        return None
+    *parents, unit = owner_cg.lstrip("/").split("/")
+    manager = f"user@{os.getuid()}.service"
+    if any(part != manager and not part.endswith(".slice") for part in parents):
+        return None
+    names = owner.label, unit
+    for name, command in config.owner_stop_rules:
+        if name in names:
             return command
     return None
 
@@ -430,13 +432,18 @@ def stop_finding(
                 return "protected", ()
         except (OSError, ValueError):
             return _PROTECTION_UNVERIFIED, ()
-        if finding.rule == "idle-clones" and sig in (None, signal.SIGTERM):
+        if (
+            current.cgroup != scanned.cgroup
+            and resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
+        ):
+            reason = "no longer an idle clone" if finding.rule == "idle-clones" else "owner changed"
+            return reason, ()
+        if finding.rule == "idle-clones":
             command = _command(scanned, lossless=True)
-            if (
+            if sig in (None, signal.SIGTERM) and (
                 not remained_idle(scanned, current)
                 or current.tty_nr != scanned.tty_nr
                 or _command(current, lossless=True) != command
-                or resolve_owner(current.cgroup)[1] != resolve_owner(scanned.cgroup)[1]
             ):
                 return "no longer an idle clone", ()
             if _may_run_relative_script(command):
@@ -548,6 +555,17 @@ def stop_finding(
                 skip_reason = "rule skipped for unverified member"
             elif matched_command != _preview_stop_command(finding, config, caller_uid):
                 skip_reason = "stop rule changed since preview"
+            elif matched_command is not None:
+                # A member can exit while we verify its peers, even the only rule match.
+                for pid in active:
+                    if pidfd_ready(pidfds[pid]):
+                        skipped.append((pid, "gone"))
+                        close(pidfds.pop(pid))
+                if len(pidfds) != len(active):
+                    active = list(pidfds)
+                    remaining = [proc for proc in targets if proc.pid in pidfds]
+                    if not remaining or match_stop_rule(remaining, config) != matched_command:
+                        skip_reason = "stop rule changed since preview"
             if skip_reason is not None:
                 skipped.extend((pid, skip_reason) for pid in active)
                 return StopResult(

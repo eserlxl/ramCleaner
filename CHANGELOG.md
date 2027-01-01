@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - idle-clones no longer merges the workers of different projects when only the launcher, an attached option or a rewritten title depends on the working directory: a relative launcher such as `.venv/bin/python`, `--loader=./x`, `-r./boot`, `perl -Ilib`, `node --eval=...` and `npm run dev` now need one shared directory.
 - A helper whose first thread has ended while its other threads still work is no longer taken for dead, so the parent that waits for it is not reported as idle.
+- Every rule compares a target's owner with the scan before a stop rule and before each signal. A growth target or zombie parent that moved to another application is skipped as `owner changed`.
+- `clean --force` checks the working directory of a relative script again before SIGKILL, so a worker that moved to another project after SIGTERM is not killed.
+- A stop rule does not run when every approved process has already exited.
+
+### Changed
+
+- `owner_stop_rules` match only when all targets have one owner cgroup path and that owner is not nested in another service, scope or container. Before, a rule could stop the host's unit for a process of a same-named unit in a rootless container. Where no rule matches, the normal signals are offered.
+- A service nested in an application's cgroup is its own owner, so a rule for the application no longer applies to it.
 
 ## [0.4.1] - 2026-12-25
 

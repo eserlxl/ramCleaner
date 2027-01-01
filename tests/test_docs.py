@@ -285,7 +285,7 @@ class StopSummaryDocsTest(unittest.TestCase):
         self.assertEqual(
             _documented_reasons(reference, "Each pid in `Errors:`"), error_reasons
         )
-        self.assertEqual((len(skip_reasons), len(error_reasons)), (13, 6))
+        self.assertEqual((len(skip_reasons), len(error_reasons)), (14, 6))
 
     def test_extractor_rejects_unreadable_reason(self) -> None:
         # The constant lets the walk finish, so an extractor that skips the

@@ -114,6 +114,10 @@ def resolve_owner(cgroup_path: str) -> tuple[Owner, str]:
         if matched is not None:
             app_idx = idx
             app_name = matched
+        elif part.endswith(".service"):
+            # A nested service owns its subtree, even under a terminal tab.
+            app_idx = None
+            app_name = None
 
     if app_idx is not None and app_name is not None:
         # Each terminal tab runs unrelated work (a shell, an agent session, a daemon
