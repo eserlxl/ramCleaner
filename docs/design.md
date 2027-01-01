@@ -98,14 +98,16 @@ with an id, the processes involved, their RAM and swap, and a one-line reason.
    such as `rust-analyzer` can receive their project over a pipe, so different projects
    can have identical command lines. The cost is that genuine copies started in different
    folders are no longer reported together.
-   A process that directly parents a live worker with the same clone identity in the latest
-   sample is a pool supervisor, even when the child is busy. A helper is also excluded when a
+   A process that directly parents a live worker with the same executable, command and terminal in
+   the latest sample is a pool supervisor, even when the child is busy, works in another folder or
+   belongs to a nested service. A helper is also excluded when a
    descendant gains CPU ticks between samples (from its own work or reaped children) or is in
    uninterruptible sleep (state `D`) in either sample.
    Each process in the chain must be live in both samples with the same PID, start ticks, and
    parent PID. In each sample, a leader in state `Z` with more than one thread counts as live.
    Its activity can exclude waiting ancestors, but the leader cannot be an idle clone.
-   The whole chain must share one owner and controlling terminal in both samples.
+   The whole chain must share one controlling terminal and one owner in both samples; a child may
+   also belong to a service nested in its parent's owner.
    Only the remaining workers count toward the thresholds and appear as stop targets.
    An idle member must be in state `S` or `I` in both samples, with no change in either its own
    CPU ticks or its reaped children's CPU ticks. A group qualifies when at least `min_clones`
@@ -135,6 +137,8 @@ with an id, the processes involved, their RAM and swap, and a one-line reason.
    live reading must have gained at least `min_growth_mb` (default 512 MiB) over the baseline.
    No step may account for more than 75 % of the net increase from baseline to live. At least
    25 % must come after the sample at zero-based index `n // 2`, where `n` includes the live sample.
+   When the latest baseline fails these checks, each later recording is tried in its place, so a
+   leak that follows a large load at startup is measured from the loaded size.
    The finding carries only these samples, and its reason gives their increase, count and span
    (`across 5 scans in 2 h`). Chromium and Electron child processes (a
    `--type=` argument set to `renderer`, `gpu-process`, `utility`, `zygote`, `crashpad-handler`,
@@ -203,7 +207,8 @@ zombies with no live threads. A leader in state `Z` with `Threads` greater than 
   so the warning is conditional.
 - If `resolve_owner` identifies an application outside a tab, ramCleaner also looks for processes
   in tab scopes under that same application cgroup, including applications launched inside a tab.
-  Closing the terminal closes its tabs.
+  Closing the terminal closes its tabs. GNOME Terminal, Console and Ptyxis keep their tabs outside
+  the application's own cgroup, so their tabs are not listed.
   A target in a tab gets no terminal warning. When a PID matches both rules, the terminal
   explanation covers it once.
 
@@ -223,7 +228,8 @@ These peers are for display only. They never become additional signal targets.
 - An **owner stop rule** (`owner_stop_rules`) maps an owner name to a graceful command such as
   `systemctl --user stop indexer.service` or `flatpak kill org.example.App`. Owner rules are
   tried after regex rules. All targets must share one resolved owner cgroup path. Every component
-  above the owner must be a `.slice` or the caller's `user@UID.service`. The name must match the
+  above the owner must be a `.slice` or the caller's `user@UID.service`. A command with `--user`
+  needs that user manager among them, because a system unit can have the same name. The name must match the
   owner label or the last component of that path exactly. A tab nested under a terminal scope
   cannot match an owner rule, even by its own name, and a rule naming the terminal app does not
   match a target inside a tab. `match_stop_rule` applies the same checks

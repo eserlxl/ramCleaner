@@ -168,7 +168,7 @@ Each pid in `Skipped:` carries one of these reasons:
 - `gone`: the process exited before the signal or stop command.
 - `not permitted`: the caller's UID could not be matched, or the kernel refused the pidfd or signal.
 - `owner changed`: a growth target or zombie parent moved to a different owner since the scan.
-- `pid reused`: its start time, command line or executable changed since the scan.
+- `pid reused`: its start time, command line, executable or initial stack address changed since the scan (the last one shows a new program started through the same interpreter).
 - `protected`: a protection rule now matches it, or its cgroup carries `user.oomd_omit` or `user.oomd_avoid`.
 - `protection unverified`: its cgroup, executable or protection state could not be read, so it was not risked.
 - `no longer an idle clone`: the worker woke or used CPU before the first action, or changed its terminal or command before a rule or `SIGTERM`. This reason also covers an owner change or a changed or unreadable working directory, including before `SIGKILL`.
@@ -336,7 +336,7 @@ eval "$(ramcleaner completion bash)"
 
 By default, state files live in `$XDG_STATE_HOME/ramcleaner/` when `XDG_STATE_HOME` is an absolute path. If the variable is unset, empty, or relative, state files live in `~/.local/state/ramcleaner/`. Passing `--history-file PATH` places `ignored.json` and the scan lock `watch.lock` in `PATH`'s parent directory. `history.json` and `ignored.json` are written with mode 0600 because `ignored.json` holds command lines.
 
-Before opening the configuration or state files, `report`, `clean`, `watch` and `ignored` check that the history path, the active `config.toml`, `ignored.json`, `watch.lock` and the two `.corrupt` backup paths are distinct. This includes symbolic links and hard links. A conflict prints `invalid --history-file: '<path>' conflicts with '<path>'` to `stderr` and exits `2`. If the check fails with a filesystem error, the command prints `cannot validate --history-file: <error>` and also exits `2`.
+Before opening the configuration or state files, `report`, `clean`, `watch` and `ignored` check that the history path, the active `config.toml`, `ignored.json`, `watch.lock` and the two `.corrupt` backup paths are distinct. This includes symbolic links and hard links. A conflict prints `invalid --history-file: '<path>' conflicts with '<path>'` to `stderr` and exits `2`. If a command that writes cannot check a state path, it prints `cannot validate --history-file: <error>` and also exits `2`. `report` and the `ignored` listing go on without that check, and an unreadable `config.toml` gives the usual configuration error.
 
 For an approved stop, `clean` and `watch` first take `watch.lock` in the default state directory even when `--history-file` points elsewhere. The first approval creates the directory and lock file if needed. The file remains after the lock is released. When the history file is in the default state directory, `watch` reuses the lock it already holds.
 

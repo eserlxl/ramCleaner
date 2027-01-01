@@ -31,7 +31,9 @@ from ramcleaner.procscan import (
     _parse_cmdline,
     _parse_comm,
     _parse_stat,
+    _parse_stat_with_stack,
     _parse_status,
+    _stack_id,
     oomd_spared,
 )
 
@@ -165,7 +167,8 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
         with (entry / "stat").open(encoding="utf-8", errors="surrogateescape", newline="") as stat:
             (
                 pid_num, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks,
-            ) = _parse_stat(stat.read())
+                startstack,
+            ) = _parse_stat_with_stack(stat.read())
         cmdline, cmdline_bytes = _parse_cmdline((entry / "cmdline").read_bytes())
         status_text = (entry / "status").read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
@@ -212,6 +215,7 @@ def _read_proc(proc_root: Path, pid: int, scanned_exe_id: str | None = None) -> 
         innermost_pid=innermost_pid,
         threads=threads,
         exe_id=exe_id,
+        stack_id=_stack_id(startstack),
     )
 
 
@@ -299,7 +303,8 @@ def match_stop_rule(targets: Sequence[Proc], config: Config) -> str | None:
         return None
     names = owner.label, unit
     for name, command in config.owner_stop_rules:
-        if name in names:
+        # The user manager's unit can share its name with a system unit that runs as this user.
+        if name in names and (manager in parents or "--user" not in command.split()):
             return command
     return None
 
@@ -413,6 +418,8 @@ def stop_finding(
         if (
             current.start_ticks != scanned.start_ticks
             or current.cmdline_bytes != scanned.cmdline_bytes
+            # The same interpreter and arguments can still be a new program after an exec.
+            or (current.stack_id and scanned.stack_id and current.stack_id != scanned.stack_id)
         ):
             return "pid reused", ()
         if scanned.uid != caller_uid or current.uid != caller_uid:

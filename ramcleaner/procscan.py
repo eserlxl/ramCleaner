@@ -67,6 +67,13 @@ def _parse_stat_with_stack(text: str) -> tuple[int, str, str, int, int, int, int
     return pid, comm, state, ppid, tty_nr, cpu_ticks, child_cpu_ticks, start_ticks, startstack
 
 
+def _stack_id(startstack: int) -> str | None:
+    # Keep the stack address itself out of history.
+    if startstack <= 0:
+        return None
+    return hashlib.blake2b(str(startstack).encode("ascii"), digest_size=4).hexdigest()
+
+
 def _parse_status(text: str) -> tuple[int | None, int, int, bool, int | None, int]:
     uid: int | None = None
     vmrss = "0"
@@ -205,10 +212,6 @@ def scan_processes(
         comm, comm_bytes = _parse_comm(comm)
         if exe_id is None:
             exe_id = _fallback_exe_id(comm_bytes, cmdline_bytes, state)
-        # Keep the stack address itself out of history.
-        stack_id = None
-        if startstack > 0:
-            stack_id = hashlib.blake2b(str(startstack).encode("ascii"), digest_size=4).hexdigest()
         procs[pid] = Proc(
             pid=pid,
             ppid=ppid,
@@ -228,7 +231,7 @@ def scan_processes(
             innermost_pid=innermost_pid,
             threads=threads,
             exe_id=exe_id,
-            stack_id=stack_id,
+            stack_id=_stack_id(startstack),
             cwd_id=cwd_id,
         )
     return (procs, others) if all_users else procs

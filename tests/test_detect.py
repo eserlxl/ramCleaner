@@ -234,6 +234,12 @@ class DetectTest(DetectFixture):
             second[4200] = other
             self.assertEqual(self.findings(first=first, second=second), [finding])
 
+        # The worker may have moved to another folder, hide its folder or run in a nested service.
+        for change in ({"cwd_id": "9:9"}, {"cwd_id": None}, {"cgroup": child.cgroup + "/pool.service"}):
+            with self.subTest(change=change):
+                second[4200] = replace(child, state="S", **change)
+                self.assertEqual(self.findings(first=first, second=second), [])
+
         # A live thread group still identifies its supervisor, but its Z leader cannot count.
         first[4200] = second[4200] = replace(child, state="Z", threads=2)
         self.assertEqual(self.findings(first=first, second=second), [])
@@ -252,6 +258,13 @@ class DetectTest(DetectFixture):
         active = replace(child, cpu_ticks=child.cpu_ticks + 200)
         second = {**first, child.pid: active}
         self.assertEqual(self.findings(first=first, second=second), [])
+
+        # The busy child may run in a service nested in the helper's owner.
+        nested = {"cgroup": child.cgroup + "/compile.service"}
+        self.assertEqual(self.findings(
+            first={**first, child.pid: replace(child, **nested)},
+            second={**second, child.pid: replace(active, **nested)},
+        ), [])
 
         first[4104] = second[4104] = replace(helper, pid=4104)
         finding, = self.findings(first=first, second=second)
@@ -972,6 +985,19 @@ class DetectTest(DetectFixture):
             with self.subTest(sizes=sizes):
                 findings = self.findings(second={10: proc}, history=self.growth_history(sizes))
                 self.assertEqual(bool(findings), expected)
+
+    def test_growth_after_a_large_startup_load_starts_at_the_loaded_size(self) -> None:
+        for load, flat in ((3000, False), (3000, True)):
+            sizes = [50, *(load + (0 if flat else 100 * i) for i in range(10))]
+            proc = replace(self.procs[10], rss_kb=(load + (0 if flat else 1000)) * 1024, swap_kb=0)
+            with self.subTest(flat=flat):
+                findings = self.findings(second={10: proc}, history=self.growth_history(sizes))
+                if flat:
+                    self.assertEqual(findings, [])
+                else:
+                    finding, = findings
+                    self.assertEqual(finding.samples[0][1], load * 1024)
+                    self.assertIn("grew by 1000 MiB across 11 scans", finding.reason)
 
     def test_small_growth_and_binary_unit_boundaries(self) -> None:
         for gain_kb, expected in (

@@ -1257,6 +1257,40 @@ class CleanHideTest(unittest.TestCase):
             ],
         )
 
+    def test_unreadable_folders_keep_reading_commands_and_the_config_error(self) -> None:
+        roots = ["--proc-root", str(self.proc_root), "--cgroup-root", str(self.cgroup_root)]
+        config = self.root / "config" / "ramcleaner" / "config.toml"
+        config.parent.mkdir(parents=True)
+        self.state_dir.mkdir(parents=True)
+        history = self.state_dir / "history.json"
+        lock = self.state_dir / "watch.lock"
+        lock.symlink_to(lock)
+        # A link to itself fails for root too, unlike a folder without permissions.
+        for command, expected in (
+            (["report"], 0), (["ignored"], 0), (["ignored", "--clear"], 2), (["clean"], 2),
+        ):
+            with (
+                self.subTest(command=command),
+                patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err,
+            ):
+                self.assertEqual(
+                    main([*roots, *command, "--history-file", str(history)]), expected)
+                self.assertEqual("cannot validate" in err.getvalue(), expected == 2)
+        lock.unlink()
+        config.symlink_to(config)
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main([*roots, "ignored", "--history-file", str(history)]), 0)
+            self.assertEqual(err.getvalue(), "")
+            with (
+                patch("ramcleaner.cli.NotifySend") as notifier,
+                patch("ramcleaner.cli._journal_prefix", return_value="<3>"),
+                self.assertRaises(SystemExit) as stop,
+            ):
+                main([*roots, "watch", "--history-file", str(history)])
+        self.assertEqual(stop.exception.code, 2)
+        notifier.return_value.inform.assert_called_once()
+
     def test_history_conflicts_rejected_before_opening_config_or_state(self) -> None:
         config = self.root / "config" / "ramcleaner" / "config.toml"
         config.parent.mkdir(parents=True)

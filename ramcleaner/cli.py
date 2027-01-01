@@ -1508,7 +1508,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
     if args.history_file is None:
         args.history_file = default_history_path()
     history_path = Path(args.history_file)
-    if not _check_state_paths(history_path):
+    writes = args.command != "report" and (
+        args.command != "ignored"
+        or args.clear or args.clear_key is not None or args.hide_key is not None
+    )
+    if not _check_state_paths(history_path, read_only=not writes):
         return 2
     state_dir = history_path.parent
     ignored_path = state_dir / "ignored.json"

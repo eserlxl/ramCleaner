@@ -1043,6 +1043,19 @@ class ActionsTest(unittest.TestCase):
         self.assertEqual(self.stop(finding).stopped, (10,))
         self.assertEqual(self.signals, [(10, signal.SIGTERM)])
 
+    def test_same_command_after_an_exec_is_not_stopped(self) -> None:
+        write_proc(self.proc_root, {**self.specs[0], "startstack": 4096})
+        scanned = scan_processes(self.proc_root)[10]
+        finding = Finding("k", "growth", "worker", (10,), scanned.rss_kb, 0, "", procs=(scanned,))
+        for use_stop_rules in (True, False):
+            for stack, skipped in ((8192, ((10, "pid reused"),)), (0, ())):
+                with self.subTest(use_stop_rules=use_stop_rules, stack=stack):
+                    self._reset_stop_tracking()
+                    write_proc(self.proc_root, {**self.specs[0], "startstack": stack})
+                    result = self.stop(finding, use_stop_rules=use_stop_rules)
+                    self.assertEqual(result.skipped, skipped)
+                    self.assertEqual(self.signals, [] if skipped else [(10, signal.SIGTERM)])
+
     def test_growth_can_subside_only_before_the_first_signal(self) -> None:
         config = Config(min_growth_mb=64, term_timeout=0)
         finding = self._growth_finding(config)
@@ -3046,6 +3059,14 @@ class OwnerStopRulesTest(unittest.TestCase):
                 self.assertEqual(result.stopped, finding.pids)
                 self.assertEqual(self.signals, [(pid, signal.SIGTERM) for pid in finding.pids])
                 self.assertEqual(self.runs, [])
+
+        # A system unit that runs as this user is not the user manager's unit of the same name.
+        user_rule = Config(owner_stop_rules=(("indexer.service", "systemctl --user stop indexer"),))
+        finding = self._owner_finding({"pid": 30, "cgroup": "/system.slice/indexer.service"})
+        self.assertIsNone(match_stop_rule(finding.procs, user_rule))
+        self.assertEqual(match_stop_rule(finding.procs, config), "stop-indexer")
+        finding = self._owner_finding({"pid": 30, "cgroup": self.UNIT_CG})
+        self.assertEqual(match_stop_rule(finding.procs, user_rule), "systemctl --user stop indexer")
 
         finding = self._owner_finding(
             {"pid": 30, "cgroup": "/background.slice/indexer.service/a"},

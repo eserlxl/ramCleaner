@@ -197,14 +197,17 @@ def growth_samples(
     sizes.append(live_kb)
     min_growth_mb = _command_limit(config.growth_limits, _command(proc), config.min_growth_mb)
     # A single fresh sample can be a transient spike.
-    if min(sizes[-2], live_kb) - sizes[0] < max(min_growth_mb * 1024, 1):
-        return ()
-    increase = live_kb - sizes[0]
-    if 4 * (live_kb - sizes[len(sizes) // 2]) < increase:
-        return ()
-    if any(4 * (after - before) > 3 * increase for before, after in pairwise(sizes)):
-        return ()
-    return samples
+    latest_kb = min(sizes[-2], live_kb)
+    # A large load at startup must not hide a leak that follows it, so try later baselines too.
+    for start in range(len(samples) - GROWTH_MIN_RECORDED_SCANS + 1):
+        if latest_kb - sizes[start] < max(min_growth_mb * 1024, 1):
+            continue
+        increase = live_kb - sizes[start]
+        if 4 * (live_kb - sizes[(start + len(sizes)) // 2]) < increase:
+            continue
+        if all(4 * (after - before) <= 3 * increase for before, after in pairwise(sizes[start:])):
+            return samples[start:]
+    return ()
 
 
 def detect(
@@ -374,12 +377,16 @@ def _idle_clone_findings(
             ):
                 active_pids.add(proc.pid)
 
-        if proc.exe_id is None or proc.cwd_id is None:
+        if proc.exe_id is None:
             continue
-        group = owner_cgroup, _command(proc, lossless=True), proc.tty_nr
+        command = _command(proc, lossless=True)
+        # Even a busy or newly forked worker identifies its matching parent as a supervisor,
+        # also from another folder or nested service.
+        clone_parents.add((proc.ppid, command, proc.tty_nr, proc.exe_id))
+        if proc.cwd_id is None:
+            continue
+        group = owner_cgroup, command, proc.tty_nr
         identity = proc.exe_id, proc.cwd_id
-        # Even a busy or newly forked worker identifies its matching parent as a supervisor.
-        clone_parents.add((proc.ppid, group, identity))
 
         if (
             proc.pid in eligible
@@ -399,16 +406,18 @@ def _idle_clone_findings(
     while pending:
         pid = pending.pop()
         parent_pid = second[pid].ppid
-        if (
-            parent_pid not in active_pids
-            and stable_contexts.get(parent_pid) == stable_contexts[pid]
-        ):
+        if parent_pid in active_pids or parent_pid not in stable_contexts:
+            continue
+        owner_cgroup, tty_nr = stable_contexts[pid]
+        parent_cgroup, parent_tty = stable_contexts[parent_pid]
+        # The child may work in a service nested in its parent's owner.
+        if tty_nr == parent_tty and f"{owner_cgroup}/".startswith(f"{parent_cgroup}/"):
             active_pids.add(parent_pid)
             pending.append(parent_pid)
 
     clones: dict[tuple[str, tuple[str, ...], int], dict[tuple[str, str], list[Proc]]] = {}
     for proc, group, identity in candidates:
-        if proc.pid in active_pids or (proc.pid, group, identity) in clone_parents:
+        if proc.pid in active_pids or (proc.pid, *group[1:], proc.exe_id) in clone_parents:
             continue
         contexts = clones.setdefault(group, {})
         contexts.setdefault(identity, []).append(proc)

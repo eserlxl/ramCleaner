@@ -341,11 +341,12 @@ def _in_quiet_hours(stamp: float, quiet_hours: tuple[str, ...]) -> bool:
     return minute >= start or minute < end
 
 
-def _check_state_paths(history_path: Path) -> bool:
+def _check_state_paths(history_path: Path, *, read_only: bool = False) -> bool:
     state_dir = history_path.parent
+    config_path = _default_config_path()
     paths = (
         history_path,
-        _default_config_path(),
+        config_path,
         state_dir / f"{history_path.name}.corrupt",
         state_dir / "watch.lock",
         state_dir / "ignored.json",
@@ -360,6 +361,10 @@ def _check_state_paths(history_path: Path) -> bool:
                 info = path.stat()
             except FileNotFoundError:
                 pass
+            except OSError:
+                # Reading reports its own error later; load_config reports an unreadable config.
+                if not read_only and path != config_path:
+                    raise
             else:
                 identities.append((info.st_dev, info.st_ino))
             for identity in identities:
