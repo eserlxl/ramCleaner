@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
 ### Fixed
 
 - Before an approval, `clean`, the popup, `Details...` and `report --details` name everything that may close with the target: all processes below its service, including subgroups and nested units, and the other tabs when the target is Konsole or Yakuake itself ("closing the terminal closes its tabs"). Above ten processes they give counts; `unit_peers` in the JSON output keeps every PID.
