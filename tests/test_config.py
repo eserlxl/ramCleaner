@@ -134,6 +134,23 @@ class ConfigTest(unittest.TestCase):
                     with self.assertRaisesRegex(ConfigError, "protected_commands"):
                         load_config(cfg_path)
 
+    def test_nul_in_protections_and_command_limits(self) -> None:
+        cases = {
+            "protected": r'["worker", "bun\u0000app"]',
+            "protected_commands": r'[["worker"], ["bun", "app\u0000--idle"]]',
+            "idle_group_limits": r'[{command = ["bun\u0000app"], min_group_mb = 1}]',
+            "growth_limits": r'[{command = ["bun", "app\u0000--idle"], min_growth_mb = 1}]',
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.toml"
+            for key, value in cases.items():
+                with self.subTest(key=key):
+                    cfg_path.write_text(f"{key} = {value}\n", encoding="utf-8")
+                    with self.assertRaisesRegex(
+                        ConfigError, rf"NUL.*'{key}'.*each argument in its own string",
+                    ):
+                        load_config(cfg_path)
+
     def test_quiet_hours_validation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cfg_path = Path(tmp) / "config.toml"

@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `clean --force` checks the working directory of a relative script again before SIGKILL, so a worker that moved to another project after SIGTERM is not killed.
 - A stop rule does not run when every approved process has already exited.
 - A process that replaces its program through the same interpreter starts a new series for `growth` and `report --changes`; the new script no longer inherits the old one's readings. `history.json` records an 8-character digest per process for this (`stack_ids`); files from 0.4.1 still load.
+- A NUL character in `protected`, `protected_commands` or the `command` of `idle_group_limits` and `growth_limits` is an error. Such an entry was accepted before and never matched, so the process it named was not protected.
+- `make install` leaves the permissions of existing folders alone; before, it reset them to 755. `make install` and `make uninstall` keep a literal `$` in the five path variables instead of writing to or deleting from another folder.
+- Bash completion right after `--sort=`, `--rule=` or `--history-file=` no longer adds a second equals sign.
 
 ### Changed
 

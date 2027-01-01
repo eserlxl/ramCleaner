@@ -318,9 +318,9 @@ def _render_bash(spec: _CliSpec) -> str:
             '            val="${cur#*=}"',
             '            prefix="${opt}="',
             '        elif [[ $cur == "=" && $prev == --* ]]; then',
+            # Readline keeps the word break and inserts the reply after it.
             '            opt="$prev"',
             '            val=""',
-            '            prefix="="',
             '        elif [[ $prev == "=" && $cword -ge 2 && ${words[cword-2]:-} == --* ]]; then',
             '            opt="${words[cword-2]:-}"',
             "        elif [[ $prev == -* ]]; then",

@@ -165,6 +165,31 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(remaining_files, [])
             self.assertFalse((destdir / "usr" / "lib" / "ramcleaner").exists())
 
+    def test_install_preserves_existing_directory_modes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "usr"
+            root.mkdir()
+            root.chmod(0o2750)  # New directories would inherit the setgid bit.
+            for existing in (False, True):
+                result = subprocess.run(
+                    ["make", "install", f"DESTDIR={tmp}", "PREFIX=/usr"],
+                    cwd=REPO_ROOT, env=self._clean_env(), umask=0o077,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                for parent in ("lib", "lib/systemd", "share"):
+                    self.assertEqual((root / parent).stat().st_mode & 0o777, 0o755, parent)
+                for directory, mode in (
+                    ("bin", 0o700), ("lib/ramcleaner", 0o2750), ("lib/ramcleaner/ramcleaner", 0o750),
+                    ("lib/systemd/user", 0o775), ("share/ramcleaner", 0o770),
+                ):
+                    with self.subTest(directory=directory, existing=existing):
+                        path = root / directory
+                        expected = mode if existing else 0o755
+                        self.assertEqual(stat.S_IMODE(path.stat().st_mode), expected)
+                        if not existing:
+                            path.chmod(mode)
+
     def test_launcher_runs_through_linked_bindir(self) -> None:
         home = "/home/someone"
         with tempfile.TemporaryDirectory() as tmp:
@@ -379,6 +404,86 @@ class InstallTest(unittest.TestCase):
             self.assertFalse(any(path.is_file() for path in destdir.rglob("*")))
             self.assertFalse((root / "lib/ramcleaner").exists())
             self.assertFalse((root / "share/ramcleaner").exists())
+
+    def test_install_uninstall_dollars_in_paths(self) -> None:
+        for source in ("environment", "command line"):
+            with self.subTest(source=source), tempfile.TemporaryDirectory() as tmp:
+                stage = Path(tmp) / "stage-$S"
+                paths = {
+                    "DESTDIR": str(stage), "PREFIX": "/opt/$(SUFFIX)",
+                    "BINDIR": "/tools/${SUFFIX}/bin", "LIBDIR": "/tools/${SUFFIX}/lib/ramcleaner",
+                    "USERUNITDIR": "/units/$S",
+                }
+                env = {**self._clean_env(), "S": "other", "SUFFIX": "other"}
+                args = []
+                if source == "environment":
+                    env.update(paths)
+                else:
+                    args = [f"{key}={value}" for key, value in paths.items()]
+
+                wrong = Path(tmp) / "stage-other"
+                guard = wrong / "tools/other/bin/ramcleaner"
+                guard.parent.mkdir(parents=True)
+                guard.write_bytes(b"keep")
+                original = set(wrong.rglob("*"))
+                for target in ("install", "uninstall"):
+                    with self.subTest(target=target):
+                        result = subprocess.run(
+                            ["make", target, *args], cwd=REPO_ROOT, env=env,
+                            capture_output=True, text=True, check=False,
+                        )
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(set(wrong.rglob("*")), original)
+                        self.assertEqual(guard.read_bytes(), b"keep")
+                        if target == "uninstall":
+                            self.assertFalse(any(path.is_file() for path in stage.rglob("*")))
+                            continue
+                        for name in (
+                            "opt/$(SUFFIX)/share/ramcleaner/config.example.toml",
+                            "tools/${SUFFIX}/bin/ramcleaner",
+                            "tools/${SUFFIX}/lib/ramcleaner/ramcleaner/cli.py",
+                        ):
+                            self.assertTrue((stage / name).is_file(), name)
+                        unit = stage / "units/$S/ramcleaner-watch.service"
+                        self.assertIn(
+                            "ExecStart=/tools/${SUFFIX}/bin/ramcleaner watch",
+                            unit.read_text(encoding="utf-8").splitlines(),
+                        )
+
+    def test_install_defaults_keep_literal_environment_prefix(self) -> None:
+        home = "/home/$$-$S"
+        prefix = f"{home}/.local"
+        for xdg in ("", "/data/$S"):
+            with self.subTest(xdg=xdg), tempfile.TemporaryDirectory() as tmp:
+                env = {**self._clean_env(), "HOME": home, "PREFIX": prefix,
+                       "XDG_DATA_HOME": xdg, "S": "other"}
+                result = subprocess.run(
+                    ["make", "install", f"DESTDIR={tmp}"], cwd=REPO_ROOT, env=env,
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                root = Path(f"{tmp}{prefix}")
+                data = Path(f"{tmp}{xdg}") if xdg else root / "share"
+                self.assertTrue((root / "bin/ramcleaner").is_file())
+                self.assertTrue((root / "lib/ramcleaner/ramcleaner/cli.py").is_file())
+                self.assertTrue((data / "systemd/user/ramcleaner-watch.service").is_file())
+
+    def test_already_expanded_make_paths_are_rejected_before_changes(self) -> None:
+        for target in ("install", "uninstall"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                guard = Path(tmp) / "usr/bin/ramcleaner"
+                guard.parent.mkdir(parents=True)
+                guard.write_bytes(b"keep")
+                before = set(Path(tmp).rglob("*"))
+                result = subprocess.run(
+                    ["make", target, f"DESTDIR={tmp}", "PREFIX:=/$(BASE)"],
+                    cwd=REPO_ROOT, env={**self._clean_env(), "BASE": "usr"},
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("PREFIX", result.stderr)
+                self.assertEqual(set(Path(tmp).rglob("*")), before)
+                self.assertEqual(guard.read_bytes(), b"keep")
 
     def test_staging_rejects_relative_destinations(self) -> None:
         directories = {

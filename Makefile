@@ -3,7 +3,7 @@ PREFIX ?= /usr/local
 BINDIR ?= $(PREFIX)/bin
 LIBDIR ?= $(PREFIX)/lib/ramcleaner
 # systemd searches $XDG_DATA_HOME/systemd/user for a per-user install, not ~/.local/lib.
-USERUNITDIR ?= $(if $(filter $(HOME)/.local,$(patsubst %/,%,$(PREFIX))),$(or $(XDG_DATA_HOME),$(HOME)/.local/share)/systemd/user,$(PREFIX)/lib/systemd/user)
+USERUNITDIR ?= $(if $(filter $(value HOME)/.local,$(patsubst %/,%,$(PREFIX))),$(or $(value XDG_DATA_HOME),$(value HOME)/.local/share)/systemd/user,$(PREFIX)/lib/systemd/user)
 DESTDIR ?=
 
 PY_FILES := $(wildcard ramcleaner/*.py)
@@ -15,12 +15,19 @@ staged_libdir = $$(python3 -c 'from pathlib import Path; import sys; print(Path(
 
 .PHONY: install uninstall test check-package lint
 
-# Pass paths through the environment so the shell preserves literal characters in them.
-install uninstall: export DESTDIR := $(DESTDIR)
-install uninstall: export PREFIX := $(PREFIX)
-install uninstall: export BINDIR := $(BINDIR)
-install uninstall: export LIBDIR := $(LIBDIR)
-install uninstall: export USERUNITDIR := $(USERUNITDIR)
+ifneq ($(filter install uninstall,$(or $(MAKECMDGOALS),install)),)
+# Expand only our defaults. Use the raw path otherwise, preserving the command-line $$ escape.
+command_path = $(if $(filter simple,$(flavor $1)),\
+    $(error Make already expanded $1. Use $1=value or set it in the environment),$(subst $$$$,$$,$(value $1)))
+install_path = $(if $(filter file,$(origin $1)),$($1),$(if \
+    $(filter environment,$(origin $1)),$(value $1),$(call command_path,$1)))
+
+install uninstall: override export DESTDIR := $(call install_path,DESTDIR)
+install uninstall: override export PREFIX := $(call install_path,PREFIX)
+install uninstall: override export BINDIR := $(call install_path,BINDIR)
+install uninstall: override export LIBDIR := $(call install_path,LIBDIR)
+install uninstall: override export USERUNITDIR := $(call install_path,USERUNITDIR)
+endif
 
 install:
 	@python3 -c 'import os, sys; name = next((n for n in ("BINDIR", "PREFIX", "LIBDIR", "USERUNITDIR") if not os.path.isabs(os.environ[n])), None); hint = " (systemd ExecStart)" if name == "BINDIR" else ""; sys.exit(f"Error: {name} ({os.environ[name]}) must be an absolute path{hint}" if name else 0)'
@@ -34,7 +41,9 @@ install:
 			exit 1; \
 		fi; \
 	done
-	install -d "$$DESTDIR$$BINDIR" "$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$USERUNITDIR" "$$DESTDIR$$PREFIX/share/ramcleaner"
+# Set the umask for parents. The extra zero clears inherited setgid on new destinations.
+	umask 022 && mkdir -p -m 00755 -- "$$DESTDIR$$BINDIR" "$$DESTDIR$$LIBDIR" \
+		"$$DESTDIR$$LIBDIR/ramcleaner" "$$DESTDIR$$USERUNITDIR" "$$DESTDIR$$PREFIX/share/ramcleaner"
 	install -m 644 $(PY_FILES) "$$DESTDIR$$LIBDIR/ramcleaner/"
 	install -m 644 config.example.toml "$$DESTDIR$$PREFIX/share/ramcleaner/config.example.toml"
 	if $(split_prefix); then \

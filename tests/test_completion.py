@@ -262,7 +262,8 @@ class CompletionTest(unittest.TestCase):
                 ["idle-clones", "zombie", "growth"],
             ),
             (["ramcleaner", "--proc-root", "=", "/x", "report", "--s"], 5, ["--sort"]),
-            (["ramcleaner", "report", "--sort", "="], 3, ["=total", "=ram", "=swap", "=zswap"]),
+            (["ramcleaner", "report", "--sort", "="], 3, ["total", "ram", "swap", "zswap"]),
+            (["ramcleaner", "report", "--rule", "="], 3, ["idle-clones", "zombie", "growth"]),
         )
         for words, cword, expected in cases:
             with self.subTest(bash_words=words, cword=cword):
@@ -283,3 +284,34 @@ class CompletionTest(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 got = [line for line in res.stdout.splitlines() if line]
                 self.assertEqual(got, expected)
+
+    def test_bash_tab_immediately_after_equals(self) -> None:
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("bash is not installed")
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            (Path(tmp) / "my history.json").touch()
+            master, slave = os.openpty()
+            stack.callback(os.close, master)
+            stack.callback(os.close, slave)
+            # Let Readline edit the lines, then print the arguments Bash actually parsed.
+            os.write(master, (
+                b'eval "$COMPLETION"\n'
+                b'ramcleaner() { printf "%s\\n" "$@"; }\n'
+                b"ramcleaner report --sort=\tr\t\n"
+                b"ramcleaner report --rule=\tg\t\n"
+                b"ramcleaner report --history-file=\t\n"
+                b"exit\n"
+            ))
+            result = subprocess.run(
+                [bash, "--noprofile", "--norc", "-i"], cwd=tmp,
+                env={"HOME": tmp, "PATH": "", "INPUTRC": "/dev/null", "TERM": "dumb",
+                     "COMPLETION": render_completion(_build_parser(), "bash")},
+                stdin=slave, stdout=subprocess.PIPE, stderr=slave, text=True,
+                start_new_session=True, timeout=5, check=False,
+            )
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.stdout.splitlines(), [
+                "report", "--sort=ram", "report", "--rule=growth",
+                "report", "--history-file=my history.json",
+            ])

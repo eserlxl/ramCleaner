@@ -49,6 +49,8 @@ The `--interval` option for `report`, `clean`, and `watch` accepts fractional se
 
 ## `protected_commands` matching
 
+ramCleaner rejects NUL (`\u0000`) in `protected` names, `protected_commands` prefixes and the `command` arrays of `idle_group_limits` and `growth_limits`. In `/proc/PID/cmdline`, NUL separates arguments. In TOML, put each argument in its own string.
+
 Use `protected_commands` to protect one script without protecting every process of its interpreter:
 
 ```toml

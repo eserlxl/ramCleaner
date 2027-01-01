@@ -166,6 +166,13 @@ def _parse_owner_stop_rules(raw: Any) -> tuple[tuple[str, str], ...]:
     return _parse_rule_pairs(raw, "owner_stop_rules", "owner", _validate_owner_stop_rule)
 
 
+def _parse_match_strings(key: str, values: list[str]) -> tuple[str, ...]:
+    if any("\x00" in value for value in values):
+        hint = "Use 'protected_commands' for command lines. " if key == "protected" else ""
+        raise ConfigError(f"NUL byte in '{key}'. {hint}Put each argument in its own string.")
+    return tuple(values)
+
+
 def _parse_command_limits(
     key: str, val: Any, field: str,
 ) -> tuple[tuple[tuple[str, ...], int], ...]:
@@ -184,7 +191,7 @@ def _parse_command_limits(
             "Expected list of {command = [non-empty list of strings], "
             f"{field} = integer >= 0}} for key '{key}'"
         )
-    return tuple((tuple(entry["command"]), entry[field]) for entry in val)
+    return tuple((_parse_match_strings(key, entry["command"]), entry[field]) for entry in val)
 
 
 # Field names a limit table ([key] or [[key]]) may hold even though they are also top-level keys:
@@ -270,13 +277,14 @@ def load_config(path: str | Path | None = None) -> Config:
         elif key == "protected":
             if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
                 raise ConfigError("Expected list of strings for key 'protected'")
-            for name in val:
+            names = _parse_match_strings(key, val)
+            for name in names:
                 if len(name.encode("utf-8")) > 15:
                     raise ConfigError(
                         f"Protected name {name!r} is longer than 15 bytes; "
                         "/proc truncates comm to 15 bytes"
                     )
-            kwargs["protected"] = tuple(val)
+            kwargs["protected"] = names
         elif key == "protected_commands":
             if not isinstance(val, list) or not all(
                 isinstance(prefix, list) and prefix
@@ -286,7 +294,7 @@ def load_config(path: str | Path | None = None) -> Config:
                 raise ConfigError(
                     "Expected list of non-empty lists of strings for key 'protected_commands'"
                 )
-            kwargs["protected_commands"] = tuple(tuple(prefix) for prefix in val)
+            kwargs["protected_commands"] = tuple(_parse_match_strings(key, prefix) for prefix in val)
         elif key == "quiet_hours":
             if val != [] and not (
                 isinstance(val, list)

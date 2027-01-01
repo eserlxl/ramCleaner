@@ -34,6 +34,10 @@ sudo make install PREFIX=/usr/local
 | `USERUNITDIR` | `$XDG_DATA_HOME/systemd/user` when `PREFIX` is `~/.local` and `XDG_DATA_HOME` is set, otherwise `~/.local/share/systemd/user`; else `$(PREFIX)/lib/systemd/user` | Directory for `ramcleaner-watch.service` and `ramcleaner-watch.timer`. systemd's user unit search path covers the default only when `PREFIX` is `/usr`, `/usr/local` or `~/.local`; for any other `PREFIX`, set `USERUNITDIR=/usr/local/lib/systemd/user` (system-wide) or `USERUNITDIR="${XDG_DATA_HOME:-$HOME/.local/share}/systemd/user"` (per-user). The per-user default follows the shell's `XDG_DATA_HOME`. |
 | `DESTDIR` | *(empty)* | Staging root prepended to every destination path during packaging. |
 
+For all five paths, `make install` and `make uninstall` preserve every `$` from the environment. On the Make command line, use `NAME=value` and quote literal dollars for your shell. For example, `make install 'PREFIX=/opt/$tools'` keeps `$tools` in the directory name. The Make escape `$$` also gives one dollar on the command line.
+
+Avoid immediate assignments for these paths. Both targets reject `NAME:=value` and `NAME::=value`. GNU Make 4.4 also accepts `NAME:::=value`, which can expand the path before the Makefile sees it and leave no way to detect the change.
+
 ### Make targets
 
 | Target | Action |
@@ -43,6 +47,8 @@ sudo make install PREFIX=/usr/local
 | `test` | Runs `python3 -B -m unittest discover -s tests`. |
 | `check-package` | Runs the same suite under `env -i` with only `PATH`, `HOME=/nonexistent`, and `LC_ALL=C`, as the package build's `check()` does. |
 | `lint` | Runs `ruff check --target-version py311 ramcleaner tests bin/ramcleaner`, which also rejects syntax newer than Python 3.11. |
+
+`make install` creates missing destination directories with mode `755` regardless of the caller's umask. It leaves the permissions of existing directories unchanged.
 
 If `$(DESTDIR)$(LIBDIR)` or its `ramcleaner` child is a symlink, `make install` reports the link and stops before creating directories or copying files. This protects uncommitted edits in a linked checkout during upgrades.
 
@@ -129,6 +135,8 @@ The empty `OnUnitActiveSec=` clears both inherited triggers, including the shipp
 
 `ramcleaner completion bash` prints a self-contained bash completion script using pure shell builtins (no `bash-completion` dependency). Load it from `~/.bashrc` or save it to your user completion directory.
 
+Press Tab after `--sort=`, `--rule=` or `--history-file=` to complete the value. Bash keeps the equals sign and quotes spaces in file names.
+
 Add to `~/.bashrc`:
 
 ```sh
@@ -144,7 +152,7 @@ ramcleaner completion bash > "${XDG_DATA_HOME:-$HOME/.local/share}/bash-completi
 
 ## Uninstall
 
-Before uninstalling, disable the user timer to prevent new runs, then stop the watch service to end any run waiting for approval. Run `make uninstall` with the same `PREFIX` and any `BINDIR`, `LIBDIR`, `USERUNITDIR` or `XDG_DATA_HOME` value used for installation.
+Before uninstalling, disable the user timer to prevent new runs, then stop the watch service to end any run waiting for approval. Run `make uninstall` with the same `PREFIX` and any `DESTDIR`, `BINDIR`, `LIBDIR`, `USERUNITDIR` or `XDG_DATA_HOME` value used for installation.
 
 ```sh
 systemctl --user disable --now ramcleaner-watch.timer
