@@ -43,7 +43,7 @@ from ramcleaner.detect import (
     format_size,
     memory_changes,
     same_boot_history,
-    unit_peer_groups,
+    unit_peer_lines,
 )
 from ramcleaner.history import default_history_path, load_history, read_history_snapshot
 from ramcleaner.notify import (
@@ -686,12 +686,8 @@ def _print_owner_procs(usage: OwnerUsage) -> None:
 
 
 def _print_unit_peers(finding: Finding) -> None:
-    for unit, peers in unit_peer_groups(finding).items():
-        listed = ", ".join(f"{pid} {comm}" for pid, comm in peers)
-        print(_escape_unprintable(
-            f"  also in {unit}: {listed} "
-            "(if a stopped process is the unit's main process, systemd stops these too)"
-        ))
+    for line in unit_peer_lines(finding):
+        print(f"  {line}")
 
 
 def _print_finding_procs(
@@ -1778,7 +1774,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
                 print(f"  hidden by watch until {_format_until(hidden)}; skipped")
                 continue
             prompted = True
-            # A stop of the unit's main process takes these down too; name them before any approval.
+            # Show what else may close before the user can approve the stop.
             _print_unit_peers(finding)
             preview = stop_rule_preview(finding, config)
             if preview:

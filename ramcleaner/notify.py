@@ -17,7 +17,7 @@ from ramcleaner.detect import (
     command_key,
     command_label,
     format_size,
-    unit_peer_groups,
+    unit_peer_lines,
 )
 from ramcleaner.owner import _escape_unprintable
 
@@ -200,11 +200,7 @@ def findings_for_approval(findings: Sequence[Finding], config: Config) -> list[F
 
 
 def _unit_peer_note(finding: Finding) -> str:
-    return "; ".join(
-        f"+{len(peers)} other {'process' if len(peers) == 1 else 'processes'} "
-        f"in {_escape_unprintable(unit)}"
-        for unit, peers in unit_peer_groups(finding).items()
-    )
+    return "; ".join(unit_peer_lines(finding, compact=True))
 
 
 def run_details_dialog(

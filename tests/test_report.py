@@ -6398,7 +6398,7 @@ class ReportSortTest(unittest.TestCase):
 
 
 class UnitPeersTest(unittest.TestCase):
-    """A stop of a .service unit's main process also stops its other processes."""
+    """Show what else may close when the user stops a service or terminal."""
 
     def setUp(self) -> None:
         self.enterContext(fixture_user())
@@ -6427,7 +6427,7 @@ class UnitPeersTest(unittest.TestCase):
             {"pid": 32, "comm": "dead", "state": "Z", "cgroup": grower_cg, "ppid": 30},
             {"pid": 33, "comm": "foreign", "uid": 1001, "cgroup": grower_cg},
             {"pid": 34, "comm": "elsewhere", "cgroup": other_cg},
-            *({**spec, "cgroup": grower_cg} for spec in extra),
+            *({"cgroup": grower_cg, **spec} for spec in extra),
         ])
         now = 1_700_000_000.0
         identity = {"30:100": exe_id(proc_root, 30)}
@@ -6439,7 +6439,9 @@ class UnitPeersTest(unittest.TestCase):
         ]), encoding="utf-8")
         return proc_root, cgroup_root, history, now
 
-    def _run(self, grower_cg: str, *flags: str, extra: tuple[dict, ...] = ()) -> str:
+    def _run(
+        self, grower_cg: str, *flags: str, extra: tuple[dict, ...] = (), command: str = "report",
+    ) -> str:
         proc_root, cgroup_root, history, now = self._tree(grower_cg, extra)
         stdout = io.StringIO()
         with (
@@ -6449,7 +6451,7 @@ class UnitPeersTest(unittest.TestCase):
             redirect_stderr(io.StringIO()),
         ):
             rc = main([
-                "report", "--rule", "growth", "--proc-root", str(proc_root),
+                command, "--rule", "growth", "--proc-root", str(proc_root),
                 "--cgroup-root", str(cgroup_root), "--history-file", str(history), *flags,
             ])
         self.assertEqual(rc, 0)
@@ -6520,6 +6522,126 @@ class UnitPeersTest(unittest.TestCase):
         self.assertLess(body.index("(PIDs: 30)"), body.index(note), body)
         self.assertTrue(body.endswith(note), body)
         self.assertEqual(body.count(note), 1, body)
+
+    def test_zombie_leader_with_live_threads_is_a_peer(self) -> None:
+        unit = "/app.slice/indexer.service"
+        extra = (
+            {"pid": 35, "comm": "leader", "state": "Z", "threads": 2, "exe": None},
+            {"pid": 36, "state": "X", "threads": 2},
+            {"pid": 37, "state": "x"},
+        )
+        self.assertIn(r"31 index\x1bworker, 35 leader ", self._run(unit, "--details", extra=extra))
+        item, = json.loads(self._run(unit, "--json", extra=extra))["findings"]
+        self.assertEqual(item["unit_peers"], [31, 35])
+
+    def test_terminal_scope_lists_only_its_own_live_tab_processes(self) -> None:
+        base = "/user.slice/user-1000.slice/user@1000.service/app.slice"
+        app = base + "/app-org.kde.konsole-3637.scope"
+        target = app + "/main.scope"
+        extra = (
+            {"pid": 36, "comm": "vim", "cgroup": app + "/tab(9).scope/editor.service"},
+            {"pid": 35, "comm": "sh\x1b", "cgroup": app + "/tab(8).scope"},
+            {"pid": 37, "cgroup": app + "/tab(10).scope", "state": "Z"},
+            {"pid": 38, "cgroup": app + "/tab(11).scope", "uid": 1001},
+            {"pid": 39, "cgroup": base + "/app-org.kde.konsole-42.scope/tab(8).scope"},
+            {"pid": 40, "cgroup": app + "/helper.scope"},
+        )
+        details = self._run(target, "--details", extra=extra)
+        self.assertIn(r"35 sh\x1b, 36 vim", details)
+        self.assertIn("closing the terminal closes its tabs", details)
+        self.assertNotIn("systemd", details)
+        item, = json.loads(self._run(target, "--json", extra=extra))["findings"]
+        self.assertEqual(item["pids"], [30])
+        self.assertEqual(item["unit_peers"], [35, 36])
+        body = self._popup_body(target, extra)
+        self.assertIn("+2 other processes in 2 tabs of app-org.kde.konsole-3637.scope", body)
+        self.assertIn("closing the terminal closes its tabs", body)
+        self.assertNotIn("systemd", body)
+
+        # The same scan with a target inside one tab must not implicate the other.
+        tab = app + "/tab(8).scope"
+        self.assertNotIn("other process", self._popup_body(tab, extra))
+        self.assertNotIn("closing the terminal", self._run(tab, "--details", extra=extra))
+
+    def test_service_includes_tab_scopes_and_nested_units(self) -> None:
+        unit = "/app.slice/terminal.service"
+        extra = (
+            {"pid": 35, "comm": "shell", "cgroup": unit + "/tab(8).scope"},
+            {"pid": 36, "comm": "job", "cgroup": unit + "/build/tools.service"},
+        )
+        details = self._run(unit + "/main.scope", "--details", extra=extra)
+        self.assertIn(r"also in terminal.service: 31 index\x1bworker, 35 shell, 36 job ", details)
+        self.assertIn("if a stopped process is the unit's main process", details)
+        self.assertIn("+3 other processes in terminal.service", self._popup_body(unit, extra))
+
+    def test_tab_includes_a_process_with_its_own_application_scope(self) -> None:
+        app = "/app.slice/app-org.kde.konsole-1.scope"
+        extra = (
+            {"pid": 35, "cgroup": app + "/tab(8).scope/app-editor-35.scope"},
+            {"pid": 36, "cgroup": app + "/app-org.kde.konsole-36.scope/tab(8).scope"},
+        )
+        item, = json.loads(self._run(app, "--json", extra=extra))["findings"]
+        self.assertEqual(item["unit_peers"], [35])
+
+    def test_terminal_service_counts_a_tab_peer_once(self) -> None:
+        app = "/app.slice/app-org.kde.konsole@123.service"
+        extra = ({"pid": 28, "comm": "shell", "cgroup": app + "/tab(8).scope"},)
+        details = self._run(app, "--details", extra=extra)
+        self.assertEqual(details.count("28 shell"), 1)
+        tab_line = next(line for line in details.splitlines() if "28 shell" in line)
+        self.assertIn("closing the terminal closes its tabs", tab_line)
+        self.assertNotIn("systemd", tab_line)
+        self.assertIn(
+            "+1 other process in 1 tab of app-org.kde.konsole@123.service",
+            self._popup_body(app, extra),
+        )
+        item, = json.loads(self._run(app, "--json", extra=extra))["findings"]
+        self.assertEqual(item["unit_peers"], [28, 31])
+
+    def test_service_lists_ten_peers_then_gives_a_count(self) -> None:
+        unit = "/app.slice/indexer.service"
+        extra = tuple({"pid": pid, "comm": "worker"} for pid in range(35, 45))
+        ten = self._run(unit, "--details", extra=extra[:-1])
+        self.assertIn("43 worker (if a stopped process", ten)
+        eleven = self._run(unit, "--details", extra=extra)
+        self.assertIn("+11 other processes in indexer.service", eleven)
+        self.assertIn("if a stopped process is the unit's main process", eleven)
+        self.assertNotIn("35 worker", eleven)
+        item, = json.loads(self._run(unit, "--json", extra=extra))["findings"]
+        self.assertEqual(item["unit_peers"], [31, *range(35, 45)])
+
+    def test_many_tabs_are_counted_before_clean_prompt_and_in_details(self) -> None:
+        app = "/app.slice/app-org.kde.konsole-3637.scope"
+        target = app + "/main.scope"
+        extra = tuple(
+            {"pid": pid, "comm": "shell", "cgroup": f"{app}/tab({pid % 7}).scope/jobs"}
+            for pid in range(100, 223)
+        )
+        count = "+123 other processes in 7 tabs of app-org.kde.konsole-3637.scope"
+        details = self._run(target, "--details", extra=extra)
+        self.assertIn(count, details)
+        self.assertNotIn("100 shell", details)
+        item, = json.loads(self._run(target, "--json", extra=extra))["findings"]
+        self.assertEqual(item["unit_peers"], list(range(100, 223)))
+
+        answers = iter(("d", "n"))
+
+        def answer(prompt: str) -> str:
+            print(prompt)
+            return next(answers)
+
+        with (
+            patch("ramcleaner.cli.sys.stdin.isatty", return_value=True),
+            patch("builtins.input", side_effect=answer),
+            patch("ramcleaner.cli.stop_finding") as stop,
+        ):
+            output = self._run(target, extra=extra, command="clean")
+        stop.assert_not_called()
+        before, after_details, _ = output.split("Stop it? [y/N/d/h/?] ")
+        for text in (before, after_details):
+            self.assertEqual(text.count(count), 1)
+            self.assertIn("closing the terminal closes its tabs", text)
+            self.assertNotIn("100 shell", text)
 
     def test_details_row_ends_with_unit_note(self) -> None:
         unit_cg = "/user.slice/user-1000.slice/user@1000.service/app.slice/indexer.service"

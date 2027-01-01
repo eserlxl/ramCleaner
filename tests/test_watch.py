@@ -1098,6 +1098,50 @@ class WatchTest(unittest.TestCase):
             [(20,)],
         )
 
+    def test_terminal_popup_and_checklist_count_tabs_without_targeting_them(self) -> None:
+        app = self.cgroup.rsplit("/", 1)[0]
+        write_proc(self.proc_root, {"pid": 20, "comm": "yakuake", "cgroup": app + "/main.scope"})
+        for pid in range(40, 46):
+            write_proc(self.proc_root, {"pid": pid, "comm": "sh", "cgroup": app + "/tab(2).scope"})
+        args = self._args()
+        args.rules = ("zombie",)
+        args.record_only = True
+        self.assertEqual(run_watch(args, Config(), now=lambda: 900), 0)
+        args.record_only = False
+        note = "+11 other processes in 2 tabs of app-org.kde.yakuake-1.scope"
+        for dialog in ("zenity", "kdialog"):
+            runner = Mock(return_value=subprocess.CompletedProcess([], 0, "1", ""))
+            stopper = _FakeStopper(stopped=(20,))
+            with (
+                self.subTest(dialog=dialog),
+                patch(
+                    "ramcleaner.notify.subprocess.Popen", return_value=_FakePopen([], "details\n")
+                ) as popup,
+                redirect_stdout(io.StringIO()),
+            ):
+                rc = run_watch(
+                    args, Config(), notifier=NotifySend(dialog_runner=runner, dialog=dialog),
+                    stopper=stopper, now=lambda: 1000,
+                )
+                self.assertEqual(rc, 0)
+                body = popup.call_args_list[0].args[0][-1]
+                argv = runner.call_args.args[0]
+                # Zenity puts the PIDs in the column before the reason.
+                row = argv[-1] if dialog == "zenity" else argv[-2]
+                self.assertIn("(PIDs: 20)\n" + note, body)
+                if dialog == "zenity":
+                    self.assertEqual(argv[-2], "20")
+                else:
+                    self.assertIn("PIDs: 20", row)
+                for text in (body, row):
+                    self.assertEqual(text.count(note), 1, text)
+                    self.assertIn("closing the terminal closes its tabs", text)
+                    self.assertNotIn("systemd", text)
+                    self.assertNotIn("40 sh", text)
+                (finding, *_), = stopper.calls
+                self.assertEqual(finding.pids, (20,))
+                self.assertEqual([p.pid for p in finding.procs], [20])
+
     def test_same_boot_history_growth_prompts(self) -> None:
         self.state_dir.mkdir(parents=True)
         self.history_file.write_text(json.dumps([

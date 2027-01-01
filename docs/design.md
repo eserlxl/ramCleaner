@@ -57,7 +57,7 @@ The owner of a process is derived from its cgroup path, not its parent:
 - `app[-<launcher>]-<appid>-<n>.scope` and `app[-<launcher>]-<appid>@<id>.service` → the application `<appid>`
   (for example `org.kde.yakuake`), dropping any launcher prefix (such as `gnome-` or `flatpak-`) and with
   any `\x2d` escape decoded.
-- a `tab(<pid>).scope` (Konsole/Yakuake) below such an application is its own owner, "`<appid>` tab
+- a `tab(<pid>).scope` (Konsole/Yakuake) below such an application scope or service is its own owner, "`<appid>` tab
   `<pid>`": each tab runs unrelated work, and a daemon started from a tab stays in it.
 - a `vte-spawn-<uuid>.scope` (GNOME Terminal, Console, Ptyxis) directly below `app[-<launcher>]-<appid>.slice`
   is its own owner, "`<appid>` tab `<uuid>`", dropping any launcher prefix and with any `\x2d` escape
@@ -111,7 +111,7 @@ with an id, the processes involved, their RSS and swap, and a one-line reason.
    parent PID. In each sample, a leader in state `Z` with more than one thread counts as live.
    Its activity can exclude waiting ancestors, but the leader cannot be an idle clone.
    The whole chain must share one owner and controlling terminal in both samples.
-   Only the remaining workers count toward the thresholds and appear in the approval.
+   Only the remaining workers count toward the thresholds and appear as stop targets.
    An idle member must be in state `S` or `I` in both samples, with no change in either its own
    CPU ticks or its reaped children's CPU ticks. A group qualifies when at least `min_clones`
    idle members (default 4) are older than `min_age_hours` (default 6 h) and their combined
@@ -189,6 +189,23 @@ and by exact argv prefix (`protected_commands`).
 
 Stopping is per finding and only after approval.
 
+Before approval, ramCleaner shows other processes that may close with a target. It uses the
+latest scan and excludes the finding's own PIDs, other users, dead processes (`X` or `x`) and
+zombies with no live threads. A leader in state `Z` with `Threads` greater than one still counts.
+
+- For each target, the innermost enclosing `.service` covers its entire cgroup subtree, including
+  delegated subgroups, nested units and tab scopes. The user manager `user@<UID>.service` is
+  excluded. With the default `KillMode=control-group`, systemd stops the remaining processes
+  when the unit's main process stops. The scan does not identify the main PID or query `systemctl`,
+  so the warning is conditional.
+- If `resolve_owner` identifies an application outside a tab, ramCleaner also looks for processes
+  in tab scopes under that same application cgroup, including applications launched inside a tab.
+  Closing the terminal closes its tabs.
+  A target in a tab gets no terminal warning. When a PID matches both rules, the terminal
+  explanation covers it once.
+
+These peers are for display only. They never become additional signal targets.
+
 - A **stop rule** in the config maps a regex pattern (matched with `re.search` against
   `" ".join(cmdline)`) to a graceful command, for example the Codex daemon's
   `codex app-server daemon stop`. Rules run first (split with `shlex.split`, never a shell,
@@ -204,7 +221,8 @@ Stopping is per finding and only after approval.
   tried after regex rules. All targets must share one resolved owner cgroup path. Every component
   above the owner must be a `.slice` or the caller's `user@UID.service`. The name must match the
   owner label or the last component of that path exactly. A tab nested under a terminal scope
-  cannot match an owner rule, even by its own name. `match_stop_rule` applies the same checks
+  cannot match an owner rule, even by its own name, and a rule naming the terminal app does not
+  match a target inside a tab. `match_stop_rule` applies the same checks
   in `report --details`, `report --json`, `clean` and `watch` for preview and execution.
 - Just before running either kind of stop rule, ramCleaner polls the verified targets' open
   pidfds. It skips exited members as `gone`. If none remain or the remaining members no longer
@@ -279,16 +297,16 @@ Stopping is per finding and only after approval.
   `Changes (last <history_hours> h):` section (or `...: none`) before `Findings:` in text mode. Changes are
   information only: they are never stopped and never trigger `--exit-findings` status 3, though unreadable
   or malformed history counts as a state error (exit 1) under `--exit-findings` when `--changes` is set.
-  `--details` prints the pid,
-  RSS + swap size and command of each finding's processes, then an `also in <unit>:` line naming the other live
-  same-user processes of a target's `.service` cgroup (systemd's default `KillMode=control-group` stops them when
-  the unit's main process is stopped; detect only records them from the scan, without `systemctl` and without
-  changing what is signalled), followed by the `stop:`, `key:` and `protect:`
+  `--details` prints the pid, RSS + swap size and command of each finding's processes. The
+  `also in` lines list service and terminal tab peers by PID and name. Above ten peers per
+  finding, counts replace the lists, including the number of distinct tabs for a terminal.
+  Next come the `stop:`, `key:` and `protect:`
   lines and, for a growth or idle-clones finding, the `limit:` line. `--exit-findings` exits with status 3 when at least one finding watch is not actively hiding remains
   after `--rule` and `--owner`, else 0. `--json` emits a single ASCII-escaped (`ensure_ascii=True`,
   matching `ignored.json`) JSON object to `stdout` with `owners` (exact byte counters, raw cgroup path,
   measurement flags, and `held_by`), `other_users` (`users`, `uids`, `label`, `cgroup`, `total_kb`, `pids`,
-  `key`, and `hidden_until`), `findings` (always including `ignore_key`, `unit_peers`, `hidden_until`, structured `stop`
+  `key`, and `hidden_until`), `findings` (always including `ignore_key`, `unit_peers` with every peer PID
+  in ascending order, `hidden_until`, structured `stop`
   preview, `protect` snippet, `limit` snippet, `procs`, and `samples`; `--details` and `--growth-history` are no-ops),
   `history` (`recent_scans`, `required_scans`, `history_hours`), and—only when `--changes` is passed—`changes`
   (`owner_label`, `cgroup`, `pid`, `comm`, `command`, `start_kb`, `current_kb`, `delta_kb`, `first_time`, and
@@ -300,11 +318,10 @@ Stopping is per finding and only after approval.
   current boot are recorded within `history_hours`, a note on `stderr` says growth checks need 4 and zombie
   checks need 1.
 - `ramcleaner clean [--force] [--rule {idle-clones,zombie,growth}] [--owner PATTERN] [--skip-hidden]` — the findings, asking `Stop it? [y/N/d/h/?] ` for each one in turn,
-  after printing the finding line and, for a target in a `.service` cgroup with other live same-user
-  processes, the same `also in <unit>:` line `report --details` prints, so they are named before the first prompt
+  after printing the finding line and the same service and terminal tab lists or counts as `report --details`
   and, when a `stop_rules` pattern or `owner_stop_rules` owner matches, `Stop rule: <command>` and
   `This may stop the whole daemon, affecting processes beyond the selected PIDs.`
-  (`?` explains the choices and asks again; `d` lists the finding's processes, the `also in <unit>:` line again, a growth finding's
+  (`?` explains the choices and asks again; `d` lists the finding's processes, the same peer information again, a growth finding's
   samples, and the `stop:`, `key:`, `protect:` and (growth or idle-clones) `limit:` lines, and asks again; `h` hides the finding's job from
   `watch` in `ignored.json` for `ignore_for_hours` under `watch.lock` and prints `hidden from watch until <local time>`,
   first printing the `waiting for another ramcleaner run to finish ...` notice once and waiting if the lock is
@@ -406,9 +423,9 @@ Stopping is per finding and only after approval.
   a boot-id entry. Cancelling or closing that dialog records nothing. "Details..." opens one
   `zenity --list --checklist` (or `kdialog --separate-output --checklist`) of every stoppable finding in the run. Other-user warnings appear in
   the dialog text only and are never rows. Ticked rows are stopped the same way as "Stop".
-  When a target shares its `.service` cgroup with other live same-user processes, the popup body and
-  its checklist row end with `+N other processes in <unit>`, so an approval that systemd would widen to the
-  whole unit says so before the click.
+  The popup body and its checklist row always use counts for peers, even for ten or fewer.
+  Service peers appear as `+N other processes in <unit>`. Terminal peers appear as
+  `+N other processes in M tabs of <application cgroup> (closing the terminal closes its tabs)`.
   Cancelling, closing, or timing out the checklist stops nothing. A popup whose finding was stopped
   from the checklist can stay on screen until closed; its buttons do nothing. Timed-out
   notifications are killed, and like unavailable notifications (`notify-send` could not show them)

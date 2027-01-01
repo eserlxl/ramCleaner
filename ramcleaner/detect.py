@@ -30,8 +30,7 @@ class Finding:
     # Hide decisions are stored under this key; empty means the finding key.
     job: str = ""
     zombies: tuple[tuple[int, int], ...] = ()
-    # (unit, pid, comm) of other live same-user processes in a target's .service cgroup:
-    # systemd stops them too when a stopped target is the unit's main process.
+    # (service name or terminal tab cgroup, pid, comm) for display only.
     unit_peers: tuple[tuple[str, int, str], ...] = ()
 
     @property
@@ -290,37 +289,86 @@ def detect(
     return sorted(findings, key=lambda finding: -(finding.rss_kb + finding.swap_kb))
 
 
-def _service_unit(cgroup: str) -> str | None:
-    unit = cgroup.rstrip("/").rpartition("/")[2]
-    return unit if unit.endswith(".service") else None
+def _service_cgroups(cgroup: str) -> Iterator[str]:
+    """Enclosing services, innermost first, excluding the user manager."""
+    while cgroup:
+        parent, _, unit = cgroup.rpartition("/")
+        if unit.endswith(".service") and not re.fullmatch(r"user@[0-9]+\.service", unit):
+            yield cgroup
+        cgroup = parent
 
 
-def unit_peer_groups(finding: Finding) -> dict[str, list[tuple[int, str]]]:
-    groups: dict[str, list[tuple[int, str]]] = {}
+def unit_peer_lines(finding: Finding, *, compact: bool = False) -> Iterator[str]:
+    # A terminal's tabs share one warning, even when each has many subgroups.
+    groups: dict[str | None, list[tuple[int, str]]] = {}
+    tabs = set()
     for unit, pid, comm in finding.unit_peers:
-        groups.setdefault(unit, []).append((pid, comm))
-    return groups
+        is_tab = unit.endswith(".scope")
+        if is_tab:
+            tabs.add(unit)
+        groups.setdefault(None if is_tab else unit, []).append((pid, comm))
+
+    for service, peers in groups.items():
+        if service is None:
+            _, app = resolve_owner(finding.procs[0].cgroup)
+            where = f"{len(tabs)} {'tab' if len(tabs) == 1 else 'tabs'} of {os.path.basename(app)}"
+        else:
+            where = service
+        if compact or len(finding.unit_peers) > 10:
+            noun = "process" if len(peers) == 1 else "processes"
+            line = f"+{len(peers)} other {noun} in {where}"
+        else:
+            listed = ", ".join(f"{pid} {comm}" for pid, comm in peers)
+            line = f"also in {where}: {listed}"
+        if service is None:
+            line += " (closing the terminal closes its tabs)"
+        elif not compact:
+            line += " (if a stopped process is the unit's main process, systemd stops these too)"
+        yield _escape_unprintable(line)
 
 
 def _with_unit_peers(findings: list[Finding], procs: Mapping[int, Proc]) -> list[Finding]:
-    by_cgroup: dict[str, list[Proc]] | None = None
+    if not findings:
+        return findings
+    by_service: dict[tuple[str, int], list[Proc]] = {}
+    by_app: dict[tuple[str, int], list[tuple[str, Proc]]] = {}
+    for proc in procs.values():
+        if proc.state in ("X", "x") or (proc.state == "Z" and proc.threads <= 1):
+            continue
+        # A service's cleanup reaches even descendants with their own unit.
+        for service in _service_cgroups(proc.cgroup):
+            by_service.setdefault((service, proc.uid), []).append(proc)
+        # An application or service with its own cgroup can still be inside a terminal tab.
+        owner, owner_cg = resolve_owner(proc.cgroup)
+        while owner_cg != "/":
+            parent, parent_cg = resolve_owner(os.path.dirname(owner_cg))
+            if owner.tab is not None:
+                by_app.setdefault((parent_cg, proc.uid), []).append((owner_cg, proc))
+            owner, owner_cg = parent, parent_cg
+
     result = []
     for finding in findings:
-        targets = {(proc.cgroup, proc.uid) for proc in finding.procs if _service_unit(proc.cgroup)}
-        if targets:
-            if by_cgroup is None:
-                by_cgroup = {}
-                for proc in procs.values():
-                    by_cgroup.setdefault(proc.cgroup, []).append(proc)
-            listed = set(finding.pids)
-            peers = sorted({
-                (_service_unit(cgroup) or "", peer.pid, peer.comm)
-                for cgroup, uid in targets
-                for peer in by_cgroup.get(cgroup, ())
-                if peer.uid == uid and peer.pid not in listed and peer.state not in ("Z", "X", "x")
-            })
-            if peers:
-                finding = replace(finding, unit_peers=tuple(peers))
+        services = {
+            (service, proc.uid) for proc in finding.procs
+            if (service := next(_service_cgroups(proc.cgroup), None))
+        }
+        peers = {
+            peer.pid: (os.path.basename(service), peer.pid, peer.comm)
+            for service, uid in sorted(services)
+            for peer in by_service.get((service, uid), ())
+        }
+        # All targets in a finding share an owner. Prefer the tab explanation when
+        # a terminal is itself a service, counting each peer only once.
+        if finding.procs:
+            target = finding.procs[0]
+            owner, app = resolve_owner(target.cgroup)
+            if owner.app is not None and owner.tab is None:
+                for tab, peer in by_app.get((app, target.uid), ()):
+                    peers[peer.pid] = (tab, peer.pid, peer.comm)
+        for pid in finding.pids:
+            peers.pop(pid, None)
+        if peers:
+            finding = replace(finding, unit_peers=tuple(peers[pid] for pid in sorted(peers)))
         result.append(finding)
     return result
 

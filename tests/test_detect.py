@@ -818,6 +818,45 @@ class DetectTest(DetectFixture):
                 second = {**self.procs, 10: replace(self.procs[10], **changes)}
                 self.assertEqual(self.findings(second=second, config=Config(min_clones=5)), [])
 
+    def test_unit_peers_cover_only_the_innermost_service_subtree(self) -> None:
+        unit = "/app.slice/outer.service/jobs.slice/worker.service"
+        targets = {
+            pid: replace(proc, cgroup=f"{unit}/supervisor/{pid}")
+            for pid, proc in self.procs.items()
+        }
+        peer = replace(self.procs[10], comm="helper", cmdline=("helper",))
+        second = {
+            **targets,
+            25: replace(peer, pid=25, cgroup=unit + "/tab(8).scope/child"),
+            24: replace(peer, pid=24, cgroup=unit + "/nested.service/job.scope"),
+            23: replace(peer, pid=23, cgroup=unit + "/build", comm="systemd"),
+            22: replace(peer, pid=22, cgroup=unit),
+            21: replace(peer, pid=21, cgroup=unit + "-old/build"),
+            20: replace(peer, pid=20, cgroup="/app.slice/outer.service"),
+            19: replace(peer, pid=19, cgroup="/elsewhere/worker.service/build"),
+            18: replace(peer, pid=18, cgroup=unit + "/build", uid=peer.uid + 1),
+        }
+        finding, = self.findings(first=targets, second=second)
+        self.assertEqual(finding.pids, tuple(sorted(targets)))
+        self.assertEqual(finding.procs, tuple(targets[pid] for pid in finding.pids))
+        self.assertEqual(finding.unit_peers, (
+            ("worker.service", 22, "helper"), ("worker.service", 23, "systemd"),
+            ("worker.service", 24, "helper"), ("worker.service", 25, "helper"),
+        ))
+
+    def test_user_manager_is_never_the_enclosing_service(self) -> None:
+        manager = "/user.slice/user-1000.slice/user@1000.service"
+        for cgroup in (manager, manager + "/init.scope", manager + "/app.slice/plain.scope"):
+            with self.subTest(cgroup=cgroup):
+                targets = {pid: replace(p, cgroup=cgroup) for pid, p in self.procs.items()}
+                second = {
+                    **targets,
+                    21: replace(self.procs[10], pid=21, cgroup=manager),
+                    22: replace(self.procs[10], pid=22, cgroup=manager + "/app.slice/a.service"),
+                }
+                finding, = self.findings(first=targets, second=second)
+                self.assertEqual(finding.unit_peers, ())
+
     def test_zombie_names_parent_and_groups_children(self) -> None:
         parent = replace(
             self.procs[10], pid=20, comm="daemon", rss_kb=42,
